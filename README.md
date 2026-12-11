@@ -16,7 +16,7 @@
 ## الأدوات
 
 1. الواجهة والـ API: Next.js 16
-2. المهام في الخلفية: BullMQ على Upstash Redis، في process منفصلة اسمها worker
+2. المهام في الخلفية: BullMQ على Upstash Redis. الـ worker بيشتغل جوه الموقع نفسه، أو لوحده بـ `npm run worker`
 3. قاعدة البيانات: Supabase (PostgreSQL)
 4. الذكاء الاصطناعي: موديل للكتابة وموديل أسرع للتصنيف والردود القصيرة. فيه اختيارين، وبتغيّر بينهم من متغيّر واحد اسمه `AI_PROVIDER`:
    - `gemini` (الافتراضي، للتجربة): Gemini 3.8 Flash للكتابة، و Gemini 3.5 Flash-Lite للتصنيف. ليه خطة مجانية.
@@ -25,7 +25,7 @@
 
 ## خطوات الإعداد
 
-كل المفاتيح بتتحط في ملف `.env.local` على جهازك، أو في إعدادات السيرفر. متبعتش أي مفتاح في شات.
+كل المفاتيح بتتحط في ملف `.env.local` على جهازك، أو في إعدادات Render. متبعتش أي مفتاح في شات.
 
 ### 1. على جهازك
 
@@ -75,15 +75,36 @@ cp .env.example .env.local
 5. من App settings ثم Basic، خد App Secret وحطه في `META_APP_SECRET`.
 6. اختار أي كلمة سر من عندك وحطها في `META_WEBHOOK_VERIFY_TOKEN`.
 
-### 6. الرفع على Railway (أو Render)
+### 6. الرفع على Render (الخطة المجانية)
 
-المشروع محتاج خدمتين من نفس الـ repo:
+التطبيق كله بيشتغل كخدمة واحدة: الموقع، والـ worker جوّاه، لأن الخطة المجانية في Render مفيهاش worker منفصل. ده بيتظبط بـ `RUN_WORKER_IN_WEB=true`.
 
-1. **web:** أمر البناء `npm run build`، وأمر التشغيل `npm start`.
-2. **worker:** أمر التشغيل `npm run worker`.
-3. حط نفس المتغيرات اللي في `.env.example` في الاتنين.
-4. بعد الرفع، رابط الـ webhook هيبقى:
-   `https://<الدومين بتاعك>/api/webhooks/meta`
+**الخطوات (تنفع من الموبايل):**
+
+1. ادخل render.com وسجّل بحساب GitHub بتاعك.
+2. اختار **New** ثم **Blueprint**، واختار repo اسمه Skedix-agent. لو مش ظاهر، ادّي Render صلاحية عليه.
+3. Render هيقرا ملف `render.yaml` لوحده، ويجهّز خدمة اسمها skedix-agent في Frankfurt على الخطة المجانية.
+4. هيطلب منك قيمة كل مفتاح سري. حطها بنفسك هناك من غير ما تبعتها لحد:
+   `GEMINI_API_KEY`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`, `FB_PAGE_ID`, `FB_PAGE_ACCESS_TOKEN`, `IG_USER_ID`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `REDIS_URL`, `DASHBOARD_PASSWORD`
+5. اضغط **Apply**، واستنى أول build يخلص.
+6. رابطك هيبقى زي `https://skedix-agent.onrender.com`، ورابط الـ webhook:
+   `https://<الرابط بتاعك>/api/webhooks/meta`
+
+**الأوامر لو عملت الخدمة بإيدك من غير Blueprint:**
+
+1. Build Command: `npm ci && npm run build`
+2. Start Command: `npm start`
+3. Health Check Path: `/api/health`
+4. ضيف `RUN_WORKER_IN_WEB=true` مع باقي المتغيرات.
+
+**حدود الخطة المجانية، خد بالك منها:**
+
+1. الخدمة بتنام بعد 15 دقيقة من غير زيارات، وبتصحى في حوالي دقيقة مع أول طلب. الكومنت الجديد بيصحّيها لوحده، لأن Meta بتبعت للـ webhook.
+2. وهي نايمة، مفيش حاجة بتشتغل. فلو كانت نايمة سبت الساعة 10، التقرير الأسبوعي مش هيتعمل في ميعاده. أول ما تصحى، بتشوف إن التقرير فاته، وبتعمله بعد دقيقتين. وتقدر دايماً تضغط "تقرير دلوقتي" من صفحة التقارير.
+3. لو Meta بعتت كومنت والخدمة نايمة، أول طلب بيستنى لحد ما تصحى. لو الطلب فشل، Meta بتبعته تاني، ومفيش كومنت بيتعالج مرتين لأن كل كومنت ليه رقم ثابت. لسه محتاجين نتأكد من ده في التجربة الحقيقية.
+4. Upstash المجاني ليه حد 500 ألف أمر في الشهر. الـ worker متظبط يسأل Redis كل دقيقة بس وهو فاضي، عشان يفضل بعيد عن الحد.
+5. Render بيدّي 750 ساعة تشغيل مجانية في الشهر لكل الحساب، والخدمة وهي نايمة مش بتحسب.
+6. لما تحب الخدمة متنامش، ممكن بعدين تنقلها لخطة مدفوعة، أو تشغّل `npm run worker` كخدمة منفصلة وتخلّي `RUN_WORKER_IN_WEB=false`.
 
 ### 7. ربط الـ Webhook
 
@@ -108,7 +129,7 @@ cp .env.example .env.local
 
 ```bash
 npm run dev      # الواجهة على localhost:3000
-npm run worker   # في terminal تاني
+npm run worker   # في terminal تاني، لو RUN_WORKER_IN_WEB=false
 npm test         # الـ tests
 ```
 
@@ -140,7 +161,8 @@ src/
   lib/meta/            Graph API والتحقق من الـ webhook
   lib/policy.ts        القرار: يرد لوحده ولا يستنى موافقتك
   lib/agent.ts         خطوات التعامل مع الكومنت والتقرير
-  worker/index.ts      الـ worker
+  worker/start.ts      الـ worker (بيشتغل جوه الموقع أو لوحده)
+  instrumentation.ts   بيشغّل الـ worker جوه الموقع لما RUN_WORKER_IN_WEB=true
 config/brand.bbcode.json   أسلوب BBCode
 supabase/migrations/       جداول قاعدة البيانات
 tests/                     الـ tests

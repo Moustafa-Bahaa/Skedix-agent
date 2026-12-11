@@ -13,7 +13,19 @@ export interface CommentJob {
 
 export interface ReportJob {
   brandId: string;
+  /** Set on a catch-up job: the scheduled time (ms) it stands in for. */
+  catchUpFor?: number;
 }
+
+/**
+ * Upstash's free plan allows 500K commands a month, and an idle BullMQ worker keeps
+ * polling Redis. Waiting longer between polls when the queue is empty keeps an
+ * always-on worker far under that. New jobs still start at once.
+ */
+export const WORKER_IDLE_OPTIONS = {
+  drainDelay: 60, // seconds to long-poll an empty queue (BullMQ default: 5)
+  stalledInterval: 300_000, // ms between stalled-job checks (BullMQ default: 30s)
+};
 
 let connection: IORedis | null = null;
 

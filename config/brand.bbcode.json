@@ -1,0 +1,39 @@
+{
+  "id": "bbcode",
+  "name": "BBCode",
+  "description": "Arabic programming education page: short explainer reels about web development, React, JavaScript and AI tools, plus occasional skill giveaways.",
+  "audience": "Arabic-speaking developers and students, mostly in Egypt, from beginners to juniors.",
+  "language": "Egyptian Arabic, with programming terms kept in English.",
+  "voice": [
+    "Friendly and direct, like a senior developer explaining to a friend.",
+    "Short sentences. No lecturing tone.",
+    "Explain the idea first, then the term.",
+    "PLACEHOLDER: replace these lines with how you actually talk."
+  ],
+  "sampleCaptions": [
+    "PLACEHOLDER 1: paste one of your real captions here.",
+    "PLACEHOLDER 2: paste one of your real captions here."
+  ],
+  "faqs": [
+    {
+      "id": "skill-link",
+      "question": "How do I get the skill / file from the video?",
+      "examples": ["skill", "عايز الملف", "ابعتلي اللينك"],
+      "answer": "PLACEHOLDER: write the answer you give, for example: write the word skill in a comment and it reaches you in a message."
+    },
+    {
+      "id": "where-to-start",
+      "question": "Where should a beginner start learning programming?",
+      "examples": ["ابدأ منين", "أنا مبتدئ"],
+      "answer": "PLACEHOLDER: write your usual answer."
+    }
+  ],
+  "bannedWords": ["PLACEHOLDER-word-you-never-want-used"],
+  "defaultHashtags": ["#BBCode", "#برمجة", "#WebDevelopment"],
+  "emojiPolicy": "At most one emoji, only when it fits. No emoji walls.",
+  "autoReply": {
+    "categories": ["praise", "faq"],
+    "minConfidence": 0.85,
+    "maxPerHour": 20
+  }
+}

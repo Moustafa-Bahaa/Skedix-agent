@@ -6,8 +6,6 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "worker": "tsx src/worker/index.ts",
-    "worker:dev": "tsx watch src/worker/index.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -16,13 +14,10 @@
     "@anthropic-ai/sdk": "^1.20.0",
     "@google/genai": "^3.9.0",
     "@supabase/supabase-js": "^2.120.0",
-    "bullmq": "^6.7.13",
     "cron-parser": "^5.10.7",
-    "ioredis": "^6.1.1",
     "next": "^16.5.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "tsx": "^4.23.15",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -34,6 +29,6 @@
   },
   "private": true,
   "engines": {
-    "node": ">=20"
+    "node": "24.x"
   }
 }

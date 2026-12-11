@@ -16,7 +16,7 @@
 ## الأدوات
 
 1. الواجهة والـ API: Next.js 16
-2. المهام في الخلفية: BullMQ على Upstash Redis. الـ worker بيشتغل جوه الموقع نفسه، أو لوحده بـ `npm run worker`
+2. الاستضافة: Vercel على الخطة المجانية. كل كومنت بيتعالج لحظة ما يوصل، ومهمة يومية بتعيد اللي فشل وبتعمل التقرير الأسبوعي في ميعاده
 3. قاعدة البيانات: Supabase (PostgreSQL)
 4. الذكاء الاصطناعي: موديل للكتابة وموديل أسرع للتصنيف والردود القصيرة. فيه اختيارين، وبتغيّر بينهم من متغيّر واحد اسمه `AI_PROVIDER`:
    - `gemini` (الافتراضي، للتجربة): Gemini 3.8 Flash للكتابة، و Gemini 3.5 Flash-Lite للتصنيف. ليه خطة مجانية.
@@ -25,7 +25,7 @@
 
 ## خطوات الإعداد
 
-كل المفاتيح بتتحط في ملف `.env.local` على جهازك، أو في إعدادات Render. متبعتش أي مفتاح في شات.
+كل المفاتيح بتتحط في ملف `.env.local` على جهازك، أو في إعدادات Vercel. متبعتش أي مفتاح في شات.
 
 ### 1. على جهازك
 
@@ -41,19 +41,14 @@ cp .env.example .env.local
 3. من Project Settings ثم API، خد `Project URL` وحطه في `SUPABASE_URL`، وخد `service_role` وحطه في `SUPABASE_SERVICE_ROLE_KEY`.
 4. مفتاح `service_role` ده سري جداً، بيفضل على السيرفر بس.
 
-### 3. Upstash Redis
-
-1. اعمل قاعدة Redis جديدة على upstash.com.
-2. خد الرابط اللي بيبدأ بـ `rediss://` وحطه في `REDIS_URL`.
-
-### 4. مفتاح الذكاء الاصطناعي
+### 3. مفتاح الذكاء الاصطناعي
 
 **دلوقتي: Gemini (مجاني للتجربة)**
 
 1. افتح https://aistudio.google.com/apikey وادخل بحساب Google بتاعك.
 2. اعمل API key، وحطه في `GEMINI_API_KEY`.
 3. سيب `AI_PROVIDER=gemini`.
-4. الخطة المجانية مش محتاجة كارت، بس ليها حد لعدد الطلبات في الدقيقة واليوم. لو الحد خلص، الكومنت بيتعاد تاني لوحده لحد 3 مرات.
+4. الخطة المجانية مش محتاجة كارت، بس ليها حد لعدد الطلبات في الدقيقة واليوم. لو الحد خلص، الطلب بيتعاد مرتين بعد ثواني، ولو فضل فاشل، المهمة اليومية بتعيده.
 5. خد بالك: في الخطة المجانية، Google ممكن تستخدم الكلام اللي بيتبعت (الكومنتات والكابشن) عشان تحسّن منتجاتها. ماتبعتش فيها بيانات سرية.
 6. لو اسم موديل وقف أو اتغيّر، غيّره من `GEMINI_WRITER_MODEL` أو `GEMINI_FAST_MODEL` من غير ما تلمس الكود.
 
@@ -63,7 +58,7 @@ cp .env.example .env.local
 2. غيّر `AI_PROVIDER` لـ `claude`.
 3. حط حد أقصى للصرف في الشهر من Limits، عشان تبقى مطمّن على الفلوس.
 
-### 5. Meta (تطبيق Skedix)
+### 4. Meta (تطبيق Skedix)
 
 1. اتأكد إن حساب Instagram بتاع BBCode حساب Business أو Creator، ومربوط بصفحة BBCode على Facebook.
 2. من Graph API Explorer، اختار تطبيق Skedix، واطلب الصلاحيات دي:
@@ -75,38 +70,41 @@ cp .env.example .env.local
 5. من App settings ثم Basic، خد App Secret وحطه في `META_APP_SECRET`.
 6. اختار أي كلمة سر من عندك وحطها في `META_WEBHOOK_VERIFY_TOKEN`.
 
-### 6. الرفع على Render (الخطة المجانية)
+### 5. الرفع على Vercel (الخطة المجانية)
 
-التطبيق كله بيشتغل كخدمة واحدة: الموقع، والـ worker جوّاه، لأن الخطة المجانية في Render مفيهاش worker منفصل. ده بيتظبط بـ `RUN_WORKER_IN_WEB=true`.
+الخطة المجانية في Vercel مش بتطلب كارت. مفيهاش سيرفر شغال طول الوقت، فالكود متظبط على كده:
+
+1. **الكومنت:** Meta بتاخد ردها فوراً، وبعدها مباشرة الكومنت بيتصنّف ويتكتبله رد ويتحفظ، في نفس الطلب.
+2. **المهمة اليومية:** مرة كل يوم بين 10 و 11 الصبح بتوقيت القاهرة (`vercel.json`)، بتعمل حاجتين:
+   - بتعيد أي كومنت فشل في آخر يومين، زي لما الخطة المجانية بتاعة Gemini توصل لحدها.
+   - لو النهارده السبت، بتعمل التقرير الأسبوعي. ولو يوم السبت فات من غير تقرير، بتعمله يوم الحد.
 
 **الخطوات (تنفع من الموبايل):**
 
-1. ادخل render.com وسجّل بحساب GitHub بتاعك.
-2. اختار **New** ثم **Blueprint**، واختار repo اسمه Skedix-agent. لو مش ظاهر، ادّي Render صلاحية عليه.
-3. Render هيقرا ملف `render.yaml` لوحده، ويجهّز خدمة اسمها skedix-agent في Frankfurt على الخطة المجانية.
-4. هيطلب منك قيمة كل مفتاح سري. حطها بنفسك هناك من غير ما تبعتها لحد:
-   `GEMINI_API_KEY`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`, `FB_PAGE_ID`, `FB_PAGE_ACCESS_TOKEN`, `IG_USER_ID`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `REDIS_URL`, `DASHBOARD_PASSWORD`
-5. اضغط **Apply**، واستنى أول build يخلص.
-6. رابطك هيبقى زي `https://skedix-agent.onrender.com`، ورابط الـ webhook:
+1. ادخل vercel.com وسجّل بحساب GitHub بتاعك، واختار الخطة المجانية Hobby.
+2. اختار **Add New** ثم **Project**، واختار repo اسمه Skedix-agent. لو مش ظاهر، ادّي Vercel صلاحية عليه.
+3. سيب الإعدادات زي ما هي: Vercel بيعرف إنه Next.js لوحده.
+4. افتح **Environment Variables**، وحط بنفسك كل متغير من `.env.example` (القائمة كاملة تحت).
+5. في `CRON_SECRET` اكتب حروف وأرقام عشوائية، 16 أو أكتر، من غير مسافات.
+6. اضغط **Deploy**، واستنى الـ build يخلص.
+7. رابطك هيبقى زي `https://skedix-agent.vercel.app`، ورابط الـ webhook:
    `https://<الرابط بتاعك>/api/webhooks/meta`
+8. لو غيّرت أي متغير بعد كده، اعمل **Redeploy** عشان يتطبّق.
 
-**الأوامر لو عملت الخدمة بإيدك من غير Blueprint:**
+**المتغيرات اللي Vercel محتاجها:**
 
-1. Build Command: `npm ci && npm run build`
-2. Start Command: `npm start`
-3. Health Check Path: `/api/health`
-4. ضيف `RUN_WORKER_IN_WEB=true` مع باقي المتغيرات.
+1. لازم تتحط بنفسك (سرية): `GEMINI_API_KEY`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`, `FB_PAGE_ID`, `FB_PAGE_ACCESS_TOKEN`, `IG_USER_ID`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `DASHBOARD_PASSWORD`, `CRON_SECRET`
+2. ليها قيمة جاهزة في `.env.example`، ومش لازم تتغيّر: `AI_PROVIDER`, `GEMINI_WRITER_MODEL`, `GEMINI_FAST_MODEL`, `META_GRAPH_VERSION`, `IG_USERNAME`, `DASHBOARD_USER`, `BRAND_ID`, `AUTO_REPLY_ENABLED`, `REPORT_CRON`, `REPORT_TIMEZONE`
+3. لما ترجع لـ Claude بس: `ANTHROPIC_API_KEY`, `CLAUDE_WRITER_MODEL`, `CLAUDE_FAST_MODEL`
 
 **حدود الخطة المجانية، خد بالك منها:**
 
-1. الخدمة بتنام بعد 15 دقيقة من غير زيارات، وبتصحى في حوالي دقيقة مع أول طلب. الكومنت الجديد بيصحّيها لوحده، لأن Meta بتبعت للـ webhook.
-2. وهي نايمة، مفيش حاجة بتشتغل. فلو كانت نايمة سبت الساعة 10، التقرير الأسبوعي مش هيتعمل في ميعاده. أول ما تصحى، بتشوف إن التقرير فاته، وبتعمله بعد دقيقتين. وتقدر دايماً تضغط "تقرير دلوقتي" من صفحة التقارير.
-3. لو Meta بعتت كومنت والخدمة نايمة، أول طلب بيستنى لحد ما تصحى. لو الطلب فشل، Meta بتبعته تاني، ومفيش كومنت بيتعالج مرتين لأن كل كومنت ليه رقم ثابت. لسه محتاجين نتأكد من ده في التجربة الحقيقية.
-4. Upstash المجاني ليه حد 500 ألف أمر في الشهر. الـ worker متظبط يسأل Redis كل دقيقة بس وهو فاضي، عشان يفضل بعيد عن الحد.
-5. Render بيدّي 750 ساعة تشغيل مجانية في الشهر لكل الحساب، والخدمة وهي نايمة مش بتحسب.
-6. لما تحب الخدمة متنامش، ممكن بعدين تنقلها لخطة مدفوعة، أو تشغّل `npm run worker` كخدمة منفصلة وتخلّي `RUN_WORKER_IN_WEB=false`.
+1. المهمة اليومية بتشتغل في أي دقيقة جوه الساعة اللي محددها، ومينفعش تشتغل أكتر من مرة في اليوم. عشان كده التقرير بييجي بين 10 و 11 مش 10 بالظبط.
+2. كل طلب ليه 5 دقايق بالكتير، وده كفاية لكومنت أو تقرير.
+3. Redis و Upstash مبقاش ليهم لازمة. ممكن تسيب قاعدة Upstash زي ما هي أو تمسحها، الكود مش بيستخدمها.
+4. الخطة المجانية في Vercel معمولة للاستخدام الشخصي. لما تبيع المنتج لعملاء، هنحتاج خطة مدفوعة أو استضافة تانية.
 
-### 7. ربط الـ Webhook
+### 6. ربط الـ Webhook
 
 1. في تطبيق Skedix على Meta، افتح Webhooks.
 2. لـ Page: حط الرابط والـ verify token، واشترك في `feed`.
@@ -115,7 +113,7 @@ cp .env.example .env.local
    `POST /{page-id}/subscribed_apps?subscribed_fields=feed`
 5. محتاج تتأكد: غالباً التطبيق لازم يبقى في وضع Live عشان توصله كومنتات الناس العادية مش بس حسابات التيست. وضع Live بالصلاحيات العادية بيطلب رابط Privacy Policy، ومن غير App Review.
 
-### 8. أسلوب BBCode
+### 7. أسلوب BBCode
 
 افتح `config/brand.bbcode.json` وغيّر كل سطر مكتوب فيه `PLACEHOLDER`:
 
@@ -125,11 +123,10 @@ cp .env.example .env.local
 4. `bannedWords`: الكلمات اللي مش عايزها تتقال.
 5. `autoReply`: حدود الرد التلقائي.
 
-### 9. التشغيل على جهازك
+### 8. التشغيل على جهازك
 
 ```bash
 npm run dev      # الواجهة على localhost:3000
-npm run worker   # في terminal تاني، لو RUN_WORKER_IN_WEB=false
 npm test         # الـ tests
 ```
 
@@ -161,8 +158,8 @@ src/
   lib/meta/            Graph API والتحقق من الـ webhook
   lib/policy.ts        القرار: يرد لوحده ولا يستنى موافقتك
   lib/agent.ts         خطوات التعامل مع الكومنت والتقرير
-  worker/start.ts      الـ worker (بيشتغل جوه الموقع أو لوحده)
-  instrumentation.ts   بيشغّل الـ worker جوه الموقع لما RUN_WORKER_IN_WEB=true
+  app/api/cron/daily/  المهمة اليومية: إعادة الكومنتات اللي فشلت، والتقرير الأسبوعي
+  lib/schedule.ts      حساب ميعاد التقرير
 config/brand.bbcode.json   أسلوب BBCode
 supabase/migrations/       جداول قاعدة البيانات
 tests/                     الـ tests

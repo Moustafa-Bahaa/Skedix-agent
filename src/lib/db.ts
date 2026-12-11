@@ -38,6 +38,7 @@ export interface CommentRow {
   external_id: string;
   post_id: string;
   parent_id: string | null;
+  author_id: string | null;
   author_name: string | null;
   text: string;
   post_text: string | null;
@@ -59,6 +60,33 @@ export interface ReplyDraftRow {
   status: "pending" | "sent" | "rejected" | "failed";
   created_at: string;
   error: string | null;
+}
+
+export async function getCommentByExternalId(
+  platform: CommentRow["platform"],
+  externalId: string,
+): Promise<CommentRow | null> {
+  const res = await db()
+    .from("comments")
+    .select("*")
+    .eq("platform", platform)
+    .eq("external_id", externalId)
+    .maybeSingle();
+  return check(res) as CommentRow | null;
+}
+
+/** Comments whose processing failed (for example a rate limit) since a time. */
+export async function listErroredCommentsSince(brandId: string, sinceIso: string, limit = 20) {
+  return check(
+    await db()
+      .from("comments")
+      .select("*")
+      .eq("brand_id", brandId)
+      .eq("status", "error")
+      .gte("received_at", sinceIso)
+      .order("received_at", { ascending: true })
+      .limit(limit),
+  ) as CommentRow[];
 }
 
 /** Inserts a comment once. Returns null if it was already stored (webhook retry). */

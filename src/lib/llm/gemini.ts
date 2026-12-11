@@ -41,12 +41,32 @@ export function parseGeminiResponse<S extends z.ZodType>(
   return schema.parse(json);
 }
 
+/** Free-tier rate limits (429) and brief overloads (500/503) are worth one or two more tries. */
+const RETRY_DELAYS_MS = [5_000, 20_000];
+
+function isRetryable(err: unknown) {
+  const status = (err as { status?: number })?.status;
+  return status === 429 || status === 500 || status === 503;
+}
+
+async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (attempt >= RETRY_DELAYS_MS.length || !isRetryable(err)) throw err;
+      await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+    }
+  }
+}
+
 async function generate<S extends z.ZodType>(
   model: string,
   args: StructuredArgs<S>,
   defaults: { maxTokens: number; effort: "low" | "medium" | "high" },
 ): Promise<StructuredResult<z.infer<S>>> {
-  const res = await gemini().models.generateContent({
+  const res = await withRetry(() =>
+    gemini().models.generateContent({
     model,
     contents: args.prompt,
     config: {
@@ -56,7 +76,8 @@ async function generate<S extends z.ZodType>(
       responseMimeType: "application/json",
       responseJsonSchema: z.toJSONSchema(args.schema),
     },
-  });
+    }),
+  );
   const data = parseGeminiResponse(res, args.schema);
   return {
     data,

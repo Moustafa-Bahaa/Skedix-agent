@@ -31,8 +31,8 @@ const EnvSchema = z.object({
   SUPABASE_URL: z.string().url(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
 
-  // Redis (Upstash) for BullMQ
-  REDIS_URL: z.string().min(1),
+  // Vercel sends this as "Authorization: Bearer <CRON_SECRET>" to the daily cron route.
+  CRON_SECRET: z.string().default(""),
 
   // Dashboard login
   DASHBOARD_USER: z.string().min(1).default("admin"),

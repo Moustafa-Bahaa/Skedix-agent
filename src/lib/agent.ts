@@ -5,6 +5,9 @@ import {
   commentStatsSince,
   countAutoRepliesSince,
   getComment,
+  getCommentByExternalId,
+  listErroredCommentsSince,
+  listReports,
   getReplyDraft,
   insertComment,
   insertReplyDraft,
@@ -17,6 +20,8 @@ import { env } from "./env";
 import { getPostText, getRecentPosts, replyToComment } from "./meta/graph";
 import type { IncomingComment } from "./meta/webhook";
 import { decide, violatesBrand } from "./policy";
+import { isReportDue } from "./schedule";
+import type { CommentRow } from "./db";
 
 /**
  * Workflow for one new comment. The code controls every step; the model only
@@ -24,8 +29,15 @@ import { decide, violatesBrand } from "./policy";
  */
 export async function processComment(brandId: string, incoming: IncomingComment) {
   const brand = loadBrand(brandId);
-  const row = await insertComment(brandId, incoming);
-  if (!row) return { skipped: "duplicate" as const };
+  let row = await insertComment(brandId, incoming);
+  if (!row) {
+    // Already stored. Only a comment whose earlier try failed is processed again;
+    // anything else is a duplicate delivery from Meta.
+    const existing = await getCommentByExternalId(incoming.platform, incoming.externalId);
+    if (!existing || existing.status !== "error") return { skipped: "duplicate" as const };
+    row = existing;
+    await updateComment(row.id, { status: "new", error: null });
+  }
 
   try {
     const postText = await getPostText(incoming.platform, incoming.postId);
@@ -135,6 +147,57 @@ export async function rejectReply(draftId: string) {
 /** Marks a flagged comment (complaint / job request) as handled by the owner. */
 export async function dismissComment(commentId: string) {
   await updateComment(commentId, { status: "rejected", decision_reason: "handled by owner" });
+}
+
+function rowToIncoming(c: CommentRow): IncomingComment {
+  return {
+    platform: c.platform,
+    externalId: c.external_id,
+    postId: c.post_id,
+    parentId: c.parent_id,
+    authorId: c.author_id,
+    authorName: c.author_name,
+    text: c.text,
+    createdAt: c.commented_at,
+  };
+}
+
+/**
+ * Tries again, one by one, the comments that failed in the last 2 days
+ * (for example when the free AI plan hit its rate limit). Run by the daily cron.
+ */
+export async function retryFailedComments(brandId: string) {
+  const since = new Date(Date.now() - 2 * 86400_000).toISOString();
+  const failed = await listErroredCommentsSince(brandId, since);
+  const results: Array<{ id: string; status: string }> = [];
+  for (const c of failed) {
+    try {
+      const r = await processComment(brandId, rowToIncoming(c));
+      results.push({ id: c.id, status: String("status" in r ? r.status : r.skipped) });
+    } catch (err) {
+      results.push({ id: c.id, status: `error: ${(err as Error).message}` });
+    }
+  }
+  return results;
+}
+
+/**
+ * Writes the weekly report if its scheduled time (REPORT_CRON in REPORT_TIMEZONE)
+ * passed within the last 2 days and no report was written since. Safe to call
+ * every day and more than once: a second call finds the report and does nothing.
+ */
+export async function runWeeklyReportIfDue(brandId: string, now = new Date()) {
+  const e = env();
+  const [latest] = await listReports(brandId, 1);
+  const due = isReportDue({
+    pattern: e.REPORT_CRON,
+    tz: e.REPORT_TIMEZONE,
+    now,
+    lastReportAt: latest ? new Date(latest.created_at) : null,
+  });
+  if (!due.due) return { written: false as const, scheduledAt: due.scheduledAt.toISOString() };
+  const report = await generateWeeklyReport(brandId);
+  return { written: true as const, scheduledAt: due.scheduledAt.toISOString(), reportId: report.id };
 }
 
 export async function generateWeeklyReport(brandId: string) {

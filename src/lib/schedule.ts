@@ -7,20 +7,21 @@ export function lastScheduledRun(pattern: string, tz: string, now: Date = new Da
 }
 
 /**
- * True when the weekly report's last scheduled time passed while no report was written.
- * Times before `trackedSince` (when this service first ran) never count, so a fresh
- * deploy does not write a report on its first start.
+ * The host runs a check once a day (Vercel's free plan allows no more). The weekly
+ * report is due when its scheduled time passed within the last `windowHours` and no
+ * report was written since then. The window lets one missed daily run catch up,
+ * without writing an old report on a fresh deploy.
  */
-export function isReportMissed(opts: {
+export function isReportDue(opts: {
   pattern: string;
   tz: string;
   now?: Date;
   lastReportAt: Date | null;
-  trackedSince: Date;
-}): { missed: boolean; scheduledAt: Date } {
-  const scheduledAt = lastScheduledRun(opts.pattern, opts.tz, opts.now ?? new Date());
-  const missed =
-    scheduledAt.getTime() > opts.trackedSince.getTime() &&
-    (!opts.lastReportAt || opts.lastReportAt.getTime() < scheduledAt.getTime());
-  return { missed, scheduledAt };
+  windowHours?: number;
+}): { due: boolean; scheduledAt: Date } {
+  const now = opts.now ?? new Date();
+  const scheduledAt = lastScheduledRun(opts.pattern, opts.tz, now);
+  const withinWindow = now.getTime() - scheduledAt.getTime() <= (opts.windowHours ?? 48) * 3600_000;
+  const alreadyWritten = !!opts.lastReportAt && opts.lastReportAt.getTime() >= scheduledAt.getTime();
+  return { due: withinWindow && !alreadyWritten, scheduledAt };
 }

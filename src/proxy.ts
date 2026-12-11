@@ -28,5 +28,5 @@ function safeEqual(a: string, b: string) {
 }
 
 export const config = {
-  matcher: ["/((?!api/webhooks|api/health|_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!api/webhooks|api/health|api/cron|_next/static|_next/image|favicon.ico).*)"],
 };

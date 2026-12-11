@@ -5,8 +5,16 @@ import { z } from "zod";
  * Values are validated lazily so that `next build` works without secrets.
  */
 const EnvSchema = z.object({
+  // AI provider: "gemini" (free tier, for testing) or "claude"
+  AI_PROVIDER: z.enum(["gemini", "claude"]).default("gemini"),
+
+  // Google Gemini API (key from Google AI Studio)
+  GEMINI_API_KEY: z.string().default(""),
+  GEMINI_WRITER_MODEL: z.string().default("gemini-3.8-flash"),
+  GEMINI_FAST_MODEL: z.string().default("gemini-3.5-flash-lite"),
+
   // Claude API
-  ANTHROPIC_API_KEY: z.string().min(1),
+  ANTHROPIC_API_KEY: z.string().default(""),
   CLAUDE_WRITER_MODEL: z.string().default("claude-sonnet-5-5"),
   CLAUDE_FAST_MODEL: z.string().default("claude-haiku-5-5"),
 
@@ -38,6 +46,14 @@ const EnvSchema = z.object({
     .transform((v) => v === "true"),
   REPORT_CRON: z.string().default("0 10 * * 6"), // Saturday 10:00
   REPORT_TIMEZONE: z.string().default("Africa/Cairo"),
+}).superRefine((e, ctx) => {
+  // Only the key of the provider in use is required.
+  if (e.AI_PROVIDER === "gemini" && !e.GEMINI_API_KEY) {
+    ctx.addIssue({ code: "custom", path: ["GEMINI_API_KEY"], message: "required when AI_PROVIDER=gemini" });
+  }
+  if (e.AI_PROVIDER === "claude" && !e.ANTHROPIC_API_KEY) {
+    ctx.addIssue({ code: "custom", path: ["ANTHROPIC_API_KEY"], message: "required when AI_PROVIDER=claude" });
+  }
 });
 
 export type Env = z.infer<typeof EnvSchema>;

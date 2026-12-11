@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { BrandProfile } from "../brand";
-import { writeStructured } from "../claude";
+import { writeStructured } from "../llm";
 import { baseSystem } from "./prompts";
 
 export const CaptionDraftSchema = z.object({

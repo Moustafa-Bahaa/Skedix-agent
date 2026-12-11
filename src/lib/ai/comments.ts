@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { BrandProfile } from "../brand";
-import { fastStructured, writeStructured } from "../claude";
+import { fastStructured, writeStructured } from "../llm";
 import { baseSystem } from "./prompts";
 
 export const COMMENT_CATEGORIES = [
@@ -49,7 +49,7 @@ function describeComment(c: CommentInput) {
     .join("\n");
 }
 
-/** Haiku: classify every incoming comment. */
+/** Fast model: classify every incoming comment. */
 export async function classifyComment(brand: BrandProfile, c: CommentInput) {
   return fastStructured({
     system: baseSystem(

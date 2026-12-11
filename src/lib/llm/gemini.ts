@@ -1,0 +1,78 @@
+import { GoogleGenAI, ThinkingLevel, type GenerateContentResponse } from "@google/genai";
+import { z } from "zod";
+import { env } from "../env";
+import { AiRefusalError, type StructuredArgs, type StructuredResult } from "./types";
+
+let client: GoogleGenAI | null = null;
+
+function gemini(): GoogleGenAI {
+  if (!client) client = new GoogleGenAI({ apiKey: env().GEMINI_API_KEY });
+  return client;
+}
+
+const BLOCKED_FINISH = new Set(["SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"]);
+
+const THINKING: Record<"low" | "medium" | "high", ThinkingLevel> = {
+  low: ThinkingLevel.LOW,
+  medium: ThinkingLevel.MEDIUM,
+  high: ThinkingLevel.HIGH,
+};
+
+/** Thinking tokens count against maxOutputTokens on Gemini, so leave room for them. */
+const THINKING_HEADROOM = 8000;
+
+/** Exported for tests: turn a Gemini response into validated data or a clear error. */
+export function parseGeminiResponse<S extends z.ZodType>(
+  res: GenerateContentResponse,
+  schema: S,
+): z.infer<S> {
+  const blockReason = res.promptFeedback?.blockReason;
+  if (blockReason) throw new AiRefusalError("gemini", String(blockReason));
+  const finish = res.candidates?.[0]?.finishReason;
+  if (finish && BLOCKED_FINISH.has(String(finish))) throw new AiRefusalError("gemini", String(finish));
+  const text = res.text;
+  if (!text) throw new Error(`No output from Gemini (finishReason: ${finish ?? "unknown"})`);
+  let json: unknown;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new Error(`Gemini returned invalid JSON (finishReason: ${finish ?? "unknown"})`);
+  }
+  return schema.parse(json);
+}
+
+async function generate<S extends z.ZodType>(
+  model: string,
+  args: StructuredArgs<S>,
+  defaults: { maxTokens: number; effort: "low" | "medium" | "high" },
+): Promise<StructuredResult<z.infer<S>>> {
+  const res = await gemini().models.generateContent({
+    model,
+    contents: args.prompt,
+    config: {
+      systemInstruction: args.system,
+      maxOutputTokens: (args.maxTokens ?? defaults.maxTokens) + THINKING_HEADROOM,
+      thinkingConfig: { thinkingLevel: THINKING[args.effort ?? defaults.effort] },
+      responseMimeType: "application/json",
+      responseJsonSchema: z.toJSONSchema(args.schema),
+    },
+  });
+  const data = parseGeminiResponse(res, args.schema);
+  return {
+    data,
+    model: res.modelVersion ?? model,
+    usage: {
+      input_tokens: res.usageMetadata?.promptTokenCount ?? 0,
+      output_tokens:
+        (res.usageMetadata?.candidatesTokenCount ?? 0) + (res.usageMetadata?.thoughtsTokenCount ?? 0),
+    },
+  };
+}
+
+export function geminiWrite<S extends z.ZodType>(args: StructuredArgs<S>) {
+  return generate(env().GEMINI_WRITER_MODEL, args, { maxTokens: 8000, effort: "medium" });
+}
+
+export function geminiFast<S extends z.ZodType>(args: StructuredArgs<S>) {
+  return generate(env().GEMINI_FAST_MODEL, args, { maxTokens: 2000, effort: "low" });
+}

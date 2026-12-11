@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { BrandProfile } from "../brand";
-import { writeStructured } from "../claude";
+import { writeStructured } from "../llm";
 import type { PostMetrics } from "../meta/graph";
 import { baseSystem } from "./prompts";
 

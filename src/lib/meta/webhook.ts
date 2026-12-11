@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { Platform } from "../db";
 
 /** Verifies X-Hub-Signature-256 against the raw request body. */
 export function verifySignature(rawBody: string, header: string | null, appSecret: string): boolean {
@@ -10,59 +11,89 @@ export function verifySignature(rawBody: string, header: string | null, appSecre
 }
 
 export interface IncomingComment {
-  platform: "facebook" | "instagram";
+  type: "comment";
+  platform: Platform;
+  accountId: string; // the Page id or Instagram account id that received it
   externalId: string; // comment id
   postId: string;
-  parentId: string | null;
+  parentId: string | null; // the top comment this one answers, if any
   authorId: string | null;
   authorName: string | null;
   text: string;
   createdAt: string;
 }
 
+export interface IncomingMessage {
+  type: "message";
+  platform: Platform;
+  accountId: string;
+  /** The other person (sender of an inbound message, recipient of an echo). */
+  contactId: string;
+  messageId: string;
+  text: string;
+  /** True when the Page itself sent it (from Skedix, or from the Meta apps). */
+  fromPage: boolean;
+  createdAt: string;
+}
+
+export type IncomingEvent = IncomingComment | IncomingMessage;
+
 interface Change {
   field?: string;
   value?: Record<string, unknown>;
 }
 
+interface MessagingItem {
+  sender?: { id?: string };
+  recipient?: { id?: string };
+  timestamp?: number;
+  message?: { mid?: string; text?: string; is_echo?: boolean; is_deleted?: boolean; attachments?: unknown[] };
+}
+
 interface Entry {
   id?: string;
   changes?: Change[];
+  messaging?: MessagingItem[];
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.length ? v : null);
 
+export const ATTACHMENT_TEXT = "(صورة أو ملف مرفق)";
+
 /**
- * Turns a Meta webhook payload into new comments.
- * Skips edits/removals, comments without text, and anything written by the page itself
- * (otherwise the agent would answer its own replies).
+ * Turns a Meta webhook payload into new comments and private messages.
+ * Skips comment edits/removals, empty comments, and comments written by the
+ * account itself (otherwise the agent would answer its own replies).
+ * Message echoes (sent by the Page) are kept so the thread shows them.
  */
-export function parseCommentEvents(
-  payload: unknown,
-  own: { pageId: string; igUserId: string; igUsername?: string },
-): IncomingComment[] {
-  const out: IncomingComment[] = [];
+export function parseWebhook(payload: unknown): IncomingEvent[] {
+  const out: IncomingEvent[] = [];
   if (!payload || typeof payload !== "object") return out;
   const p = payload as { object?: string; entry?: Entry[] };
+  const platform: Platform | null = p.object === "page" ? "facebook" : p.object === "instagram" ? "instagram" : null;
+  if (!platform) return out;
 
   for (const entry of p.entry ?? []) {
+    const accountId = str(entry.id);
+    if (!accountId) continue;
+
     for (const change of entry.changes ?? []) {
       const v = change.value ?? {};
 
-      if (p.object === "page" && change.field === "feed") {
+      if (platform === "facebook" && change.field === "feed") {
         if (v.item !== "comment" || v.verb !== "add") continue;
         const from = (v.from ?? {}) as Record<string, unknown>;
         const text = str(v.message);
         const commentId = str(v.comment_id);
         const postId = str(v.post_id);
         if (!text || !commentId || !postId) continue;
-        if (str(from.id) === own.pageId) continue;
+        if (str(from.id) === accountId) continue;
         const created =
-          typeof v.created_time === "number"
-            ? new Date(v.created_time * 1000).toISOString()
-            : new Date().toISOString();
+          typeof v.created_time === "number" ? new Date(v.created_time * 1000).toISOString() : new Date().toISOString();
         out.push({
-          platform: "facebook",
+          type: "comment",
+          platform,
+          accountId,
           externalId: commentId,
           postId,
           parentId: str(v.parent_id) === postId ? null : str(v.parent_id),
@@ -73,28 +104,48 @@ export function parseCommentEvents(
         });
       }
 
-      if (p.object === "instagram" && change.field === "comments") {
+      if (platform === "instagram" && change.field === "comments") {
         const from = (v.from ?? {}) as Record<string, unknown>;
         const media = (v.media ?? {}) as Record<string, unknown>;
         const text = str(v.text);
         const commentId = str(v.id);
         const mediaId = str(media.id);
         if (!text || !commentId || !mediaId) continue;
-        const fromId = str(from.id);
-        const fromUser = str(from.username);
-        if (fromId === own.igUserId) continue;
-        if (own.igUsername && fromUser && fromUser.toLowerCase() === own.igUsername.toLowerCase()) continue;
+        if (str(from.id) === accountId) continue;
         out.push({
-          platform: "instagram",
+          type: "comment",
+          platform,
+          accountId,
           externalId: commentId,
           postId: mediaId,
           parentId: str(v.parent_id),
-          authorId: fromId,
-          authorName: fromUser,
+          authorId: str(from.id),
+          authorName: str(from.username),
           text,
           createdAt: new Date().toISOString(),
         });
       }
+    }
+
+    for (const m of entry.messaging ?? []) {
+      const msg = m.message;
+      if (!msg?.mid || msg.is_deleted) continue;
+      const sender = str(m.sender?.id);
+      const recipient = str(m.recipient?.id);
+      if (!sender || !recipient) continue;
+      const fromPage = Boolean(msg.is_echo) || sender === accountId;
+      const text = str(msg.text) ?? (msg.attachments?.length ? ATTACHMENT_TEXT : null);
+      if (!text) continue;
+      out.push({
+        type: "message",
+        platform,
+        accountId,
+        contactId: fromPage ? recipient : sender,
+        messageId: msg.mid,
+        text,
+        fromPage,
+        createdAt: typeof m.timestamp === "number" ? new Date(m.timestamp).toISOString() : new Date().toISOString(),
+      });
     }
   }
   return out;

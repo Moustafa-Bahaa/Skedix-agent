@@ -1,0 +1,28 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { apiError, requireApi } from "@/lib/auth";
+import { randomCode } from "@/lib/crypto";
+import { env } from "@/lib/env";
+import { loginUrl, OAUTH_COOKIE } from "@/lib/meta/oauth";
+
+export const runtime = "nodejs";
+
+/** Starts "Connect Facebook": opens Meta's login dialog for the current workspace. */
+export async function GET(req: NextRequest) {
+  try {
+    const { ws } = await requireApi({ admin: true });
+    if (!env().META_APP_ID) return NextResponse.json({ error: "META_APP_ID is not set" }, { status: 500 });
+    const state = randomCode();
+    const redirectUri = `${req.nextUrl.origin}/api/channels/callback`;
+    const res = NextResponse.redirect(loginUrl(redirectUri, state));
+    res.cookies.set(OAUTH_COOKIE, `${state}.${ws.id}`, {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: true,
+      path: "/api/channels",
+      maxAge: 600,
+    });
+    return res;
+  } catch (err) {
+    return apiError(err);
+  }
+}

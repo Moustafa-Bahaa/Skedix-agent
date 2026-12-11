@@ -1,11 +1,9 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { env } from "./env";
-import type { IncomingComment } from "./meta/webhook";
-import type { Classification } from "./ai/comments";
 
 let sb: SupabaseClient | null = null;
 
-/** Server-only client. Never import this into a client component. */
+/** Server-only client with the service role. Never import this into a client component. */
 export function db(): SupabaseClient {
   if (!sb) {
     const e = env();
@@ -16,234 +14,491 @@ export function db(): SupabaseClient {
   return sb;
 }
 
-function check<T>(res: { data: T; error: { message: string } | null }): T {
+function check<T>(res: { data: T; error: { message: string; code?: string } | null }): T {
   if (res.error) throw new Error(`[db] ${res.error.message}`);
   return res.data;
 }
 
-export type CommentStatus =
+export type Platform = "facebook" | "instagram";
+
+// ---------- Workspaces ----------
+
+export interface WorkspaceRow {
+  id: string;
+  slug: string;
+  name: string;
+  brand: Record<string, unknown>;
+  auto_reply_enabled: boolean;
+  telegram_chat_id: string | null;
+  telegram_link_code: string | null;
+  created_at: string;
+}
+
+export type Role = "owner" | "admin" | "member";
+
+export async function getWorkspace(id: string): Promise<WorkspaceRow | null> {
+  return check(await db().from("workspaces").select("*").eq("id", id).maybeSingle()) as WorkspaceRow | null;
+}
+
+export async function listAllWorkspaces(): Promise<WorkspaceRow[]> {
+  return check(await db().from("workspaces").select("*").order("created_at")) as WorkspaceRow[];
+}
+
+export async function listMyWorkspaces(userId: string): Promise<(WorkspaceRow & { role: Role })[]> {
+  const rows = check(
+    await db().from("workspace_members").select("role, workspaces(*)").eq("user_id", userId).order("created_at"),
+  ) as unknown as { role: Role; workspaces: WorkspaceRow }[];
+  return rows.filter((r) => r.workspaces).map((r) => ({ ...r.workspaces, role: r.role }));
+}
+
+export async function memberRole(workspaceId: string, userId: string): Promise<Role | null> {
+  const row = check(
+    await db()
+      .from("workspace_members")
+      .select("role")
+      .eq("workspace_id", workspaceId)
+      .eq("user_id", userId)
+      .maybeSingle(),
+  ) as { role: Role } | null;
+  return row?.role ?? null;
+}
+
+export async function createWorkspace(w: { name: string; slug: string; brand: object; ownerId: string }) {
+  const ws = check(
+    await db().from("workspaces").insert({ name: w.name, slug: w.slug, brand: w.brand }).select("*").single(),
+  ) as WorkspaceRow;
+  check(await db().from("workspace_members").insert({ workspace_id: ws.id, user_id: w.ownerId, role: "owner" }));
+  return ws;
+}
+
+export async function slugTaken(slug: string): Promise<boolean> {
+  const row = check(await db().from("workspaces").select("id").eq("slug", slug).maybeSingle());
+  return Boolean(row);
+}
+
+export async function updateWorkspace(
+  id: string,
+  patch: Partial<Pick<WorkspaceRow, "name" | "brand" | "auto_reply_enabled" | "telegram_chat_id" | "telegram_link_code">>,
+) {
+  check(await db().from("workspaces").update(patch).eq("id", id));
+}
+
+export async function findWorkspaceByLinkCode(code: string): Promise<WorkspaceRow | null> {
+  return check(
+    await db().from("workspaces").select("*").eq("telegram_link_code", code).maybeSingle(),
+  ) as WorkspaceRow | null;
+}
+
+// ---------- Channels ----------
+
+export interface ChannelRow {
+  id: string;
+  workspace_id: string;
+  platform: Platform;
+  external_id: string;
+  page_id: string;
+  name: string;
+  username: string | null;
+  access_token: string | null;
+  status: "active" | "disconnected" | "error";
+  error: string | null;
+  created_at: string;
+}
+
+export async function listChannels(workspaceId: string): Promise<ChannelRow[]> {
+  return check(
+    await db().from("channels").select("*").eq("workspace_id", workspaceId).order("created_at"),
+  ) as ChannelRow[];
+}
+
+export async function getChannel(id: string): Promise<ChannelRow> {
+  return check(await db().from("channels").select("*").eq("id", id).single()) as ChannelRow;
+}
+
+export async function findChannel(platform: Platform, externalId: string): Promise<ChannelRow | null> {
+  return check(
+    await db()
+      .from("channels")
+      .select("*")
+      .eq("platform", platform)
+      .eq("external_id", externalId)
+      .eq("status", "active")
+      .maybeSingle(),
+  ) as ChannelRow | null;
+}
+
+/** Adds a channel, or reconnects it. A channel already in another workspace is refused. */
+export async function upsertChannel(c: Omit<ChannelRow, "id" | "created_at" | "status" | "error">) {
+  const existing = check(
+    await db().from("channels").select("*").eq("platform", c.platform).eq("external_id", c.external_id).maybeSingle(),
+  ) as ChannelRow | null;
+  if (existing && existing.workspace_id !== c.workspace_id && existing.status === "active") {
+    throw new Error(`${c.name} is already connected to another workspace`);
+  }
+  if (existing) {
+    check(
+      await db()
+        .from("channels")
+        .update({ ...c, status: "active", error: null })
+        .eq("id", existing.id),
+    );
+    return existing.id;
+  }
+  const row = check(await db().from("channels").insert(c).select("id").single()) as { id: string };
+  return row.id;
+}
+
+export async function updateChannel(id: string, patch: Partial<Pick<ChannelRow, "status" | "error" | "access_token">>) {
+  check(await db().from("channels").update(patch).eq("id", id));
+}
+
+// ---------- Conversations ----------
+
+export type ConversationStatus =
   | "new"
   | "pending_approval"
-  | "auto_replied"
+  | "needs_owner"
   | "replied"
-  | "rejected"
-  | "notify"
+  | "auto_replied"
+  | "done"
   | "ignored"
   | "error";
 
-export interface CommentRow {
+export interface ConversationRow {
   id: string;
-  brand_id: string;
-  platform: "facebook" | "instagram";
-  external_id: string;
-  post_id: string;
-  parent_id: string | null;
-  author_id: string | null;
-  author_name: string | null;
-  text: string;
+  workspace_id: string;
+  channel_id: string;
+  platform: Platform;
+  kind: "comment" | "message";
+  thread_key: string;
+  contact_id: string | null;
+  contact_name: string | null;
+  post_id: string | null;
   post_text: string | null;
-  commented_at: string;
-  received_at: string;
+  status: ConversationStatus;
   category: string | null;
-  faq_id: string | null;
-  status: CommentStatus;
+  classification: Record<string, unknown> | null;
   decision_reason: string | null;
+  error: string | null;
+  last_message_at: string;
+  last_inbound_at: string | null;
+  last_message_text: string | null;
+  created_at: string;
 }
 
-export interface ReplyDraftRow {
+/** Finds the conversation for a thread, creating it the first time. */
+export async function getOrCreateConversation(c: {
+  workspace_id: string;
+  channel_id: string;
+  platform: Platform;
+  kind: "comment" | "message";
+  thread_key: string;
+  contact_id: string | null;
+  contact_name: string | null;
+  post_id: string | null;
+}): Promise<ConversationRow> {
+  const found = check(
+    await db()
+      .from("conversations")
+      .select("*")
+      .eq("channel_id", c.channel_id)
+      .eq("kind", c.kind)
+      .eq("thread_key", c.thread_key)
+      .maybeSingle(),
+  ) as ConversationRow | null;
+  if (found) return found;
+  const res = await db()
+    .from("conversations")
+    .upsert(c, { onConflict: "channel_id,kind,thread_key", ignoreDuplicates: true })
+    .select("*");
+  const rows = check(res) as ConversationRow[];
+  if (rows.length) return rows[0];
+  // Created by a parallel delivery between the read and the insert.
+  return check(
+    await db()
+      .from("conversations")
+      .select("*")
+      .eq("channel_id", c.channel_id)
+      .eq("kind", c.kind)
+      .eq("thread_key", c.thread_key)
+      .single(),
+  ) as ConversationRow;
+}
+
+export async function getConversation(id: string): Promise<ConversationRow> {
+  return check(await db().from("conversations").select("*").eq("id", id).single()) as ConversationRow;
+}
+
+export async function updateConversation(
+  id: string,
+  patch: Partial<
+    Pick<
+      ConversationRow,
+      | "status"
+      | "category"
+      | "classification"
+      | "decision_reason"
+      | "error"
+      | "post_text"
+      | "contact_name"
+      | "last_message_at"
+      | "last_inbound_at"
+      | "last_message_text"
+    >
+  >,
+) {
+  check(await db().from("conversations").update(patch).eq("id", id));
+}
+
+export interface InboxFilter {
+  platform?: Platform;
+  kind?: "comment" | "message";
+  waiting?: boolean;
+  search?: string;
+  limit?: number;
+}
+
+export const WAITING: ConversationStatus[] = ["pending_approval", "needs_owner", "error"];
+
+export async function listConversations(workspaceId: string, f: InboxFilter = {}): Promise<ConversationRow[]> {
+  let q = db()
+    .from("conversations")
+    .select("*")
+    .eq("workspace_id", workspaceId)
+    .neq("status", "ignored")
+    .order("last_message_at", { ascending: false })
+    .limit(f.limit ?? 80);
+  if (f.platform) q = q.eq("platform", f.platform);
+  if (f.kind) q = q.eq("kind", f.kind);
+  if (f.waiting) q = q.in("status", WAITING);
+  if (f.search) {
+    const s = f.search.replace(/[%,()]/g, " ").trim();
+    if (s) q = q.or(`contact_name.ilike.%${s}%,last_message_text.ilike.%${s}%`);
+  }
+  return check(await q) as ConversationRow[];
+}
+
+export async function countWaiting(workspaceId: string) {
+  const rows = check(
+    await db().from("conversations").select("platform").eq("workspace_id", workspaceId).in("status", WAITING),
+  ) as { platform: Platform }[];
+  return {
+    all: rows.length,
+    facebook: rows.filter((r) => r.platform === "facebook").length,
+    instagram: rows.filter((r) => r.platform === "instagram").length,
+  };
+}
+
+export async function listErroredConversationsSince(workspaceId: string, sinceIso: string, limit = 20) {
+  return check(
+    await db()
+      .from("conversations")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("status", "error")
+      .gte("last_message_at", sinceIso)
+      .order("last_message_at")
+      .limit(limit),
+  ) as ConversationRow[];
+}
+
+// ---------- Messages ----------
+
+export interface MessageRow {
   id: string;
-  comment_id: string;
+  conversation_id: string;
+  workspace_id: string;
+  direction: "in" | "out";
+  sent_by: "contact" | "owner" | "agent";
+  external_id: string | null;
+  text: string;
+  author_name: string | null;
+  created_at: string;
+}
+
+/** Stores a message once. Returns null when Meta delivered it before (webhook retry). */
+export async function insertMessage(
+  m: Omit<MessageRow, "id" | "created_at"> & { created_at?: string },
+): Promise<MessageRow | null> {
+  if (m.external_id) {
+    const dup = check(
+      await db()
+        .from("messages")
+        .select("id")
+        .eq("conversation_id", m.conversation_id)
+        .eq("external_id", m.external_id)
+        .maybeSingle(),
+    );
+    if (dup) return null;
+  }
+  const res = await db().from("messages").insert(m).select("*").single();
+  if (res.error?.code === "23505") return null; // unique index: a parallel retry won
+  return check(res) as MessageRow;
+}
+
+export async function listMessages(conversationId: string): Promise<MessageRow[]> {
+  return check(
+    await db().from("messages").select("*").eq("conversation_id", conversationId).order("created_at").limit(200),
+  ) as MessageRow[];
+}
+
+export async function lastInboundMessage(conversationId: string): Promise<MessageRow | null> {
+  return check(
+    await db()
+      .from("messages")
+      .select("*")
+      .eq("conversation_id", conversationId)
+      .eq("direction", "in")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ) as MessageRow | null;
+}
+
+// ---------- Drafts ----------
+
+export interface DraftRow {
+  id: string;
+  conversation_id: string;
+  message_id: string | null;
   text: string;
   final_text: string | null;
   model: string | null;
   confidence: number | null;
   status: "pending" | "sent" | "rejected" | "failed";
-  created_at: string;
+  sent_external_id: string | null;
   error: string | null;
+  created_at: string;
+  decided_at: string | null;
 }
 
-export async function getCommentByExternalId(
-  platform: CommentRow["platform"],
-  externalId: string,
-): Promise<CommentRow | null> {
-  const res = await db()
-    .from("comments")
-    .select("*")
-    .eq("platform", platform)
-    .eq("external_id", externalId)
-    .maybeSingle();
-  return check(res) as CommentRow | null;
-}
-
-/** Comments whose processing failed (for example a rate limit) since a time. */
-export async function listErroredCommentsSince(brandId: string, sinceIso: string, limit = 20) {
-  return check(
-    await db()
-      .from("comments")
-      .select("*")
-      .eq("brand_id", brandId)
-      .eq("status", "error")
-      .gte("received_at", sinceIso)
-      .order("received_at", { ascending: true })
-      .limit(limit),
-  ) as CommentRow[];
-}
-
-/** Inserts a comment once. Returns null if it was already stored (webhook retry). */
-export async function insertComment(brandId: string, c: IncomingComment): Promise<CommentRow | null> {
-  const res = await db()
-    .from("comments")
-    .upsert(
-      {
-        brand_id: brandId,
-        platform: c.platform,
-        external_id: c.externalId,
-        post_id: c.postId,
-        parent_id: c.parentId,
-        author_id: c.authorId,
-        author_name: c.authorName,
-        text: c.text,
-        commented_at: c.createdAt,
-      },
-      { onConflict: "platform,external_id", ignoreDuplicates: true },
-    )
-    .select("*");
-  const rows = check(res) as CommentRow[] | null;
-  return rows && rows.length ? rows[0] : null;
-}
-
-export async function getComment(id: string): Promise<CommentRow> {
-  return check(await db().from("comments").select("*").eq("id", id).single()) as CommentRow;
-}
-
-export async function updateComment(
-  id: string,
-  patch: Partial<{
-    status: CommentStatus;
-    category: string;
-    faq_id: string | null;
-    classification: Classification;
-    decision_reason: string;
-    post_text: string | null;
-    error: string | null;
-  }>,
-) {
-  check(await db().from("comments").update(patch).eq("id", id));
-}
-
-export async function insertReplyDraft(d: {
-  comment_id: string;
+export async function insertDraft(d: {
+  conversation_id: string;
+  message_id: string | null;
   text: string;
   model: string;
   confidence: number;
-  status?: ReplyDraftRow["status"];
-}): Promise<ReplyDraftRow> {
-  return check(await db().from("reply_drafts").insert(d).select("*").single()) as ReplyDraftRow;
-}
-
-export async function updateReplyDraft(
-  id: string,
-  patch: Partial<Pick<ReplyDraftRow, "status" | "final_text" | "error">> & {
-    sent_reply_id?: string;
-    decided_at?: string;
-  },
-) {
-  check(await db().from("reply_drafts").update(patch).eq("id", id));
-}
-
-export async function getReplyDraft(id: string): Promise<ReplyDraftRow> {
-  return check(await db().from("reply_drafts").select("*").eq("id", id).single()) as ReplyDraftRow;
-}
-
-export interface InboxItem {
-  comment: CommentRow;
-  draft: ReplyDraftRow | null;
-}
-
-/** Comments waiting on the owner: drafts to approve and comments flagged for him. */
-export async function listInbox(brandId: string, limit = 50): Promise<InboxItem[]> {
-  const comments = check(
+}): Promise<DraftRow> {
+  // A newer draft replaces any pending one for the same conversation.
+  check(
     await db()
-      .from("comments")
-      .select("*")
-      .eq("brand_id", brandId)
-      .in("status", ["pending_approval", "notify", "error"])
-      .order("received_at", { ascending: false })
-      .limit(limit),
-  ) as CommentRow[];
-  if (!comments.length) return [];
-  const drafts = check(
-    await db()
-      .from("reply_drafts")
-      .select("*")
-      .in(
-        "comment_id",
-        comments.map((c) => c.id),
-      )
+      .from("drafts")
+      .update({ status: "rejected", decided_at: new Date().toISOString() })
+      .eq("conversation_id", d.conversation_id)
       .eq("status", "pending"),
-  ) as ReplyDraftRow[];
-  const byComment = new Map(drafts.map((d) => [d.comment_id, d]));
-  return comments.map((c) => ({ comment: c, draft: byComment.get(c.id) ?? null }));
+  );
+  return check(await db().from("drafts").insert(d).select("*").single()) as DraftRow;
 }
 
-export async function countAutoRepliesSince(brandId: string, sinceIso: string): Promise<number> {
+export async function getDraft(id: string): Promise<DraftRow> {
+  return check(await db().from("drafts").select("*").eq("id", id).single()) as DraftRow;
+}
+
+export async function pendingDraft(conversationId: string): Promise<DraftRow | null> {
+  return check(
+    await db()
+      .from("drafts")
+      .select("*")
+      .eq("conversation_id", conversationId)
+      .eq("status", "pending")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
+  ) as DraftRow | null;
+}
+
+export async function updateDraft(
+  id: string,
+  patch: Partial<Pick<DraftRow, "status" | "final_text" | "error" | "sent_external_id" | "decided_at">>,
+) {
+  check(await db().from("drafts").update(patch).eq("id", id));
+}
+
+/** Recent replies the owner edited before sending: the agent learns the owner's style from them. */
+export async function listEditedReplies(workspaceId: string, limit = 8) {
+  const rows = check(
+    await db()
+      .from("drafts")
+      .select("text, final_text, conversations!inner(workspace_id)")
+      .eq("conversations.workspace_id", workspaceId)
+      .eq("status", "sent")
+      .not("final_text", "is", null)
+      .order("decided_at", { ascending: false })
+      .limit(40),
+  ) as unknown as { text: string; final_text: string }[];
+  return rows.filter((r) => r.final_text.trim() !== r.text.trim()).slice(0, limit);
+}
+
+// ---------- Log, stats, reports, captions ----------
+
+export async function logAction(ws: WorkspaceRow, kind: string, refId: string | null, detail: object) {
+  check(
+    await db().from("action_log").insert({ brand_id: ws.slug, workspace_id: ws.id, kind, ref_id: refId, detail }),
+  );
+}
+
+export async function countAutoRepliesSince(workspaceId: string, sinceIso: string): Promise<number> {
   const res = await db()
     .from("action_log")
     .select("id", { count: "exact", head: true })
-    .eq("brand_id", brandId)
+    .eq("workspace_id", workspaceId)
     .eq("kind", "auto_reply")
     .gte("created_at", sinceIso);
   if (res.error) throw new Error(`[db] ${res.error.message}`);
   return res.count ?? 0;
 }
 
-export async function logAction(brandId: string, kind: string, refId: string | null, detail: object) {
-  check(await db().from("action_log").insert({ brand_id: brandId, kind, ref_id: refId, detail }));
-}
-
-export async function commentStatsSince(brandId: string, sinceIso: string) {
+export async function conversationStatsSince(workspaceId: string, sinceIso: string) {
   const rows = check(
     await db()
-      .from("comments")
-      .select("category,status")
-      .eq("brand_id", brandId)
-      .gte("received_at", sinceIso),
-  ) as { category: string | null; status: CommentStatus }[];
+      .from("conversations")
+      .select("category,status,kind")
+      .eq("workspace_id", workspaceId)
+      .gte("created_at", sinceIso),
+  ) as { category: string | null; status: ConversationStatus; kind: string }[];
   const byCategory: Record<string, number> = {};
   let autoReplied = 0;
   let approved = 0;
   let pending = 0;
+  let messages = 0;
   for (const r of rows) {
     const k = r.category ?? "unclassified";
     byCategory[k] = (byCategory[k] ?? 0) + 1;
     if (r.status === "auto_replied") autoReplied++;
     if (r.status === "replied") approved++;
-    if (r.status === "pending_approval") pending++;
+    if (r.status === "pending_approval" || r.status === "needs_owner") pending++;
+    if (r.kind === "message") messages++;
   }
-  return { total: rows.length, byCategory, autoReplied, approved, pending };
+  return { total: rows.length, comments: rows.length - messages, messages, byCategory, autoReplied, approved, pending };
 }
 
-export async function saveCaptionDraft(brandId: string, request: object, result: object, model: string) {
+export async function saveCaptionDraft(ws: WorkspaceRow, request: object, result: object, model: string) {
   return check(
-    await db().from("caption_drafts").insert({ brand_id: brandId, request, result, model }).select("*").single(),
+    await db()
+      .from("caption_drafts")
+      .insert({ brand_id: ws.slug, workspace_id: ws.id, request, result, model })
+      .select("id")
+      .single(),
   ) as { id: string };
 }
 
-export async function saveWeeklyPlan(brandId: string, plan: object, model: string) {
+export async function saveWeeklyPlan(ws: WorkspaceRow, plan: object, model: string) {
   return check(
-    await db().from("weekly_plans").insert({ brand_id: brandId, plan, model }).select("*").single(),
+    await db().from("weekly_plans").insert({ brand_id: ws.slug, workspace_id: ws.id, plan, model }).select("id").single(),
   ) as { id: string };
 }
 
-export async function saveReport(r: {
-  brand_id: string;
-  period_start: string;
-  period_end: string;
-  data: object;
-  report: object;
-  model: string;
-}) {
-  return check(await db().from("reports").insert(r).select("*").single()) as { id: string };
+export async function saveReport(
+  ws: WorkspaceRow,
+  r: { period_start: string; period_end: string; data: object; report: object; model: string },
+) {
+  return check(
+    await db()
+      .from("reports")
+      .insert({ ...r, brand_id: ws.slug, workspace_id: ws.id })
+      .select("id")
+      .single(),
+  ) as { id: string };
 }
 
 export interface ReportRow {
@@ -261,13 +516,20 @@ export interface ReportRow {
   created_at: string;
 }
 
-export async function listReports(brandId: string, limit = 12): Promise<ReportRow[]> {
+export async function listReports(workspaceId: string, limit = 12): Promise<ReportRow[]> {
   return check(
     await db()
       .from("reports")
       .select("*")
-      .eq("brand_id", brandId)
+      .eq("workspace_id", workspaceId)
       .order("created_at", { ascending: false })
       .limit(limit),
   ) as ReportRow[];
+}
+
+/** Copies a phase 1 brand's comments into a workspace (SQL function in migration 0002). */
+export async function importPhase1(workspaceId: string, brandId: string): Promise<number> {
+  return check(
+    await db().rpc("import_phase1_comments", { p_workspace: workspaceId, p_brand: brandId }),
+  ) as number;
 }

@@ -4,8 +4,8 @@ import { z } from "zod";
 
 /**
  * The brand profile is the agent's "memory" of how a page speaks.
- * Phase 1 keeps it as a JSON file in /config; later it moves to the database
- * (one row per client) and gets pgvector examples.
+ * Each workspace keeps its own in workspaces.brand (edited in Settings).
+ * The JSON files in /config only seed a new workspace.
  */
 export const FaqSchema = z.object({
   id: z.string(),
@@ -26,10 +26,10 @@ export const AutoReplyRulesSchema = z.object({
 export const BrandProfileSchema = z.object({
   id: z.string(),
   name: z.string(),
-  description: z.string(),
-  audience: z.string(),
-  voice: z.array(z.string()),
-  language: z.string(),
+  description: z.string().default(""),
+  audience: z.string().default(""),
+  voice: z.array(z.string()).default([]),
+  language: z.string().default("Egyptian Arabic"),
   sampleCaptions: z.array(z.string()).default([]),
   faqs: z.array(FaqSchema).default([]),
   bannedWords: z.array(z.string()).default([]),
@@ -55,6 +55,20 @@ export function loadBrand(brandId: string): BrandProfile {
   const profile = BrandProfileSchema.parse(JSON.parse(readFileSync(file, "utf8")));
   cache.set(brandId, profile);
   return profile;
+}
+
+/** The brand profile of a workspace, with defaults for anything not filled in yet. */
+export function brandOf(ws: { slug: string; name: string; brand: Record<string, unknown> }): BrandProfile {
+  return BrandProfileSchema.parse({ ...ws.brand, id: ws.slug, name: (ws.brand.name as string) || ws.name });
+}
+
+/** Starting profile for a new workspace: the matching /config file if there is one. */
+export function seedBrand(slug: string, name: string): BrandProfile {
+  try {
+    return { ...loadBrand(slug), id: slug, name };
+  } catch {
+    return BrandProfileSchema.parse({ id: slug, name });
+  }
 }
 
 /** Renders the brand profile as stable text for the system prompt (cache-friendly). */

@@ -1,0 +1,75 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { requireApi } from "@/lib/auth";
+import { encryptSecret } from "@/lib/crypto";
+import { upsertChannel } from "@/lib/db";
+import { env } from "@/lib/env";
+import { subscribePage } from "@/lib/meta/graph";
+import { exchangeCode, listManagedPages, OAUTH_COOKIE } from "@/lib/meta/oauth";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+/**
+ * Meta sends the owner back here after the login dialog. Every Page they
+ * allowed becomes a channel, and so does the Instagram account linked to it.
+ */
+export async function GET(req: NextRequest) {
+  const back = (q: Record<string, string>) => {
+    const url = new URL("/settings", req.nextUrl.origin);
+    for (const [k, v] of Object.entries(q)) url.searchParams.set(k, v);
+    const res = NextResponse.redirect(url);
+    res.cookies.delete({ name: OAUTH_COOKIE, path: "/api/channels" });
+    return res;
+  };
+
+  try {
+    const { ws } = await requireApi({ admin: true });
+    const p = req.nextUrl.searchParams;
+    const [state, wsId] = (req.cookies.get(OAUTH_COOKIE)?.value ?? "").split(".");
+    if (!state || state !== p.get("state") || wsId !== ws.id) return back({ error: "انتهت مهلة الربط، جرب تاني" });
+    if (p.get("error")) return back({ error: "الربط اتلغى من فيسبوك" });
+    const code = p.get("code");
+    if (!code) return back({ error: "فيسبوك مرجعش كود الربط" });
+
+    const userToken = await exchangeCode(code, `${req.nextUrl.origin}/api/channels/callback`);
+    const pages = await listManagedPages(userToken);
+    if (!pages.length) return back({ error: "مفيش صفحات اختارتها، أو الصلاحيات ناقصة" });
+
+    const key = env().TOKEN_ENCRYPTION_KEY;
+    let connected = 0;
+    const problems: string[] = [];
+    for (const page of pages) {
+      try {
+        const token = encryptSecret(page.accessToken, key);
+        await subscribePage(page.id, page.accessToken);
+        await upsertChannel({
+          workspace_id: ws.id,
+          platform: "facebook",
+          external_id: page.id,
+          page_id: page.id,
+          name: page.name,
+          username: null,
+          access_token: token,
+        });
+        connected++;
+        if (page.instagram) {
+          await upsertChannel({
+            workspace_id: ws.id,
+            platform: "instagram",
+            external_id: page.instagram.id,
+            page_id: page.id,
+            name: page.instagram.username ?? page.instagram.name ?? page.name,
+            username: page.instagram.username,
+            access_token: token,
+          });
+          connected++;
+        }
+      } catch (err) {
+        problems.push(`${page.name}: ${(err as Error).message}`);
+      }
+    }
+    return back(problems.length ? { connected: String(connected), error: problems.join(" | ").slice(0, 400) } : { connected: String(connected) });
+  } catch (err) {
+    return back({ error: (err as Error).message.slice(0, 300) });
+  }
+}

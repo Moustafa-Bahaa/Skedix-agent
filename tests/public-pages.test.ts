@@ -1,53 +1,57 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { NextRequest } from "next/server";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { isPublicPath, proxy } from "../src/proxy";
-import PrivacyPage from "../src/app/privacy/page";
-import TermsPage from "../src/app/terms/page";
-import DataDeletionPage from "../src/app/data-deletion/page";
+import PrivacyPage from "../src/app/(site)/privacy/page";
+import TermsPage from "../src/app/(site)/terms/page";
+import DataDeletionPage from "../src/app/(site)/data-deletion/page";
 
-const req = (path: string, headers: Record<string, string> = {}) =>
-  new NextRequest(`https://skedix-agent.test${path}`, { headers });
+const req = (path: string, cookies: Record<string, string> = {}) => {
+  const r = new NextRequest(`https://skedix-agent.test${path}`);
+  for (const [k, v] of Object.entries(cookies)) r.cookies.set(k, v);
+  return r;
+};
 
-let savedPassword: string | undefined;
-beforeAll(() => {
-  savedPassword = process.env.DASHBOARD_PASSWORD;
-  process.env.DASHBOARD_PASSWORD = "test-password";
-});
-afterAll(() => {
-  if (savedPassword === undefined) delete process.env.DASHBOARD_PASSWORD;
-  else process.env.DASHBOARD_PASSWORD = savedPassword;
-});
-
-describe("public paths skip the dashboard password", () => {
-  for (const path of ["/privacy", "/terms", "/data-deletion", "/privacy/", "/api/webhooks/meta", "/api/health"]) {
-    it(`${path} returns 200 without auth`, () => {
+describe("public paths need no sign-in", () => {
+  for (const path of [
+    "/privacy",
+    "/terms",
+    "/data-deletion",
+    "/privacy/",
+    "/login",
+    "/signup",
+    "/auth/callback",
+    "/api/webhooks/meta",
+    "/api/telegram/webhook",
+    "/api/health",
+  ]) {
+    it(`${path} returns 200 without a session`, async () => {
       expect(isPublicPath(path)).toBe(true);
-      expect(proxy(req(path)).status).toBe(200);
+      expect((await proxy(req(path))).status).toBe(200);
     });
   }
-
-  it("works even when the dashboard password is missing", () => {
-    delete process.env.DASHBOARD_PASSWORD;
-    expect(proxy(req("/privacy")).status).toBe(200);
-    expect(proxy(req("/approvals")).status).toBe(500);
-    process.env.DASHBOARD_PASSWORD = "test-password";
-  });
 });
 
-describe("everything else stays protected", () => {
-  for (const path of ["/", "/approvals", "/captions", "/reports", "/api/approvals", "/api/plan", "/privacy-x", "/api/webhooks/other"]) {
-    it(`${path} asks for auth`, () => {
+describe("everything else needs a session", () => {
+  for (const path of ["/", "/inbox", "/settings", "/captions", "/onboarding", "/privacy-x"]) {
+    it(`${path} sends a signed-out visitor to /login`, async () => {
       expect(isPublicPath(path)).toBe(false);
-      expect(proxy(req(path)).status).toBe(401);
+      const res = await proxy(req(path));
+      expect(res.status).toBe(307);
+      const to = new URL(res.headers.get("location")!);
+      expect(to.pathname).toBe("/login");
+      if (path !== "/") expect(to.searchParams.get("next")).toBe(path);
     });
   }
 
-  it("lets the right password in", () => {
-    const auth = "Basic " + btoa("admin:test-password");
-    expect(proxy(req("/approvals", { authorization: auth })).status).toBe(200);
-  });
+  for (const path of ["/api/webhooks/other", "/api/conversations/x", "/api/settings", "/api/channels/connect", "/api/captions"]) {
+    it(`${path} answers 401 JSON without a session`, async () => {
+      const res = await proxy(req(path));
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "Sign in first" });
+    });
+  }
 });
 
 describe("legal pages render in Arabic and English", () => {

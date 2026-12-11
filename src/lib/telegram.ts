@@ -1,0 +1,40 @@
+import { env } from "./env";
+
+/**
+ * Free alerts through a Telegram bot. The owner opens
+ * t.me/<bot>?start=<workspace link code>; the bot's webhook stores the chat id.
+ */
+
+export function telegramReady() {
+  const e = env();
+  return Boolean(e.TELEGRAM_BOT_TOKEN && e.TELEGRAM_BOT_USERNAME);
+}
+
+export function telegramConnectLink(code: string) {
+  return `https://t.me/${env().TELEGRAM_BOT_USERNAME}?start=${encodeURIComponent(code)}`;
+}
+
+export async function telegramApi<T = unknown>(method: string, body: object): Promise<T> {
+  const res = await fetch(`https://api.telegram.org/bot${env().TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const json = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string };
+  if (!json.ok) throw new Error(`Telegram ${method}: ${json.description ?? res.status}`);
+  return json.result as T;
+}
+
+export async function sendTelegram(chatId: string, text: string): Promise<void> {
+  if (!telegramReady()) return;
+  await telegramApi("sendMessage", { chat_id: chatId, text, disable_web_page_preview: true });
+}
+
+/** Reads "/start <code>" sent to the bot. */
+export function parseStartCommand(update: unknown): { chatId: string; code: string | null } | null {
+  const msg = (update as { message?: { chat?: { id?: number | string }; text?: string } })?.message;
+  if (!msg?.chat?.id || typeof msg.text !== "string") return null;
+  const m = msg.text.trim().match(/^\/start(?:@\w+)?(?:\s+(\S+))?$/);
+  if (!m) return null;
+  return { chatId: String(msg.chat.id), code: m[1] ?? null };
+}

@@ -15,7 +15,7 @@ export function LegalLinks() {
 
 export function Ar({ children }: { children: React.ReactNode }) {
   return (
-    <section className="card" lang="ar" dir="rtl">
+    <section className="panel" lang="ar" dir="rtl">
       {children}
     </section>
   );
@@ -23,7 +23,7 @@ export function Ar({ children }: { children: React.ReactNode }) {
 
 export function En({ children }: { children: React.ReactNode }) {
   return (
-    <section className="card" lang="en" dir="ltr">
+    <section className="panel" lang="en" dir="ltr">
       {children}
     </section>
   );

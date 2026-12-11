@@ -1,32 +1,23 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Skedix Agent",
-  description: "AI agent for BBCode pages",
+  description: "صندوق وارد واحد لكومنتات ورسايل صفحاتك، مع ردود جاهزة من الذكاء الاصطناعي",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="ar" dir="rtl">
-      <body>
-        <div className="shell">
-          <nav>
-            <span className="brand">Skedix Agent · BBCode</span>
-            <Link href="/">الرئيسية</Link>
-            <Link href="/approvals">الموافقات</Link>
-            <Link href="/captions">الكابشن والخطة</Link>
-            <Link href="/reports">التقارير</Link>
-          </nav>
-          {children}
-          <footer>
-            <Link href="/privacy">الخصوصية · Privacy</Link>
-            <Link href="/terms">الشروط · Terms</Link>
-            <Link href="/data-deletion">حذف البيانات · Data deletion</Link>
-          </footer>
-        </div>
-      </body>
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
+        <link
+          rel="stylesheet"
+          href="https://fonts.googleapis.com/css2?family=Readex+Pro:wght@300;400;500;600;700&display=swap"
+        />
+      </head>
+      <body>{children}</body>
     </html>
   );
 }

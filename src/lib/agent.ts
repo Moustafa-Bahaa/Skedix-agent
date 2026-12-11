@@ -1,181 +1,360 @@
-import { loadBrand } from "./brand";
-import { classifyComment, draftReply } from "./ai/comments";
+import { brandOf } from "./brand";
+import { classifyComment, draftReply, type CommentInput } from "./ai/comments";
 import { writeWeeklyReport } from "./ai/report";
 import {
-  commentStatsSince,
+  conversationStatsSince,
   countAutoRepliesSince,
-  getComment,
-  getCommentByExternalId,
-  listErroredCommentsSince,
+  findChannel,
+  getChannel,
+  getConversation,
+  getDraft,
+  getOrCreateConversation,
+  getWorkspace,
+  insertDraft,
+  insertMessage,
+  lastInboundMessage,
+  listChannels,
+  listEditedReplies,
+  listErroredConversationsSince,
+  listMessages,
   listReports,
-  getReplyDraft,
-  insertComment,
-  insertReplyDraft,
   logAction,
+  pendingDraft,
   saveReport,
-  updateComment,
-  updateReplyDraft,
+  updateConversation,
+  updateDraft,
+  type ChannelRow,
+  type ConversationRow,
+  type MessageRow,
+  type WorkspaceRow,
 } from "./db";
 import { env } from "./env";
-import { getPostText, getRecentPosts, replyToComment } from "./meta/graph";
-import type { IncomingComment } from "./meta/webhook";
+import {
+  getPostText,
+  getRecentPosts,
+  getSenderName,
+  hideComment,
+  replyToComment,
+  sendPrivateMessage,
+} from "./meta/graph";
+import type { IncomingComment, IncomingEvent, IncomingMessage } from "./meta/webhook";
 import { decide, violatesBrand } from "./policy";
 import { isReportDue } from "./schedule";
-import type { CommentRow } from "./db";
+import { sendTelegram } from "./telegram";
 
-/**
- * Workflow for one new comment. The code controls every step; the model only
- * classifies and drafts. Nothing is posted unless the policy says so.
- */
-export async function processComment(brandId: string, incoming: IncomingComment) {
-  const brand = loadBrand(brandId);
-  let row = await insertComment(brandId, incoming);
-  if (!row) {
-    // Already stored. Only a comment whose earlier try failed is processed again;
-    // anything else is a duplicate delivery from Meta.
-    const existing = await getCommentByExternalId(incoming.platform, incoming.externalId);
-    if (!existing || existing.status !== "error") return { skipped: "duplicate" as const };
-    row = existing;
-    await updateComment(row.id, { status: "new", error: null });
+const DAY_MS = 86400_000;
+
+/** Meta lets a page answer a private message normally only within 24 hours of the person's last message. */
+export function canReplyPrivately(lastInboundAt: string | null, now = Date.now()): boolean {
+  return Boolean(lastInboundAt) && now - new Date(lastInboundAt as string).getTime() < DAY_MS;
+}
+
+const CATEGORY_AR: Record<string, string> = {
+  complaint: "شكوى",
+  job_request: "طلب شغل",
+  question: "سؤال",
+  faq: "سؤال متكرر",
+  praise: "مدح",
+  spam: "سبام",
+  other: "حاجة تانية",
+};
+
+/** Entry point for every webhook event. Unknown accounts are skipped. */
+export async function handleEvent(ev: IncomingEvent) {
+  const channel = await findChannel(ev.platform, ev.accountId);
+  if (!channel) return { skipped: "unknown account" as const };
+  const ws = await getWorkspace(channel.workspace_id);
+  if (!ws) return { skipped: "no workspace" as const };
+  return ev.type === "comment" ? handleComment(ws, channel, ev) : handleMessage(ws, channel, ev);
+}
+
+async function handleComment(ws: WorkspaceRow, channel: ChannelRow, ev: IncomingComment) {
+  // Replies to a comment join the top comment's thread.
+  const conv = await getOrCreateConversation({
+    workspace_id: ws.id,
+    channel_id: channel.id,
+    platform: channel.platform,
+    kind: "comment",
+    thread_key: ev.parentId ?? ev.externalId,
+    contact_id: ev.authorId,
+    contact_name: ev.authorName,
+    post_id: ev.postId,
+  });
+  const msg = await insertMessage({
+    conversation_id: conv.id,
+    workspace_id: ws.id,
+    direction: "in",
+    sent_by: "contact",
+    external_id: ev.externalId,
+    text: ev.text,
+    author_name: ev.authorName,
+    created_at: ev.createdAt,
+  });
+  if (!msg) return { skipped: "duplicate" as const };
+  await updateConversation(conv.id, {
+    last_message_at: ev.createdAt,
+    last_inbound_at: ev.createdAt,
+    last_message_text: ev.text,
+    status: "new",
+    error: null,
+  });
+  return processConversation(ws, channel, { ...conv, last_inbound_at: ev.createdAt }, msg);
+}
+
+async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, ev: IncomingMessage) {
+  const conv = await getOrCreateConversation({
+    workspace_id: ws.id,
+    channel_id: channel.id,
+    platform: channel.platform,
+    kind: "message",
+    thread_key: ev.contactId,
+    contact_id: ev.contactId,
+    contact_name: null,
+    post_id: null,
+  });
+  if (!conv.contact_name) {
+    const name = await getSenderName(channel, ev.contactId);
+    if (name) {
+      await updateConversation(conv.id, { contact_name: name });
+      conv.contact_name = name;
+    }
   }
 
-  try {
-    const postText = await getPostText(incoming.platform, incoming.postId);
-    await updateComment(row.id, { post_text: postText });
+  const msg = await insertMessage({
+    conversation_id: conv.id,
+    workspace_id: ws.id,
+    direction: ev.fromPage ? "out" : "in",
+    sent_by: ev.fromPage ? "owner" : "contact",
+    external_id: ev.messageId,
+    text: ev.text,
+    author_name: ev.fromPage ? channel.name : conv.contact_name,
+    created_at: ev.createdAt,
+  });
+  if (!msg) return { skipped: "duplicate" as const }; // includes the echo of a reply sent from Skedix
 
-    const input = {
-      platform: incoming.platform,
-      text: incoming.text,
-      authorName: incoming.authorName,
+  if (ev.fromPage) {
+    // The owner answered from Facebook or Instagram directly: nothing left to do here.
+    const draft = await pendingDraft(conv.id);
+    if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
+    await updateConversation(conv.id, { last_message_at: ev.createdAt, last_message_text: ev.text, status: "replied" });
+    return { status: "echo" as const };
+  }
+
+  await updateConversation(conv.id, {
+    last_message_at: ev.createdAt,
+    last_inbound_at: ev.createdAt,
+    last_message_text: ev.text,
+    status: "new",
+    error: null,
+  });
+  return processConversation(ws, channel, { ...conv, last_inbound_at: ev.createdAt }, msg);
+}
+
+/**
+ * The agent's workflow for one new inbound message. The code controls every
+ * step; the model only classifies and drafts. Nothing is sent unless the policy says so.
+ */
+export async function processConversation(
+  ws: WorkspaceRow,
+  channel: ChannelRow,
+  conv: ConversationRow,
+  msg: MessageRow,
+) {
+  const brand = brandOf(ws);
+  try {
+    let postText = conv.post_text;
+    if (conv.kind === "comment" && !postText && conv.post_id) {
+      postText = await getPostText(channel, conv.post_id);
+      if (postText) await updateConversation(conv.id, { post_text: postText });
+    }
+    const history =
+      conv.kind === "message"
+        ? (await listMessages(conv.id))
+            .filter((m) => m.id !== msg.id)
+            .map((m) => ({ fromPage: m.direction === "out", text: m.text }))
+        : [];
+
+    const input: CommentInput = {
+      platform: channel.platform,
+      kind: conv.kind,
+      text: msg.text,
+      authorName: msg.author_name ?? conv.contact_name,
       postText,
+      history,
     };
     const { data: cls } = await classifyComment(brand, input);
-    await updateComment(row.id, { category: cls.category, faq_id: cls.faqId, classification: cls });
+    await updateConversation(conv.id, { category: cls.category, classification: cls });
 
     // Decide before drafting: spam and complaints never get a draft.
     const pre = decide(cls, brand, { autoReplyEnabled: false, autoRepliesLastHour: 0 });
     if (pre.action === "ignore" || pre.action === "notify_only") {
-      await updateComment(row.id, {
-        status: pre.action === "ignore" ? "ignored" : "notify",
+      await updateConversation(conv.id, {
+        status: pre.action === "ignore" ? "ignored" : "needs_owner",
         decision_reason: pre.reason,
       });
+      if (pre.action === "notify_only") await alertOwner(ws, channel, conv, msg, cls.category);
       return { status: pre.action };
     }
 
-    const reply = await draftReply(brand, input, cls);
-    const hourAgo = new Date(Date.now() - 3600_000).toISOString();
+    const examples = (await listEditedReplies(ws.id)).map((r) => ({ draft: r.text, final: r.final_text }));
+    const reply = await draftReply(brand, input, cls, examples);
     const decision = decide(cls, brand, {
-      autoReplyEnabled: env().AUTO_REPLY_ENABLED,
-      autoRepliesLastHour: await countAutoRepliesSince(brandId, hourAgo),
+      autoReplyEnabled: ws.auto_reply_enabled,
+      autoRepliesLastHour: await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString()),
       replyConfidence: reply.data.confidence,
     });
     const blocked = violatesBrand(reply.data.reply, brand);
-
-    const draft = await insertReplyDraft({
-      comment_id: row.id,
+    const draft = await insertDraft({
+      conversation_id: conv.id,
+      message_id: msg.id,
       text: reply.data.reply,
       model: reply.model,
       confidence: reply.data.confidence,
     });
 
     if (decision.action === "auto_reply" && !blocked) {
-      const sent = await replyToComment(incoming.platform, incoming.externalId, reply.data.reply);
-      await updateReplyDraft(draft.id, {
-        status: "sent",
-        final_text: reply.data.reply,
-        sent_reply_id: sent.id,
-        decided_at: new Date().toISOString(),
-      });
-      await updateComment(row.id, { status: "auto_replied", decision_reason: decision.reason });
-      await logAction(brandId, "auto_reply", row.id, {
-        platform: incoming.platform,
-        commentId: incoming.externalId,
-        text: reply.data.reply,
-        replyId: sent.id,
-      });
+      const sent = await deliver(channel, conv, msg, reply.data.reply);
+      await recordSent(ws, conv, draft.id, reply.data.reply, sent.id, "agent");
+      await updateConversation(conv.id, { status: "auto_replied", decision_reason: decision.reason });
+      await logAction(ws, "auto_reply", conv.id, { platform: channel.platform, kind: conv.kind, text: reply.data.reply });
       return { status: "auto_replied" as const };
     }
 
-    await updateComment(row.id, {
+    await updateConversation(conv.id, {
       status: "pending_approval",
       decision_reason: blocked ? `held: ${blocked}` : decision.reason,
     });
     return { status: "pending_approval" as const };
   } catch (err) {
-    await updateComment(row.id, { status: "error", error: String(err) }).catch(() => {});
+    await updateConversation(conv.id, { status: "error", error: String(err) }).catch(() => {});
     throw err;
   }
 }
 
-/** Called when the owner presses Approve (optionally after editing the text). */
-export async function sendApprovedReply(draftId: string, editedText?: string) {
-  const draft = await getReplyDraft(draftId);
-  if (draft.status !== "pending") throw new Error(`Draft is already ${draft.status}`);
-  const comment = await getComment(draft.comment_id);
-  const text = (editedText ?? draft.text).trim();
-  if (!text) throw new Error("Reply text is empty");
+/** Sends a reply where it belongs: under the comment, or in the private chat. */
+async function deliver(channel: ChannelRow, conv: ConversationRow, target: MessageRow | null, text: string) {
+  if (conv.kind === "message") {
+    if (!canReplyPrivately(conv.last_inbound_at)) {
+      throw new Error("مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.");
+    }
+    return sendPrivateMessage(channel, conv.thread_key, text);
+  }
+  // Instagram only accepts replies to the top comment; Facebook can answer the exact comment.
+  const commentId = channel.platform === "instagram" ? conv.thread_key : (target?.external_id ?? conv.thread_key);
+  return replyToComment(channel, commentId, text);
+}
 
+async function recordSent(
+  ws: WorkspaceRow,
+  conv: ConversationRow,
+  draftId: string | null,
+  text: string,
+  externalId: string,
+  by: "agent" | "owner",
+) {
+  const now = new Date().toISOString();
+  await insertMessage({
+    conversation_id: conv.id,
+    workspace_id: ws.id,
+    direction: "out",
+    sent_by: by,
+    external_id: externalId,
+    text,
+    author_name: null,
+    created_at: now,
+  });
+  if (draftId) await updateDraft(draftId, { status: "sent", final_text: text, sent_external_id: externalId, decided_at: now });
+  await updateConversation(conv.id, { last_message_at: now, last_message_text: text });
+}
+
+async function alertOwner(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, category: string) {
+  if (!ws.telegram_chat_id) return;
+  const where = conv.kind === "message" ? `رسالة خاصة على ${channel.name}` : `كومنت على ${channel.name}`;
+  const text = [
+    `${CATEGORY_AR[category] ?? "محتاج ردك"} من ${conv.contact_name ?? "حد"}`,
+    where,
+    "",
+    msg.text.slice(0, 700),
+  ].join("\n");
+  await sendTelegram(ws.telegram_chat_id, text).catch((e) => console.error("[telegram]", (e as Error).message));
+}
+
+// ---------- Owner actions (called from the inbox) ----------
+
+/** Sends the owner's reply (an approved draft, edited or not, or their own text). */
+export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, text: string, draftId?: string) {
+  const conv = await getConversation(conversationId);
+  if (conv.workspace_id !== ws.id) throw new Error("Not found");
+  const body = text.trim();
+  if (!body) throw new Error("الرد فاضي");
+  const channel = await getChannel(conv.channel_id);
+  const draft = draftId ? await getDraft(draftId) : null;
+  if (draft && (draft.conversation_id !== conv.id || draft.status !== "pending")) throw new Error("المسودة دي اتعاملت خلاص");
+
+  const target = await lastInboundMessage(conv.id);
   try {
-    const sent = await replyToComment(comment.platform, comment.external_id, text);
-    await updateReplyDraft(draft.id, {
-      status: "sent",
-      final_text: text,
-      sent_reply_id: sent.id,
-      decided_at: new Date().toISOString(),
+    const sent = await deliver(channel, conv, target, body);
+    await recordSent(ws, conv, draft?.id ?? null, body, sent.id, "owner");
+    await updateConversation(conv.id, { status: "replied", error: null });
+    await logAction(ws, "owner_reply", conv.id, {
+      platform: channel.platform,
+      kind: conv.kind,
+      text: body,
+      edited: draft ? draft.text.trim() !== body : null,
     });
-    await updateComment(comment.id, { status: "replied" });
-    await logAction(comment.brand_id, "approved_reply", comment.id, {
-      platform: comment.platform,
-      commentId: comment.external_id,
-      text,
-      edited: editedText !== undefined && editedText !== draft.text,
-      replyId: sent.id,
-    });
-    return { ok: true as const, replyId: sent.id };
+    return { ok: true as const, id: sent.id };
   } catch (err) {
-    await updateReplyDraft(draft.id, { status: "failed", error: String(err) });
+    if (draft) await updateDraft(draft.id, { status: "failed", error: String(err) });
     throw err;
   }
 }
 
-export async function rejectReply(draftId: string) {
-  const draft = await getReplyDraft(draftId);
-  await updateReplyDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
-  await updateComment(draft.comment_id, { status: "rejected" });
+export async function setConversationDone(ws: WorkspaceRow, conversationId: string) {
+  const conv = await getConversation(conversationId);
+  if (conv.workspace_id !== ws.id) throw new Error("Not found");
+  const draft = await pendingDraft(conv.id);
+  if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
+  await updateConversation(conv.id, { status: "done", decision_reason: "handled by owner" });
 }
 
-/** Marks a flagged comment (complaint / job request) as handled by the owner. */
-export async function dismissComment(commentId: string) {
-  await updateComment(commentId, { status: "rejected", decision_reason: "handled by owner" });
+/** Hides a spam comment on the platform and drops it from the inbox. */
+export async function hideSpam(ws: WorkspaceRow, conversationId: string) {
+  const conv = await getConversation(conversationId);
+  if (conv.workspace_id !== ws.id || conv.kind !== "comment") throw new Error("Only comments can be hidden");
+  const channel = await getChannel(conv.channel_id);
+  const last = await lastInboundMessage(conv.id);
+  await hideComment(channel, last?.external_id ?? conv.thread_key);
+  await setConversationDone(ws, conv.id);
+  await updateConversation(conv.id, { status: "ignored", decision_reason: "hidden as spam by owner" });
+  await logAction(ws, "hide_comment", conv.id, { platform: channel.platform });
 }
 
-function rowToIncoming(c: CommentRow): IncomingComment {
-  return {
-    platform: c.platform,
-    externalId: c.external_id,
-    postId: c.post_id,
-    parentId: c.parent_id,
-    authorId: c.author_id,
-    authorName: c.author_name,
-    text: c.text,
-    createdAt: c.commented_at,
-  };
+/** Writes a fresh draft for a conversation (the "write another reply" button). */
+export async function redraft(ws: WorkspaceRow, conversationId: string) {
+  const conv = await getConversation(conversationId);
+  if (conv.workspace_id !== ws.id) throw new Error("Not found");
+  const msg = await lastInboundMessage(conv.id);
+  if (!msg) throw new Error("مفيش رسالة نرد عليها");
+  const channel = await getChannel(conv.channel_id);
+  return processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg);
 }
 
-/**
- * Tries again, one by one, the comments that failed in the last 2 days
- * (for example when the free AI plan hit its rate limit). Run by the daily cron.
- */
-export async function retryFailedComments(brandId: string) {
-  const since = new Date(Date.now() - 2 * 86400_000).toISOString();
-  const failed = await listErroredCommentsSince(brandId, since);
+// ---------- Daily jobs ----------
+
+/** Tries again the conversations that failed in the last 2 days (for example an AI rate limit). */
+export async function retryFailed(ws: WorkspaceRow) {
+  const since = new Date(Date.now() - 2 * DAY_MS).toISOString();
+  const failed = await listErroredConversationsSince(ws.id, since);
   const results: Array<{ id: string; status: string }> = [];
-  for (const c of failed) {
+  for (const conv of failed) {
     try {
-      const r = await processComment(brandId, rowToIncoming(c));
-      results.push({ id: c.id, status: String("status" in r ? r.status : r.skipped) });
+      const msg = await lastInboundMessage(conv.id);
+      if (!msg) continue;
+      const channel = await getChannel(conv.channel_id);
+      const r = await processConversation(ws, channel, conv, msg);
+      results.push({ id: conv.id, status: r.status });
     } catch (err) {
-      results.push({ id: c.id, status: `error: ${(err as Error).message}` });
+      results.push({ id: conv.id, status: `error: ${(err as Error).message}` });
     }
   }
   return results;
@@ -183,12 +362,11 @@ export async function retryFailedComments(brandId: string) {
 
 /**
  * Writes the weekly report if its scheduled time (REPORT_CRON in REPORT_TIMEZONE)
- * passed within the last 2 days and no report was written since. Safe to call
- * every day and more than once: a second call finds the report and does nothing.
+ * passed within the last 2 days and no report was written since. Safe to call more than once.
  */
-export async function runWeeklyReportIfDue(brandId: string, now = new Date()) {
+export async function runWeeklyReportIfDue(ws: WorkspaceRow, now = new Date()) {
   const e = env();
-  const [latest] = await listReports(brandId, 1);
+  const [latest] = await listReports(ws.id, 1);
   const due = isReportDue({
     pattern: e.REPORT_CRON,
     tz: e.REPORT_TIMEZONE,
@@ -196,22 +374,20 @@ export async function runWeeklyReportIfDue(brandId: string, now = new Date()) {
     lastReportAt: latest ? new Date(latest.created_at) : null,
   });
   if (!due.due) return { written: false as const, scheduledAt: due.scheduledAt.toISOString() };
-  const report = await generateWeeklyReport(brandId);
+  const report = await generateWeeklyReport(ws);
   return { written: true as const, scheduledAt: due.scheduledAt.toISOString(), reportId: report.id };
 }
 
-export async function generateWeeklyReport(brandId: string) {
-  const brand = loadBrand(brandId);
+export async function generateWeeklyReport(ws: WorkspaceRow) {
   const end = new Date();
-  const start = new Date(end.getTime() - 7 * 86400_000);
-  const posts = await getRecentPosts(7);
-  const commentStats = await commentStatsSince(brandId, start.toISOString());
-  const { data, model } = await writeWeeklyReport(brand, posts, commentStats);
-  return saveReport({
-    brand_id: brandId,
+  const start = new Date(end.getTime() - 7 * DAY_MS);
+  const posts = await getRecentPosts(await listChannels(ws.id), 7);
+  const stats = await conversationStatsSince(ws.id, start.toISOString());
+  const { data, model } = await writeWeeklyReport(brandOf(ws), posts, stats);
+  return saveReport(ws, {
     period_start: start.toISOString(),
     period_end: end.toISOString(),
-    data: { commentStats, postCount: posts.length, posts },
+    data: { commentStats: stats, postCount: posts.length, posts },
     report: data,
     model,
   });

@@ -1,8 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { parseCommentEvents, verifySignature } from "../src/lib/meta/webhook";
-
-const own = { pageId: "PAGE", igUserId: "IGU", igUsername: "bb_code_" };
+import { ATTACHMENT_TEXT, parseWebhook, verifySignature, type IncomingComment, type IncomingMessage } from "../src/lib/meta/webhook";
 
 describe("verifySignature", () => {
   const body = '{"a":1}';
@@ -15,7 +13,7 @@ describe("verifySignature", () => {
   });
 });
 
-describe("parseCommentEvents", () => {
+describe("parseWebhook: comments", () => {
   it("reads a new Facebook comment and skips the page's own", () => {
     const payload = {
       object: "page",
@@ -46,9 +44,24 @@ describe("parseCommentEvents", () => {
         },
       ],
     };
-    const out = parseCommentEvents(payload, own);
+    const out = parseWebhook(payload) as IncomingComment[];
     expect(out).toHaveLength(1);
-    expect(out[0]).toMatchObject({ platform: "facebook", externalId: "1_2", parentId: null, authorName: "Ali" });
+    expect(out[0]).toMatchObject({ type: "comment", platform: "facebook", accountId: "PAGE", externalId: "1_2", parentId: null, authorName: "Ali" });
+  });
+
+  it("keeps the parent of a reply so it joins the top comment's thread", () => {
+    const payload = {
+      object: "page",
+      entry: [
+        {
+          id: "PAGE",
+          changes: [
+            { field: "feed", value: { item: "comment", verb: "add", comment_id: "1_5", post_id: "PAGE_9", parent_id: "1_2", message: "وأنا كمان", from: { id: "U2" } } },
+          ],
+        },
+      ],
+    };
+    expect((parseWebhook(payload)[0] as IncomingComment).parentId).toBe("1_2");
   });
 
   it("reads an Instagram comment and skips the account's own", () => {
@@ -59,18 +72,60 @@ describe("parseCommentEvents", () => {
           id: "IGU",
           changes: [
             { field: "comments", value: { id: "c1", text: "عايز الملف", from: { id: "X", username: "sara" }, media: { id: "m1" } } },
-            { field: "comments", value: { id: "c2", text: "رد", from: { id: "Y", username: "BB_CODE_" }, media: { id: "m1" } } },
+            { field: "comments", value: { id: "c2", text: "رد", from: { id: "IGU", username: "bb_code_" }, media: { id: "m1" } } },
           ],
         },
       ],
     };
-    const out = parseCommentEvents(payload, own);
+    const out = parseWebhook(payload) as IncomingComment[];
     expect(out.map((c) => c.externalId)).toEqual(["c1"]);
-    expect(out[0].postId).toBe("m1");
+    expect(out[0]).toMatchObject({ platform: "instagram", accountId: "IGU", postId: "m1", authorName: "sara" });
   });
 
   it("ignores junk", () => {
-    expect(parseCommentEvents(null, own)).toEqual([]);
-    expect(parseCommentEvents({ object: "page" }, own)).toEqual([]);
+    expect(parseWebhook(null)).toEqual([]);
+    expect(parseWebhook({ object: "page" })).toEqual([]);
+    expect(parseWebhook({ object: "whatsapp_business_account", entry: [{ id: "1" }] })).toEqual([]);
+  });
+});
+
+describe("parseWebhook: private messages", () => {
+  it("reads an inbound Messenger message", () => {
+    const payload = {
+      object: "page",
+      entry: [{ id: "PAGE", messaging: [{ sender: { id: "PSID1" }, recipient: { id: "PAGE" }, timestamp: 1765400000000, message: { mid: "m.1", text: "ممكن السعر؟" } }] }],
+    };
+    const [m] = parseWebhook(payload) as IncomingMessage[];
+    expect(m).toMatchObject({ type: "message", platform: "facebook", accountId: "PAGE", contactId: "PSID1", messageId: "m.1", fromPage: false });
+    expect(m.createdAt).toBe(new Date(1765400000000).toISOString());
+  });
+
+  it("marks echoes as sent by the page, with the other person as contact", () => {
+    const payload = {
+      object: "instagram",
+      entry: [{ id: "IGU", messaging: [{ sender: { id: "IGU" }, recipient: { id: "IGSID9" }, message: { mid: "m.2", text: "أهلا", is_echo: true } }] }],
+    };
+    const [m] = parseWebhook(payload) as IncomingMessage[];
+    expect(m).toMatchObject({ platform: "instagram", contactId: "IGSID9", fromPage: true });
+  });
+
+  it("turns attachments into a placeholder and skips deleted or empty messages", () => {
+    const payload = {
+      object: "page",
+      entry: [
+        {
+          id: "PAGE",
+          messaging: [
+            { sender: { id: "P" }, recipient: { id: "PAGE" }, message: { mid: "a", attachments: [{ type: "image" }] } },
+            { sender: { id: "P" }, recipient: { id: "PAGE" }, message: { mid: "b", is_deleted: true } },
+            { sender: { id: "P" }, recipient: { id: "PAGE" }, message: { mid: "c" } },
+            { sender: { id: "P" }, recipient: { id: "PAGE" }, read: { watermark: 1 } },
+          ],
+        },
+      ],
+    };
+    const out = parseWebhook(payload) as IncomingMessage[];
+    expect(out).toHaveLength(1);
+    expect(out[0].text).toBe(ATTACHMENT_TEXT);
   });
 });

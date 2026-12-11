@@ -1,0 +1,31 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { hideSpam, redraft, sendOwnerReply, setConversationDone } from "@/lib/agent";
+import { apiError, requireApi } from "@/lib/auth";
+
+export const runtime = "nodejs";
+export const maxDuration = 60;
+
+const Body = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("reply"), text: z.string().min(1).max(2000), draftId: z.string().uuid().optional() }),
+  z.object({ action: z.literal("done") }),
+  z.object({ action: z.literal("hide") }),
+  z.object({ action: z.literal("redraft") }),
+]);
+
+export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+  try {
+    const { ws } = await requireApi();
+    const { id } = await ctx.params;
+    const parsed = Body.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    const b = parsed.data;
+    if (b.action === "reply") return NextResponse.json(await sendOwnerReply(ws, id, b.text, b.draftId));
+    if (b.action === "done") await setConversationDone(ws, id);
+    if (b.action === "hide") await hideSpam(ws, id);
+    if (b.action === "redraft") return NextResponse.json(await redraft(ws, id));
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return apiError(err);
+  }
+}

@@ -1,15 +1,16 @@
 import { createHmac } from "node:crypto";
+import { decryptSecret } from "../crypto";
+import type { ChannelRow, Platform } from "../db";
 import { env } from "../env";
 
 /**
- * Minimal Graph API client for one Facebook Page and its linked Instagram
- * professional account. Phase 1 uses Standard Access on pages the owner
- * manages, so no App Review is needed.
+ * Graph API client. Every call runs with the Page token of one channel
+ * (an Instagram account uses the token of the Facebook Page it is linked to).
  */
 
 export interface PostMetrics {
   id: string;
-  platform: "facebook" | "instagram";
+  platform: Platform;
   text: string;
   createdAt: string;
   likes: number;
@@ -32,28 +33,33 @@ function appSecretProof(token: string) {
   return createHmac("sha256", env().META_APP_SECRET).update(token).digest("hex");
 }
 
-async function graph<T>(
+export function channelToken(ch: Pick<ChannelRow, "access_token" | "name">): string {
+  if (!ch.access_token) throw new Error(`${ch.name} has no access token: connect it again in Settings`);
+  return decryptSecret(ch.access_token, env().TOKEN_ENCRYPTION_KEY);
+}
+
+export async function graph<T>(
   path: string,
-  opts: { method?: "GET" | "POST"; params?: Record<string, string> } = {},
+  token: string,
+  opts: { method?: "GET" | "POST" | "DELETE"; params?: Record<string, string>; json?: object } = {},
 ): Promise<T> {
   const e = env();
-  const token = e.FB_PAGE_ACCESS_TOKEN;
   const url = new URL(`https://graph.facebook.com/${e.META_GRAPH_VERSION}/${path.replace(/^\//, "")}`);
-  const params = new URLSearchParams({
-    ...(opts.params ?? {}),
-    access_token: token,
-    appsecret_proof: appSecretProof(token),
-  });
+  const auth = { access_token: token, appsecret_proof: appSecretProof(token) };
+  const method = opts.method ?? "GET";
 
   let res: Response;
-  if ((opts.method ?? "GET") === "GET") {
-    params.forEach((v, k) => url.searchParams.set(k, v));
-    res = await fetch(url, { method: "GET" });
+  if (method === "GET" || method === "DELETE") {
+    for (const [k, v] of Object.entries({ ...(opts.params ?? {}), ...auth })) url.searchParams.set(k, v);
+    res = await fetch(url, { method });
+  } else if (opts.json) {
+    for (const [k, v] of Object.entries(auth)) url.searchParams.set(k, v);
+    res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(opts.json) });
   } else {
     res = await fetch(url, {
-      method: "POST",
+      method,
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: params,
+      body: new URLSearchParams({ ...(opts.params ?? {}), ...auth }),
     });
   }
 
@@ -76,9 +82,9 @@ interface FbPost {
   comments?: { summary?: { total_count: number } };
 }
 
-export async function getFacebookPosts(sinceDays = 7): Promise<PostMetrics[]> {
+async function facebookPosts(ch: ChannelRow, sinceDays: number): Promise<PostMetrics[]> {
   const since = Math.floor(Date.now() / 1000) - sinceDays * 86400;
-  const res = await graph<{ data: FbPost[] }>(`${env().FB_PAGE_ID}/posts`, {
+  const res = await graph<{ data: FbPost[] }>(`${ch.external_id}/posts`, channelToken(ch), {
     params: {
       since: String(since),
       limit: "50",
@@ -107,9 +113,9 @@ interface IgMedia {
   permalink?: string;
 }
 
-export async function getInstagramMedia(sinceDays = 7): Promise<PostMetrics[]> {
+async function instagramMedia(ch: ChannelRow, sinceDays: number): Promise<PostMetrics[]> {
   const cutoff = Date.now() - sinceDays * 86400 * 1000;
-  const res = await graph<{ data: IgMedia[] }>(`${env().IG_USER_ID}/media`, {
+  const res = await graph<{ data: IgMedia[] }>(`${ch.external_id}/media`, channelToken(ch), {
     params: { limit: "50", fields: "id,caption,timestamp,like_count,comments_count,permalink" },
   });
   return res.data
@@ -126,39 +132,72 @@ export async function getInstagramMedia(sinceDays = 7): Promise<PostMetrics[]> {
     }));
 }
 
-export async function getRecentPosts(sinceDays = 7): Promise<PostMetrics[]> {
-  const [fb, ig] = await Promise.allSettled([getFacebookPosts(sinceDays), getInstagramMedia(sinceDays)]);
+/** Recent posts on all of a workspace's channels. A channel that fails is skipped and logged. */
+export async function getRecentPosts(channels: ChannelRow[], sinceDays = 7): Promise<PostMetrics[]> {
+  const active = channels.filter((c) => c.status === "active");
+  const results = await Promise.allSettled(
+    active.map((c) => (c.platform === "facebook" ? facebookPosts(c, sinceDays) : instagramMedia(c, sinceDays))),
+  );
   const out: PostMetrics[] = [];
-  if (fb.status === "fulfilled") out.push(...fb.value);
-  else console.error("[graph] facebook posts failed:", fb.reason);
-  if (ig.status === "fulfilled") out.push(...ig.value);
-  else console.error("[graph] instagram media failed:", ig.reason);
+  results.forEach((r, i) => {
+    if (r.status === "fulfilled") out.push(...r.value);
+    else console.error(`[graph] posts for ${active[i].name} failed:`, r.reason);
+  });
   return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }
 
 /** Text of the post a comment belongs to, for context. Best effort. */
-export async function getPostText(platform: "facebook" | "instagram", postId: string): Promise<string | null> {
+export async function getPostText(ch: ChannelRow, postId: string): Promise<string | null> {
   try {
-    if (platform === "facebook") {
-      const p = await graph<{ message?: string }>(postId, { params: { fields: "message" } });
-      return p.message ?? null;
-    }
-    const m = await graph<{ caption?: string }>(postId, { params: { fields: "caption" } });
-    return m.caption ?? null;
+    const field = ch.platform === "facebook" ? "message" : "caption";
+    const p = await graph<Record<string, string | undefined>>(postId, channelToken(ch), { params: { fields: field } });
+    return p[field] ?? null;
   } catch {
     return null;
   }
 }
 
-// ---------- Writing (only ever called after approval or by the auto-reply policy) ----------
-
-export async function replyToComment(
-  platform: "facebook" | "instagram",
-  commentId: string,
-  message: string,
-): Promise<{ id: string }> {
-  if (platform === "facebook") {
-    return graph<{ id: string }>(`${commentId}/comments`, { method: "POST", params: { message } });
+/** Name of a person who sent a private message. Best effort. */
+export async function getSenderName(ch: ChannelRow, personId: string): Promise<string | null> {
+  try {
+    const fields = ch.platform === "facebook" ? "name" : "name,username";
+    const p = await graph<{ name?: string; username?: string }>(personId, channelToken(ch), { params: { fields } });
+    return p.name ?? p.username ?? null;
+  } catch {
+    return null;
   }
-  return graph<{ id: string }>(`${commentId}/replies`, { method: "POST", params: { message } });
+}
+
+// ---------- Writing (only after approval, or by the auto-reply policy) ----------
+
+export async function replyToComment(ch: ChannelRow, commentId: string, message: string): Promise<{ id: string }> {
+  const edge = ch.platform === "facebook" ? "comments" : "replies";
+  return graph<{ id: string }>(`${commentId}/${edge}`, channelToken(ch), { method: "POST", params: { message } });
+}
+
+/**
+ * Sends a private message. Meta allows a normal reply only within 24 hours of
+ * the person's last message; callers check that window first (see inbox.ts).
+ */
+export async function sendPrivateMessage(ch: ChannelRow, recipientId: string, text: string): Promise<{ id: string }> {
+  const res = await graph<{ message_id: string }>(`${ch.page_id}/messages`, channelToken(ch), {
+    method: "POST",
+    // The same Page endpoint sends to Instagram when the recipient is an Instagram-scoped id.
+    json: { recipient: { id: recipientId }, messaging_type: "RESPONSE", message: { text } },
+  });
+  return { id: res.message_id };
+}
+
+/** Hides a comment from the public (spam). */
+export async function hideComment(ch: ChannelRow, commentId: string): Promise<void> {
+  const params: Record<string, string> = ch.platform === "facebook" ? { is_hidden: "true" } : { hide: "true" };
+  await graph(commentId, channelToken(ch), { method: "POST", params });
+}
+
+/** Turns on webhook delivery (comments and messages) for a Facebook Page. */
+export async function subscribePage(pageId: string, pageToken: string): Promise<void> {
+  await graph(`${pageId}/subscribed_apps`, pageToken, {
+    method: "POST",
+    params: { subscribed_fields: "feed,messages,messaging_postbacks" },
+  });
 }

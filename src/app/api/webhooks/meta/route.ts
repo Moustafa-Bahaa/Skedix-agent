@@ -1,7 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
-import { processComment } from "@/lib/agent";
+import { handleEvent } from "@/lib/agent";
 import { env } from "@/lib/env";
-import { parseCommentEvents, verifySignature } from "@/lib/meta/webhook";
+import { parseWebhook, verifySignature } from "@/lib/meta/webhook";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -18,8 +18,9 @@ export async function GET(req: NextRequest) {
 }
 
 /**
- * New comments arrive here. Meta gets its 200 at once; the slow part (classify,
- * draft, save, maybe auto-reply) runs right after, in the same function call.
+ * Comments and private messages for every connected account arrive here.
+ * Meta gets its 200 at once; the slow part (classify, draft, save, maybe
+ * auto-reply) runs right after, in the same function call.
  */
 export async function POST(req: NextRequest) {
   const e = env();
@@ -35,24 +36,21 @@ export async function POST(req: NextRequest) {
     return new NextResponse("Bad JSON", { status: 400 });
   }
 
-  const comments = parseCommentEvents(payload, {
-    pageId: e.FB_PAGE_ID,
-    igUserId: e.IG_USER_ID,
-    igUsername: e.IG_USERNAME,
-  });
-  if (comments.length) {
+  const events = parseWebhook(payload);
+  if (events.length) {
     after(async () => {
       // One at a time, to stay gentle with the free AI plan's rate limit.
-      // A failure marks the comment "error"; the daily cron tries it again.
-      for (const comment of comments) {
+      // A failure marks the conversation "error"; the daily cron tries it again.
+      for (const ev of events) {
+        const id = ev.type === "comment" ? ev.externalId : ev.messageId;
         try {
-          const r = await processComment(e.BRAND_ID, comment);
-          console.log(`[comment] ${comment.platform}-${comment.externalId}`, r);
+          const r = await handleEvent(ev);
+          console.log(`[${ev.type}] ${ev.platform}-${id}`, r);
         } catch (err) {
-          console.error(`[comment] ${comment.platform}-${comment.externalId} failed:`, (err as Error).message);
+          console.error(`[${ev.type}] ${ev.platform}-${id} failed:`, (err as Error).message);
         }
       }
     });
   }
-  return NextResponse.json({ received: comments.length });
+  return NextResponse.json({ received: events.length });
 }

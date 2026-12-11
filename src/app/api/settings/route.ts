@@ -1,0 +1,57 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { z } from "zod";
+import { apiError, requireApi } from "@/lib/auth";
+import { brandOf, FaqSchema } from "@/lib/brand";
+import { updateWorkspace } from "@/lib/db";
+
+export const runtime = "nodejs";
+
+const lines = z.array(z.string().trim().max(400)).max(30);
+
+const Body = z.object({
+  name: z.string().trim().min(2).max(60).optional(),
+  autoReplyEnabled: z.boolean().optional(),
+  brand: z
+    .object({
+      description: z.string().max(1500),
+      audience: z.string().max(800),
+      language: z.string().max(200),
+      voice: lines,
+      sampleCaptions: z.array(z.string().max(2200)).max(10),
+      bannedWords: lines,
+      defaultHashtags: lines,
+      emojiPolicy: z.string().max(300),
+      faqs: z.array(FaqSchema).max(50),
+    })
+    .partial()
+    .optional(),
+});
+
+/** Saves the workspace's brand voice, FAQs and auto-reply switch. Owners and admins only. */
+export async function POST(req: NextRequest) {
+  try {
+    const { ws } = await requireApi({ admin: true });
+    const parsed = Body.safeParse(await req.json().catch(() => null));
+    if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Bad request" }, { status: 400 });
+    const b = parsed.data;
+    const clean = (xs?: string[]) => xs?.map((x) => x.trim()).filter(Boolean);
+    const brand = b.brand
+      ? {
+          ...ws.brand,
+          ...b.brand,
+          voice: clean(b.brand.voice) ?? ws.brand.voice,
+          bannedWords: clean(b.brand.bannedWords) ?? ws.brand.bannedWords,
+          defaultHashtags: clean(b.brand.defaultHashtags) ?? ws.brand.defaultHashtags,
+        }
+      : undefined;
+    if (brand) brandOf({ ...ws, brand }); // throws if the result is not a valid profile
+    await updateWorkspace(ws.id, {
+      ...(b.name ? { name: b.name } : {}),
+      ...(b.autoReplyEnabled !== undefined ? { auto_reply_enabled: b.autoReplyEnabled } : {}),
+      ...(brand ? { brand } : {}),
+    });
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    return apiError(err);
+  }
+}

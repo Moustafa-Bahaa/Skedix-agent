@@ -1,0 +1,174 @@
+"use client";
+
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useState } from "react";
+import { CATEGORY, clockTime, initialOf } from "./labels";
+
+interface Props {
+  backHref: string;
+  conv: {
+    id: string;
+    kind: "comment" | "message";
+    platform: "facebook" | "instagram";
+    status: string;
+    category: string | null;
+    contactName: string | null;
+    postText: string | null;
+    error: string | null;
+    channelName: string;
+    canSend: boolean;
+  };
+  messages: { id: string; out: boolean; text: string; at: string; by: string }[];
+  draft: { id: string; text: string; confidence: number | null } | null;
+}
+
+const PLATFORM = { facebook: "فيسبوك", instagram: "إنستجرام" };
+
+function confColor(c: number) {
+  return c >= 0.8 ? "var(--ok)" : c >= 0.7 ? "#9a6a00" : "var(--bad)";
+}
+
+export default function Thread({ backHref, conv, messages, draft }: Props) {
+  const router = useRouter();
+  const [text, setText] = useState(draft?.text ?? "");
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [sentNote, setSentNote] = useState(false);
+
+  async function act(body: object, label: string) {
+    setBusy(label);
+    setErr(null);
+    try {
+      const res = await fetch(`/api/conversations/${conv.id}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error ?? "حصل خطأ");
+      if (label === "send") {
+        setText("");
+        setSentNote(true);
+      }
+      router.refresh();
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const where = conv.kind === "message" ? `رسالة خاصة على ${PLATFORM[conv.platform]}` : `كومنت على ${PLATFORM[conv.platform]}`;
+  const needsOwner = conv.status === "needs_owner";
+  const isSpam = conv.category === "spam";
+  const showDraftBubble = Boolean(draft) && text.trim().length > 0;
+  const conf = draft?.confidence ?? null;
+
+  return (
+    <>
+      <header>
+        <div className="who">
+          <Link href={backHref} className="btn small quiet" aria-label="رجوع للقايمة">
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </Link>
+          <span className={`avatar big ${conv.platform}`} aria-hidden="true">
+            {initialOf(conv.contactName)}
+          </span>
+          <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+            <h2>{conv.contactName ?? "بدون اسم"}</h2>
+            <span className="muted">
+              {where}، على {conv.channelName}
+              {conv.category ? `، ${CATEGORY[conv.category] ?? conv.category}` : ""}
+            </span>
+          </div>
+        </div>
+        <div className="row">
+          {conv.kind === "comment" && isSpam && (
+            <button className="btn small danger" disabled={busy !== null} onClick={() => act({ action: "hide" }, "hide")}>
+              اخفي الكومنت
+            </button>
+          )}
+          {conv.status !== "done" && (
+            <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "done" }, "done")}>
+              خلصت منها
+            </button>
+          )}
+        </div>
+      </header>
+
+      <div className="msgs" aria-live="polite">
+        {conv.kind === "comment" && conv.postText && <div className="post-ref">على البوست: {conv.postText.slice(0, 160)}</div>}
+        {messages.map((m) => (
+          <div key={m.id} className={`bubble${m.out ? " out" : ""}`}>
+            <span>{m.text}</span>
+            <span className="meta">
+              {clockTime(m.at)}
+              {m.out && m.by === "agent" ? "، رد تلقائي" : ""}
+            </span>
+          </div>
+        ))}
+        {showDraftBubble && (
+          <div className="bubble draft">
+            <span className="meta">مسودة، لسه ماتبعتتش</span>
+            <span>{text}</span>
+          </div>
+        )}
+      </div>
+
+      <div className="composer">
+        {needsOwner && (
+          <div className="notice warn">
+            {conv.category === "job_request" ? "طلب شغل" : "شكوى"}، فالمساعد مكتبش رد. ده محتاجك إنت.
+          </div>
+        )}
+        {conv.status === "error" && conv.error && <div className="notice bad">حصلت مشكلة وإحنا بنجهز الرد. هنجرب تاني بكرة، أو دوس «اكتب رد تاني».</div>}
+        {!conv.canSend && (
+          <div className="notice warn">عدى أكتر من 24 ساعة على آخر رسالة من الشخص، وميتا مش بتسمح بالرد من هنا. رد عليه من {PLATFORM[conv.platform]} نفسه.</div>
+        )}
+        {err && <div className="notice bad">{err}</div>}
+        {sentNote && !err && <div className="notice ok">الرد اتبعت.</div>}
+
+        {draft && conf !== null && (
+          <div className="conf">
+            <span>ثقة المساعد في الرد</span>
+            <span className="bar" aria-hidden="true">
+              <span style={{ width: `${Math.round(conf * 100)}%`, background: confColor(conf) }} />
+            </span>
+            <span style={{ fontWeight: 600, color: confColor(conf) }}>{Math.round(conf * 100)}%</span>
+          </div>
+        )}
+
+        <label className="field">
+          <span className="sr">الرد</span>
+          <textarea
+            className="input"
+            rows={3}
+            placeholder={draft ? "" : "اكتب ردك هنا"}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              setSentNote(false);
+            }}
+          />
+        </label>
+        <div className="row">
+          <button
+            className="btn primary"
+            disabled={busy !== null || !text.trim() || !conv.canSend}
+            onClick={() => act({ action: "reply", text, draftId: draft?.id }, "send")}
+          >
+            {busy === "send" ? "بيتبعت..." : "ابعت الرد"}
+          </button>
+          {!needsOwner && (
+            <button className="btn" disabled={busy !== null} onClick={() => act({ action: "redraft" }, "redraft")}>
+              {busy === "redraft" ? "بيكتب..." : "اكتب رد تاني"}
+            </button>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

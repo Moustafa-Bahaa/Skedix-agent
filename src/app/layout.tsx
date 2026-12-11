@@ -20,6 +20,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <Link href="/reports">التقارير</Link>
           </nav>
           {children}
+          <footer>
+            <Link href="/privacy">الخصوصية · Privacy</Link>
+            <Link href="/terms">الشروط · Terms</Link>
+            <Link href="/data-deletion">حذف البيانات · Data deletion</Link>
+          </footer>
         </div>
       </body>
     </html>

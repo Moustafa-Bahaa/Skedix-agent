@@ -1,6 +1,6 @@
 /** Shared bits for the public legal pages (/privacy, /terms, /data-deletion). */
 
-export const CONTACT_EMAIL = "CONTACT_EMAIL_HERE";
+export const CONTACT_EMAIL = "moustafabahaa2060@gmail.com";
 export const LAST_UPDATED_AR = "11 ديسمبر 2026";
 export const LAST_UPDATED_EN = "December 11, 2026";
 

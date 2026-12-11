@@ -57,7 +57,7 @@ describe("legal pages render in Arabic and English", () => {
       const html = renderToStaticMarkup(createElement(Page));
       expect(html).toContain('lang="ar"');
       expect(html).toContain('lang="en"');
-      expect(html).toContain("CONTACT_EMAIL_HERE");
+      expect(html).toContain("moustafabahaa2060@gmail.com");
     });
   }
 });

@@ -18,6 +18,7 @@ import {
   releaseWaitingConversations,
   claimConversation,
   listClaimed,
+  requeueUndecided,
   listChannels,
   listEditedReplies,
   listErroredConversationsSince,
@@ -78,8 +79,12 @@ export const BACKLOG = "backlog";
 /** Prefix of a queued comment a run is answering right now; the claim time follows it. */
 export const WORKING = "auto: working since ";
 
-/** Puts back in the queue comments a crashed run claimed more than 5 minutes ago. */
+/**
+ * Puts back in the queue comments a crashed run claimed more than 5 minutes ago, and
+ * comments left "new" with no decision (the agent failed half-way) for 5 minutes.
+ */
 export async function recoverClaims(channelId: string) {
+  await requeueUndecided(channelId, BACKLOG, new Date(Date.now() - 5 * 60_000).toISOString());
   const stuck = await listClaimed(channelId, WORKING);
   const old = Date.now() - 5 * 60_000;
   let n = 0;

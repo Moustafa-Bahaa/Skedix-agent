@@ -282,6 +282,22 @@ export async function knownMessageIds(workspaceId: string, ids: string[]): Promi
   return known;
 }
 
+/** Comments still "new" with no decision since before `beforeIso` go to `to` (the queue). */
+export async function requeueUndecided(channelId: string, to: string, beforeIso: string): Promise<number> {
+  const rows = check(
+    await db()
+      .from("conversations")
+      .update({ decision_reason: to })
+      .eq("channel_id", channelId)
+      .eq("kind", "comment")
+      .eq("status", "new")
+      .is("decision_reason", null)
+      .lt("last_inbound_at", beforeIso)
+      .select("id"),
+  ) as { id: string }[];
+  return rows.length;
+}
+
 /** Conversations whose decision_reason starts with `prefix` (claims in progress). */
 export async function listClaimed(channelId: string, prefix: string): Promise<ConversationRow[]> {
   return check(

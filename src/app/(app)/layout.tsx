@@ -61,7 +61,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             </div>
           ))}
           {!active.length && (
-            <a className="acct" href="/settings#channels">
+            <a className="acct" href="/settings">
               اربط صفحة فيسبوك
             </a>
           )}

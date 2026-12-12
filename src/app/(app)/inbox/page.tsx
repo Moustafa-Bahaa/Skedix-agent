@@ -8,10 +8,12 @@ import {
   listChannels,
   listConversations,
   countBacklog,
+  countBuckets,
   inboxOverview,
   listMessages,
   pendingDraft,
   WAITING,
+  type Bucket,
   type ConversationRow,
   type Platform,
 } from "@/lib/db";
@@ -24,14 +26,24 @@ import { CATEGORY, initialOf, timeAgo } from "./labels";
 export const metadata: Metadata = { title: "صندوق الوارد · Skedix Agent" };
 export const dynamic = "force-dynamic";
 
-type SP = { p?: string; t?: string; q?: string; c?: string };
+type SP = { p?: string; t?: string; k?: string; q?: string; c?: string };
 
-const TABS = [
-  { id: "all", label: "الكل" },
-  { id: "wait", label: "مستني ردك" },
-  { id: "message", label: "رسايل" },
-  { id: "comment", label: "كومنتات" },
+/** Who has the conversation now. "wait" is the default view. */
+const TABS: { id: Bucket; label: string; hint: string }[] = [
+  { id: "wait", label: "مستني ردك", hint: "محتاجة قرار منك" },
+  { id: "auto", label: "شغالين عليها", hint: "في الطابور أو مستنية أوتوميشن Meta" },
+  { id: "answered", label: "اترد عليها", hint: "ردك، أو رد المساعد، أو الرد السريع" },
+  { id: "closed", label: "اتقفلت", hint: "سبام، أو من غير كلام، أو اتمسحت، أو خلصت منها" },
+  { id: "all", label: "الكل", hint: "كل المحادثات" },
 ];
+
+const KINDS = [
+  { id: undefined, label: "الكل" },
+  { id: "comment", label: "كومنتات" },
+  { id: "message", label: "رسايل" },
+] as const;
+
+const PLATFORM_AR: Record<string, string> = { facebook: "فيسبوك", instagram: "إنستجرام", tiktok: "تيك توك" };
 
 function href(sp: SP, patch: Partial<SP>) {
   const next = { ...sp, ...patch };
@@ -41,31 +53,47 @@ function href(sp: SP, patch: Partial<SP>) {
   return s ? `/inbox?${s}` : "/inbox";
 }
 
-function tagFor(c: ConversationRow) {
-  if (c.status === "error") return { cls: "error", label: "فيه مشكلة" };
-  if (c.status === "replied" || c.status === "auto_replied") return { cls: "", label: "اتبعت" };
-  if (c.status === "done") return { cls: "", label: c.decision_reason?.startsWith("auto:") ? "اتقفل لوحده" : "خلصت" };
-  if (c.status === "ignored") return { cls: "", label: "اتقفل لوحده" };
-  if (c.decision_reason === "backlog" || c.decision_reason?.startsWith("auto: working since")) return { cls: "", label: "في الطابور" };
-  if (c.decision_reason === "auto: waiting for business suite") return { cls: "", label: "مستني أوتوميشن Meta" };
-  if (c.category) return { cls: c.category, label: CATEGORY[c.category] ?? c.category };
-  return { cls: "", label: "جديد" };
+/** The short label on each row: where the conversation stands and why. */
+function tagFor(c: ConversationRow): { cls: string; label: string } {
+  const r = c.decision_reason ?? "";
+  switch (c.status) {
+    case "error":
+      return { cls: "error", label: "فيه مشكلة" };
+    case "pending_approval":
+    case "needs_owner":
+      if (r.startsWith("might be spam")) return { cls: "spam", label: "ممكن سبام" };
+      return c.category ? { cls: c.category, label: CATEGORY[c.category] ?? c.category } : { cls: "", label: "محتاجة ردك" };
+    case "new":
+      if (r === "auto: waiting for business suite") return { cls: "auto", label: "مستني Meta" };
+      if (r === "backlog" || r.startsWith("auto: working since")) return { cls: "auto", label: "في الطابور" };
+      return { cls: "auto", label: "بيتقري" };
+    case "auto_replied":
+      return { cls: "done", label: r.startsWith("auto: quick reply") ? "رد سريع" : "رد المساعد" };
+    case "replied":
+      return { cls: "done", label: r === "answered on the platform" ? "اترد من المنصة" : "ردك" };
+    case "done":
+      return { cls: "closed", label: r === "auto: no words to answer" ? "من غير كلام" : "خلصت" };
+    case "ignored":
+      if (r.startsWith("spam") || r === "hidden as spam by owner") return { cls: "closed", label: "سبام" };
+      if (r === "comment deleted on the platform") return { cls: "closed", label: "اتمسح" };
+      return { cls: "closed", label: "اتقفل" };
+    default:
+      return { cls: "", label: "جديد" };
+  }
 }
 
 export default async function InboxPage({ searchParams }: { searchParams: Promise<SP> }) {
   const { ws } = await requirePage();
   const sp = await searchParams;
   const platform = sp.p === "facebook" || sp.p === "instagram" ? (sp.p as Platform) : undefined;
-  const tab = TABS.some((t) => t.id === sp.t) ? sp.t! : "all";
+  // Searching looks everywhere unless a tab was picked.
+  const tab: Bucket = TABS.some((t) => t.id === sp.t) ? (sp.t as Bucket) : sp.q ? "all" : "wait";
+  const kind = sp.k === "comment" || sp.k === "message" ? sp.k : undefined;
 
-  const [list, channels] = await Promise.all([
-    listConversations(ws.id, {
-      platform,
-      kind: tab === "message" || tab === "comment" ? tab : undefined,
-      waiting: tab === "wait",
-      search: sp.q,
-    }),
+  const [list, channels, counts] = await Promise.all([
+    listConversations(ws.id, { platform, kind, bucket: tab, search: sp.q }),
     listChannels(ws.id),
+    countBuckets(ws.id, { platform, kind }),
   ]);
 
   let selected = null as null | {
@@ -90,7 +118,6 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     }
   }
 
-  const waitingCount = list.filter((c) => WAITING.includes(c.status)).length;
 
   return (
     <div className={`main${selected ? " has-thread" : ""}`}>
@@ -99,7 +126,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         <div className="head">
           <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
             <h1>صندوق الوارد</h1>
-            {tab !== "wait" && waitingCount > 0 && <span className="muted">{waitingCount} مستنيين ردك</span>}
+            {platform && <span className="muted">{PLATFORM_AR[platform]} بس</span>}
           </div>
           <form className="search" action="/inbox" role="search">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -111,38 +138,61 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             </label>
             <input id="q" name="q" type="search" defaultValue={sp.q ?? ""} placeholder="دوّر باسم أو كلمة" />
             {platform && <input type="hidden" name="p" value={platform} />}
-            {tab !== "all" && <input type="hidden" name="t" value={tab} />}
+            {kind && <input type="hidden" name="k" value={kind} />}
           </form>
-          <nav className="tabs" aria-label="فلتر">
+          <nav className="buckets" aria-label="حالة المحادثات">
             {TABS.map((t) => (
-              <Link key={t.id} href={href(sp, { t: t.id === "all" ? undefined : t.id, c: undefined })} className={tab === t.id ? "on" : ""} aria-current={tab === t.id ? "page" : undefined}>
-                {t.label}
+              <Link
+                key={t.id}
+                href={href(sp, { t: t.id === "wait" ? undefined : t.id, c: undefined })}
+                className={`${tab === t.id ? "on" : ""} b-${t.id}`}
+                aria-current={tab === t.id ? "page" : undefined}
+                title={t.hint}
+              >
+                <span>{t.label}</span>
+                <span className="n">{counts[t.id].toLocaleString("ar-EG")}</span>
               </Link>
             ))}
           </nav>
+          <div className="kinds" role="group" aria-label="النوع">
+            {KINDS.map((k) => (
+              <Link key={k.label} href={href(sp, { k: k.id, c: undefined })} className={kind === k.id ? "on" : ""} aria-current={kind === k.id ? "true" : undefined}>
+                {k.label}
+              </Link>
+            ))}
+            <span className="muted hint">{TABS.find((t) => t.id === tab)?.hint}</span>
+          </div>
         </div>
         <ConversationList
           items={list.map((c): ListItem => ({
             id: c.id,
             href: href(sp, { c: c.id }),
             on: c.id === sp.c,
-            quiet: !WAITING.includes(c.status) && c.status !== "new",
+            quiet: !WAITING.includes(c.status),
             name: c.contact_name ?? "بدون اسم",
             initial: initialOf(c.contact_name),
             platform: c.platform,
             time: timeAgo(c.last_message_at),
             text: c.last_message_text ?? "",
-            source: `${c.kind === "comment" ? "كومنت" : "رسالة"} ${c.platform === "facebook" ? "فيسبوك" : "إنستجرام"}`,
+            source: `${c.kind === "comment" ? "كومنت" : "رسالة"} ${PLATFORM_AR[c.platform] ?? c.platform}`,
             tag: tagFor(c),
           }))}
           empty={
             <div className="empty">
               {channels.some((c) => c.status === "active") ? (
-                <p>{tab === "wait" ? "مفيش حاجة مستنياك. كله اترد عليه." : sp.q ? "مفيش نتايج للبحث ده." : "لسه مفيش كومنتات أو رسايل. أول ما توصل هتظهر هنا."}</p>
+                <p>
+                  {sp.q
+                    ? "مفيش نتايج للبحث ده."
+                    : tab === "wait"
+                      ? "مفيش حاجة مستنياك دلوقتي."
+                      : tab === "auto"
+                        ? "مفيش حاجة في الطابور دلوقتي."
+                        : "مفيش محادثات هنا."}
+                </p>
               ) : (
                 <>
                   <p>اربط صفحة فيسبوك (وحساب إنستجرام المربوط بيها) عشان الكومنتات والرسايل توصل هنا.</p>
-                  <a className="btn primary" href="/settings#channels">
+                  <a className="btn primary" href="/settings">
                     اربط صفحة
                   </a>
                 </>

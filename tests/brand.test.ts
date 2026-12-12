@@ -52,3 +52,21 @@ describe("quick replies", () => {
     expect(matchQuickReply("1", [{ ...rule, replies: [" "] }])).toBeNull();
   });
 });
+
+import { spamReason } from "../src/lib/brand";
+describe("owner spam rules", () => {
+  const off = { words: [], links: false, allowedLinks: [], useAi: false };
+  it("closes nothing by default", () => expect(spamReason("اربح فلوس bit.ly/x", off)).toBeNull());
+  it("closes comments with the owner's words", () => {
+    const r = { ...off, words: ["اربح", "crypto"] };
+    expect(spamReason("اربح 500$ يوميا", r)).toBe("spam word");
+    expect(spamReason("Crypto signals!", r)).toBe("spam word");
+    expect(spamReason("سيرته", r)).toBeNull();
+  });
+  it("closes links and phone numbers when on, except allowed links", () => {
+    const r = { ...off, links: true, allowedLinks: ["idroid.run"] };
+    expect(spamReason("check bit.ly/abc", r)).toBe("spam link");
+    expect(spamReason("كلمني 01012345678", r)).toBe("spam link");
+    expect(spamReason("https://idroid.run/ مش شغال", r)).toBeNull();
+  });
+});

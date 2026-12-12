@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { CommentGoneError, sendOwnerReply, setConversationDone } from "@/lib/agent";
+import { CommentGoneError, markSpam, sendOwnerReply, setConversationDone } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
 import { getConversation } from "@/lib/db";
 import { personalize } from "@/app/(app)/inbox/labels";
@@ -16,6 +16,7 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("reply"), ids: z.array(z.string().uuid()).min(1).max(BULK_MAX), text: z.string().min(1).max(2000) }),
   z.object({ action: z.literal("done"), ids: z.array(z.string().uuid()).min(1).max(200) }),
+  z.object({ action: z.literal("spam"), ids: z.array(z.string().uuid()).min(1).max(200) }),
 ]);
 
 /** Replies to, or closes, several conversations at once. Each one is handled on its own; failures are reported. */
@@ -38,6 +39,7 @@ export async function POST(req: NextRequest) {
       }
       try {
         if (b.action === "done") await setConversationDone(ws, id);
+        else if (b.action === "spam") await markSpam(ws, id);
         else {
           if (done.length || failed.length) await sleep(GAP_MS);
           const conv = await getConversation(id);

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { hideSpam, redraft, sendOwnerReply, setConversationDone } from "@/lib/agent";
+import { hideSpam, markSpam, redraft, reopenConversation, sendOwnerReply, setConversationDone } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
 
 export const runtime = "nodejs";
@@ -11,6 +11,8 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("done") }),
   z.object({ action: z.literal("hide") }),
   z.object({ action: z.literal("redraft") }),
+  z.object({ action: z.literal("spam") }),
+  z.object({ action: z.literal("reopen") }),
 ]);
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
@@ -24,6 +26,8 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     if (b.action === "done") await setConversationDone(ws, id);
     if (b.action === "hide") await hideSpam(ws, id);
     if (b.action === "redraft") return NextResponse.json(await redraft(ws, id));
+    if (b.action === "spam") await markSpam(ws, id);
+    if (b.action === "reopen") await reopenConversation(ws, id);
     return NextResponse.json({ ok: true });
   } catch (err) {
     return apiError(err);

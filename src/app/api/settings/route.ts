@@ -23,6 +23,12 @@ const Body = z.object({
       emojiPolicy: z.string().max(300),
       faqs: z.array(FaqSchema).max(50),
       quickReplies: z.array(QuickReplySchema).max(20),
+      spam: z.object({
+        words: z.array(z.string().trim().max(100)).max(200),
+        links: z.boolean(),
+        allowedLinks: z.array(z.string().trim().max(200)).max(50),
+        useAi: z.boolean(),
+      }),
       quickReplyMaxPerHour: z.number().int().min(0).max(500),
       skip: z.object({ noWords: z.boolean(), keywords: z.array(z.string().trim().max(100)).max(100), waitMinutes: z.number().int().min(1).max(120).optional() }),
     })
@@ -45,6 +51,15 @@ export async function POST(req: NextRequest) {
           voice: clean(b.brand.voice) ?? ws.brand.voice,
           bannedWords: clean(b.brand.bannedWords) ?? ws.brand.bannedWords,
           defaultHashtags: clean(b.brand.defaultHashtags) ?? ws.brand.defaultHashtags,
+          ...(b.brand.spam
+            ? {
+                spam: {
+                  ...b.brand.spam,
+                  words: clean(b.brand.spam.words) ?? [],
+                  allowedLinks: clean(b.brand.spam.allowedLinks) ?? [],
+                },
+              }
+            : {}),
           ...(b.brand.quickReplies
             ? {
                 quickReplies: b.brand.quickReplies.map((r) => ({

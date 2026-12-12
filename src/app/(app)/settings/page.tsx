@@ -1,25 +1,37 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { requirePage } from "@/lib/auth";
 import { brandOf } from "@/lib/brand";
 import { countBacklog, listChannels } from "@/lib/db";
 import { telegramReady } from "@/lib/telegram";
-import Channels from "./Channels";
-import BrandForm from "./BrandForm";
-import QuickReplies from "./QuickReplies";
+import AutomationRules from "./AutomationRules";
+import AutoReplyToggle from "./AutoReplyToggle";
 import Backlog from "./Backlog";
+import BrandForm from "./BrandForm";
+import Channels from "./Channels";
+import QuickReplies from "./QuickReplies";
+import SpamRules from "./SpamRules";
 import Telegram from "./Telegram";
 
 export const metadata: Metadata = { title: "الإعدادات · Skedix Agent" };
 export const dynamic = "force-dynamic";
 
+const SECTIONS = [
+  { id: "accounts", label: "الحسابات والتنبيهات" },
+  { id: "replies", label: "الردود الآلية" },
+  { id: "spam", label: "السبام" },
+  { id: "brand", label: "صوت البراند" },
+] as const;
+type Section = (typeof SECTIONS)[number]["id"];
+
 export default async function SettingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ connected?: string; error?: string; welcome?: string }>;
+  searchParams: Promise<{ s?: string; connected?: string; error?: string; welcome?: string }>;
 }) {
   const { ws, role } = await requirePage();
   const sp = await searchParams;
-  const channels = await listChannels(ws.id);
+  const section: Section = SECTIONS.some((x) => x.id === sp.s) ? (sp.s as Section) : "accounts";
   const brand = brandOf(ws);
   const canEdit = role !== "member";
 
@@ -29,46 +41,61 @@ export default async function SettingsPage({
         <header>
           <div>
             <h1>الإعدادات</h1>
-            <p className="muted">إعدادات {ws.name}: الحسابات المربوطة، وطريقة كلام البراند، والتنبيهات.</p>
+            <p className="muted">إعدادات {ws.name}</p>
           </div>
         </header>
 
-        {sp.welcome && (
-          <div className="notice ok">مساحة الشغل جاهزة. أول خطوة: اربط صفحة فيسبوك، وحساب إنستجرام المربوط بيها هيتربط معاها.</div>
-        )}
+        <nav className="subnav" aria-label="أقسام الإعدادات">
+          {SECTIONS.map((x) => (
+            <Link key={x.id} href={x.id === "accounts" ? "/settings" : `/settings?s=${x.id}`} className={section === x.id ? "on" : ""} aria-current={section === x.id ? "page" : undefined}>
+              {x.label}
+            </Link>
+          ))}
+        </nav>
+
+        {sp.welcome && <div className="notice ok">مساحة الشغل جاهزة. أول خطوة: اربط صفحة فيسبوك، وحساب إنستجرام المربوط بيها هيتربط معاها.</div>}
         {sp.connected && <div className="notice ok">اتربط {sp.connected} حساب. الكومنتات والرسايل الجديدة هتوصل صندوق الوارد.</div>}
         {sp.error && <div className="notice bad">{sp.error}</div>}
 
-        <Channels
-          canEdit={canEdit}
-          channels={channels
-            .filter((c) => c.status !== "disconnected")
-            .map((c) => ({ id: c.id, platform: c.platform, name: c.name, username: c.username, status: c.status, error: c.error }))}
-        />
+        {section === "accounts" && (
+          <>
+            <Channels
+              canEdit={canEdit}
+              channels={(await listChannels(ws.id))
+                .filter((c) => c.status !== "disconnected")
+                .map((c) => ({ id: c.id, platform: c.platform, name: c.name, username: c.username, status: c.status, error: c.error }))}
+            />
+            <Telegram canEdit={canEdit} ready={telegramReady()} connected={Boolean(ws.telegram_chat_id)} />
+          </>
+        )}
 
-        <Telegram canEdit={canEdit} ready={telegramReady()} connected={Boolean(ws.telegram_chat_id)} />
+        {section === "replies" && (
+          <>
+            <AutoReplyToggle enabled={ws.auto_reply_enabled} canEdit={canEdit} />
+            <QuickReplies canEdit={canEdit} rules={brand.quickReplies} maxPerHour={brand.quickReplyMaxPerHour} />
+            <AutomationRules canEdit={canEdit} skip={brand.skip} />
+            <Backlog canEdit={canEdit} queued={await countBacklog(ws.id)} />
+          </>
+        )}
 
-        <QuickReplies canEdit={canEdit} rules={brand.quickReplies} maxPerHour={brand.quickReplyMaxPerHour} />
+        {section === "spam" && <SpamRules canEdit={canEdit} rules={brand.spam} />}
 
-        <Backlog canEdit={canEdit} queued={await countBacklog(ws.id)} />
-
-        <BrandForm
-          canEdit={canEdit}
-          slug={ws.slug}
-          autoReply={ws.auto_reply_enabled}
-          brand={{
-            description: brand.description,
-            audience: brand.audience,
-            language: brand.language,
-            voice: brand.voice,
-            sampleCaptions: brand.sampleCaptions,
-            bannedWords: brand.bannedWords,
-            defaultHashtags: brand.defaultHashtags,
-            emojiPolicy: brand.emojiPolicy,
-            faqs: brand.faqs,
-            skip: brand.skip,
-          }}
-        />
+        {section === "brand" && (
+          <BrandForm
+            canEdit={canEdit}
+            brand={{
+              description: brand.description,
+              audience: brand.audience,
+              language: brand.language,
+              voice: brand.voice,
+              sampleCaptions: brand.sampleCaptions,
+              bannedWords: brand.bannedWords,
+              defaultHashtags: brand.defaultHashtags,
+              emojiPolicy: brand.emojiPolicy,
+              faqs: brand.faqs,
+            }}
+          />
+        )}
       </div>
     </div>
   );

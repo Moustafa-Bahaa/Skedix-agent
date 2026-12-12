@@ -29,7 +29,7 @@ export default function ConversationList({ items, empty }: { items: ListItem[]; 
   const [picking, setPicking] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [text, setText] = useState("");
-  const [busy, setBusy] = useState<"reply" | "done" | null>(null);
+  const [busy, setBusy] = useState<"reply" | "done" | "spam" | null>(null);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   const all = items.length > 0 && items.every((i) => picked.has(i.id));
@@ -46,7 +46,7 @@ export default function ConversationList({ items, empty }: { items: ListItem[]; 
     setText("");
   };
 
-  async function run(action: "reply" | "done") {
+  async function run(action: "reply" | "done" | "spam") {
     const ids = [...picked];
     setBusy(action);
     setNote(null);
@@ -61,7 +61,7 @@ export default function ConversationList({ items, empty }: { items: ListItem[]; 
       const done = body.done?.length ?? 0;
       const failed = body.failed?.length ?? 0;
       const left = body.left?.length ?? 0;
-      const verb = action === "reply" ? "اتبعت الرد لـ" : "اتقفلت";
+      const verb = action === "reply" ? "اتبعت الرد لـ" : action === "spam" ? "اتعلّم سبام" : "اتقفلت";
       const parts = [`${verb} ${done}`];
       if (body.gone?.length) parts.push(`${body.gone.length} صاحبه مسح الكومنت فاتقفل`);
       if (failed) parts.push(`${failed} موصلش${body.failed?.[0] ? `: ${body.failed[0].error}` : ""}`);
@@ -180,6 +180,9 @@ export default function ConversationList({ items, empty }: { items: ListItem[]; 
                 </button>
                 <button type="button" className="btn" disabled={!!busy} onClick={() => run("done")}>
                   {busy === "done" ? "بيتقفل…" : "خلصت منهم"}
+                </button>
+                <button type="button" className="btn quiet danger" disabled={!!busy} onClick={() => run("spam")}>
+                  {busy === "spam" ? "…" : "سبام"}
                 </button>
               </div>
             </>

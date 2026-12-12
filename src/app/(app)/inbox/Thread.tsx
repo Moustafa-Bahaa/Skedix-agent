@@ -76,6 +76,7 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
   const showDraftBubble = Boolean(draft) && text.trim().length > 0;
   const conf = draft?.confidence ?? null;
   const reason = conv.decisionReason ?? "";
+  const closed = conv.status === "done" || conv.status === "ignored";
   const closedNote =
     conv.status === "auto_replied"
       ? "المساعد رد على ده لوحده."
@@ -132,24 +133,27 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
             </span>
           </div>
         </div>
-        <div className="row">
-          {conv.kind === "comment" && isSpam && (
-            <button
-              className="btn small danger"
-              disabled={busy !== null}
-              onClick={() => act({ action: "hide" }, "hide")}
-            >
-              اخفي الكومنت
+        <div className="row thread-actions">
+          {closed ? (
+            <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "reopen" }, "reopen")}>
+              {conv.status === "ignored" && reason.startsWith("spam") ? "مش سبام، رجّعها" : "رجّعها"}
             </button>
-          )}
-          {conv.status !== "done" && (
-            <button
-              className="btn small"
-              disabled={busy !== null}
-              onClick={() => act({ action: "done" }, "done")}
-            >
-              خلصت منها
-            </button>
+          ) : (
+            <>
+              {conv.kind === "comment" && (
+                <button className="btn small quiet danger" disabled={busy !== null} onClick={() => act({ action: "spam" }, "spam")}>
+                  سبام
+                </button>
+              )}
+              {conv.kind === "comment" && isSpam && (
+                <button className="btn small danger" disabled={busy !== null} onClick={() => act({ action: "hide" }, "hide")}>
+                  اخفيه من المنصة
+                </button>
+              )}
+              <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "done" }, "done")}>
+                خلصت منها
+              </button>
+            </>
           )}
         </div>
       </header>

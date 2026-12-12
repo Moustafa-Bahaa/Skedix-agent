@@ -33,6 +33,33 @@ export const SkipRulesSchema = z.object({
   waitMinutes: z.number().int().min(1).max(120).default(10),
 });
 
+export const SpamRulesSchema = z.object({
+  // Comments containing one of these words or phrases are closed as spam (no AI call).
+  words: z.array(z.string()).default([]),
+  // Comments with a link or a phone number are closed as spam.
+  links: z.boolean().default(false),
+  // Links that are fine (your own site): "idroid.run" keeps "https://idroid.run/x" out of spam.
+  allowedLinks: z.array(z.string()).default([]),
+  // Let the AI close comments it is sure are spam. Off: anything it suspects waits for you, tagged.
+  useAi: z.boolean().default(false),
+});
+export type SpamRules = z.infer<typeof SpamRulesSchema>;
+
+const LINK = /(https?:\/\/\S+|www\.\S+|\b[a-z0-9-]+\.(?:com|net|org|io|me|link|ly|site|shop|store|app|run|xyz)\b\S*|t\.me\/\S+|wa\.me\/\S+)/gi;
+const PHONE = /\+?\d[\d\s-]{9,}\d/;
+
+/** Why the owner's rules call a comment spam, or null. */
+export function spamReason(text: string, rules: SpamRules): string | null {
+  if (rules.words.length && matchesAutomation(text, rules.words)) return "spam word";
+  if (rules.links) {
+    const links = (text.match(LINK) ?? []).filter(
+      (l) => !rules.allowedLinks.some((a) => a.trim() && l.toLowerCase().includes(a.trim().toLowerCase())),
+    );
+    if (links.length || PHONE.test(text)) return "spam link";
+  }
+  return null;
+}
+
 export const QuickReplySchema = z.object({
   id: z.string(),
   enabled: z.boolean().default(true),
@@ -60,6 +87,7 @@ export const BrandProfileSchema = z.object({
   emojiPolicy: z.string().default("At most one or two emojis, only when natural."),
   skip: SkipRulesSchema.default({ noWords: true, keywords: [], waitMinutes: 10 }),
   quickReplies: z.array(QuickReplySchema).default([]),
+  spam: SpamRulesSchema.default({ words: [], links: false, allowedLinks: [], useAi: false }),
   // Safety valve for quick replies, separate from the AI auto replies.
   quickReplyMaxPerHour: z.number().int().min(0).max(500).default(60),
   autoReply: AutoReplyRulesSchema.default({

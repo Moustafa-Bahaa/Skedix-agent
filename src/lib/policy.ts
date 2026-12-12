@@ -13,14 +13,8 @@ export interface PolicyContext {
   replyConfidence?: number;
   /** The comment itself, for checks that need the words (clear spam). */
   text?: string;
-}
-
-/** Links, phone numbers or "DM me to earn" style promotion: spam we can close without asking. */
-export function isClearSpam(text: string): boolean {
-  return (
-    /(https?:\/\/|www\.|\b[a-z0-9-]+\.(com|net|io|me|link|ly|site|shop|store)\b|t\.me\/|wa\.me\/|bit\.ly)/i.test(text) ||
-    /(\+?\d[\d\s-]{9,}\d)/.test(text)
-  );
+  /** The owner lets the AI close what it is sure is spam (Settings). Off by default. */
+  aiMayCloseSpam?: boolean;
 }
 
 /**
@@ -30,8 +24,10 @@ export function isClearSpam(text: string): boolean {
 export function decide(cls: Classification, brand: BrandProfile, ctx: PolicyContext): Decision {
   // Only obvious spam is closed silently; a short or odd comment the model calls spam
   // (a name, one word, a joke) waits for the owner instead of disappearing.
+  // The owner decides what spam is. The AI only closes spam when the owner turned that on
+  // and it is confident; otherwise a suspected spam comment waits, tagged.
   if (cls.category === "spam") {
-    if (ctx.text !== undefined && isClearSpam(ctx.text)) return { action: "ignore", reason: "spam" };
+    if (ctx.aiMayCloseSpam && cls.confidence >= 0.9) return { action: "ignore", reason: "spam (ai)" };
     return { action: "needs_approval", reason: "might be spam: owner decides" };
   }
   if (cls.category === "complaint" || cls.category === "job_request" || cls.isHostile) {

@@ -27,7 +27,7 @@ export default function Overview({
         <div className="ov-lead">
           <h2>أهلًا بيك في Skedix</h2>
           <p>اربط صفحة فيسبوك، وحساب إنستجرام المربوط بيها هيتربط معاها. أول ما ييجي كومنت، المساعد هيقراه ويجهزلك الرد.</p>
-          <a className="btn primary" href="/settings#channels">
+          <a className="btn primary" href="/settings">
             اربط صفحة
           </a>
         </div>

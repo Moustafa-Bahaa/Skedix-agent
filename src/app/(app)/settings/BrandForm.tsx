@@ -20,23 +20,13 @@ interface Brand {
   defaultHashtags: string[];
   emojiPolicy: string;
   faqs: Faq[];
-  skip: { noWords: boolean; keywords: string[]; waitMinutes: number };
 }
 
 const toLines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 const CAPTION_SPLIT = /\n\s*---\s*\n/;
 
-export default function BrandForm({
-  brand,
-  autoReply,
-  canEdit,
-  slug,
-}: {
-  brand: Brand;
-  autoReply: boolean;
-  canEdit: boolean;
-  slug: string;
-}) {
+/** How the brand talks, and the answers to its common questions. */
+export default function BrandForm({ brand, canEdit }: { brand: Brand; canEdit: boolean }) {
   const router = useRouter();
   const [b, setB] = useState({
     description: brand.description,
@@ -47,14 +37,10 @@ export default function BrandForm({
     bannedWords: brand.bannedWords.join("\n"),
     defaultHashtags: brand.defaultHashtags.join(" "),
     emojiPolicy: brand.emojiPolicy,
-    skipKeywords: brand.skip.keywords.join("\n"),
   });
-  const [noWords, setNoWords] = useState(brand.skip.noWords);
   const [faqs, setFaqs] = useState<Faq[]>(brand.faqs);
-  const [auto, setAuto] = useState(autoReply);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
-  const [importMsg, setImportMsg] = useState<string | null>(null);
 
   const set = (k: keyof typeof b) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
     setB({ ...b, [k]: e.target.value });
@@ -86,7 +72,6 @@ export default function BrandForm({
         bannedWords: toLines(b.bannedWords),
         defaultHashtags: b.defaultHashtags.split(/\s+/).filter(Boolean),
         emojiPolicy: b.emojiPolicy,
-        skip: { noWords, keywords: toLines(b.skipKeywords), waitMinutes: brand.skip.waitMinutes },
         faqs: faqs
           .filter((f) => f.question.trim() && f.answer.trim())
           .map((f) => ({ ...f, examples: f.examples.map((x) => x.trim()).filter(Boolean) })),
@@ -94,46 +79,8 @@ export default function BrandForm({
     });
   }
 
-  async function importOld() {
-    setImportMsg("بننقل...");
-    const res = await fetch("/api/import", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ brandId: slug }),
-    });
-    const json = await res.json().catch(() => ({}));
-    setImportMsg(res.ok ? `اتنقل ${json.imported} كومنت.` : (json.error ?? "حصل خطأ"));
-    if (res.ok) router.refresh();
-  }
-
-  const disabled = !canEdit || busy;
-
   return (
     <>
-      <section className="section" aria-labelledby="auto-title">
-        <div className="row">
-          <div style={{ flex: "1 1 320px" }}>
-            <h2 id="auto-title">الرد التلقائي</h2>
-            <p className="muted">
-              لما يكون شغال، المساعد بيرد لوحده على المدح والأسئلة المتكررة بس، ولما يكون متأكد من الرد. أي حاجة تانية بتستنى موافقتك.
-            </p>
-          </div>
-          <label className="row spacer" style={{ cursor: canEdit ? "pointer" : "default" }}>
-            <input
-              type="checkbox"
-              checked={auto}
-              disabled={disabled}
-              onChange={(e) => {
-                setAuto(e.target.checked);
-                save({ autoReplyEnabled: e.target.checked });
-              }}
-              style={{ width: 20, height: 20, accentColor: "var(--brand)" }}
-            />
-            <span>{auto ? "شغال" : "مقفول، كل رد بيستنى موافقتك"}</span>
-          </label>
-        </div>
-      </section>
-
       <form className="section" aria-labelledby="brand-title" onSubmit={saveBrand}>
         <div>
           <h2 id="brand-title">طريقة كلام البراند</h2>
@@ -169,22 +116,6 @@ export default function BrandForm({
           <label className="field">
             <span>الإيموجي</span>
             <input className="input" value={b.emojiPolicy} onChange={set("emojiPolicy")} disabled={!canEdit} />
-          </label>
-        </div>
-        <div className="stack" style={{ gap: 10 }}>
-          <h3>أوتوميشن Business Suite والكومنتات الفاضية</h3>
-          <p className="muted" style={{ margin: 0 }}>
-            لو عندك أوتوميشن في Business Suite بيرد على كلمات معينة، اكتبها هنا. أي كومنت فيه كلمة منهم بيستنى رد الأوتوميشن {brand.skip.waitMinutes} دقايق: لو
-            الأوتوميشن رد، بيتقفل هنا لوحده. ولو مردش، Skedix بيرد عليه بالرد السريع أو بيجهزلك رد.
-          </p>
-          <label className="check">
-            <input type="checkbox" checked={noWords} onChange={(e) => setNoWords(e.target.checked)} disabled={!canEdit} />
-            <span>الكومنتات اللي مفيهاش كلام خالص، زي «1» أو «❤️» أو «🔥🔥»</span>
-          </label>
-          <label className="field">
-            <span>الكلمات اللي أوتوميشن Business Suite بيرد عليها</span>
-            <textarea className="input" rows={3} value={b.skipKeywords} onChange={set("skipKeywords")} disabled={!canEdit} placeholder={"لينك\nعايز اللينك"} />
-            <small>كل كلمة في سطر. زي Business Suite بالظبط: يكفي إن الكومنت فيه الكلمة دي.</small>
           </label>
         </div>
         <label className="field">
@@ -263,20 +194,6 @@ export default function BrandForm({
         )}
       </form>
 
-      {canEdit && (
-        <section className="section" aria-labelledby="import-title">
-          <h2 id="import-title">الكومنتات من النسخة الأولى</h2>
-          <p className="muted">
-            لو كنت مستخدم النسخة الأولى من المساعد للبراند ده، تقدر تنقل كومنتاتها القديمة هنا. لازم تربط الصفحة الأول.
-          </p>
-          <div className="row">
-            <button type="button" className="btn" onClick={importOld}>
-              انقل الكومنتات القديمة
-            </button>
-            {importMsg && <span className="muted">{importMsg}</span>}
-          </div>
-        </section>
-      )}
     </>
   );
 }

@@ -1,4 +1,4 @@
-import { brandOf, isWordless, matchesAutomation, matchQuickReply, type BrandProfile, type QuickReply } from "./brand";
+import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
 import { classifyComment, draftReply, type CommentInput } from "./ai/comments";
 import { writeWeeklyReport } from "./ai/report";
 import {
@@ -101,6 +101,11 @@ export const WAITING_AUTOMATION = "auto: waiting for business suite";
 
 /** Quick replies, then the no-words rule. Returns null when the agent should handle it. */
 async function handleFixedRules(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, brand: BrandProfile) {
+  const spam = spamReason(msg.text, brand.spam);
+  if (spam) {
+    await updateConversation(conv.id, { status: "ignored", category: "spam", decision_reason: spam });
+    return { status: "ignored" as const, reason: spam };
+  }
   const rule = matchQuickReply(msg.text, brand.quickReplies);
   if (rule) return sendQuickReply(ws, channel, conv, msg, rule, brand);
   if (isWordless(msg.text, brand.skip)) {
@@ -177,6 +182,11 @@ export async function processBacklog(ws: WorkspaceRow, channel: ChannelRow, dead
     if (Date.now() > deadline) break;
     const msg = await lastInboundMessage(conv.id);
     if (!msg) continue;
+    if (spamReason(msg.text, brand.spam)) {
+      await handleFixedRules(ws, channel, conv, msg, brand);
+      closed++;
+      continue;
+    }
     const rule = matchQuickReply(msg.text, brand.quickReplies);
     if (rule && quickLeft <= 0) continue; // waits for next hour's allowance
     if (!rule && !isWordless(msg.text, brand.skip) && ai >= maxAi) continue;
@@ -367,7 +377,7 @@ export async function processConversation(
     await updateConversation(conv.id, { category: cls.category, classification: cls });
 
     // Decide before drafting: spam and complaints never get a draft.
-    const pre = decide(cls, brand, { autoReplyEnabled: false, autoRepliesLastHour: 0, text: msg.text });
+    const pre = decide(cls, brand, { autoReplyEnabled: false, autoRepliesLastHour: 0, text: msg.text, aiMayCloseSpam: brand.spam.useAi });
     if (pre.action === "ignore" || pre.action === "notify_only") {
       await updateConversation(conv.id, {
         status: pre.action === "ignore" ? "ignored" : "needs_owner",
@@ -384,6 +394,7 @@ export async function processConversation(
       autoRepliesLastHour: await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString()),
       replyConfidence: reply.data.confidence,
       text: msg.text,
+      aiMayCloseSpam: brand.spam.useAi,
     });
     const blocked = violatesBrand(reply.data.reply, brand);
     const draft = await insertDraft({
@@ -588,6 +599,27 @@ export async function setConversationDone(ws: WorkspaceRow, conversationId: stri
   const draft = await pendingDraft(conv.id);
   if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
   await updateConversation(conv.id, { status: "done", decision_reason: "handled by owner" });
+}
+
+/**
+ * Opens a closed conversation again: it goes back to the queue and gets a fresh draft
+ * (never an automatic reply). Used for "not spam" and for anything closed by mistake.
+ */
+export async function reopenConversation(ws: WorkspaceRow, conversationId: string) {
+  const conv = await getConversation(conversationId);
+  if (conv.workspace_id !== ws.id) throw new Error("Not found");
+  await updateConversation(conv.id, { status: "new", category: null, error: null, decision_reason: BACKLOG });
+  await logAction(ws, "reopen", conv.id, {});
+}
+
+/** Closes a conversation as spam in Skedix only (the comment stays on the platform). */
+export async function markSpam(ws: WorkspaceRow, conversationId: string) {
+  const conv = await getConversation(conversationId);
+  if (conv.workspace_id !== ws.id) throw new Error("Not found");
+  const draft = await pendingDraft(conv.id);
+  if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
+  await updateConversation(conv.id, { status: "ignored", category: "spam", decision_reason: "spam by owner" });
+  await logAction(ws, "mark_spam", conv.id, {});
 }
 
 /** Hides a spam comment on the platform and drops it from the inbox. */

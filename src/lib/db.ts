@@ -369,32 +369,61 @@ export async function listAutoClosedComments(workspaceId: string, sinceIso: stri
   ) as ConversationRow[];
 }
 
+export const WAITING: ConversationStatus[] = ["pending_approval", "needs_owner", "error"];
+
+/** The inbox's top-level split, by who has the conversation now. */
+export const BUCKETS = {
+  wait: WAITING, // waiting for the owner
+  auto: ["new"] as ConversationStatus[], // Skedix or a Meta automation is on it
+  answered: ["replied", "auto_replied"] as ConversationStatus[],
+  closed: ["done", "ignored"] as ConversationStatus[],
+};
+export type Bucket = keyof typeof BUCKETS | "all";
+
 export interface InboxFilter {
   platform?: Platform;
   kind?: "comment" | "message";
-  waiting?: boolean;
+  bucket?: Bucket;
   search?: string;
   limit?: number;
 }
-
-export const WAITING: ConversationStatus[] = ["pending_approval", "needs_owner", "error"];
 
 export async function listConversations(workspaceId: string, f: InboxFilter = {}): Promise<ConversationRow[]> {
   let q = db()
     .from("conversations")
     .select("*")
     .eq("workspace_id", workspaceId)
-    .neq("status", "ignored")
     .order("last_message_at", { ascending: false })
     .limit(f.limit ?? 80);
   if (f.platform) q = q.eq("platform", f.platform);
   if (f.kind) q = q.eq("kind", f.kind);
-  if (f.waiting) q = q.in("status", WAITING);
+  if (f.bucket && f.bucket !== "all") q = q.in("status", BUCKETS[f.bucket]);
   if (f.search) {
     const s = f.search.replace(/[%,()]/g, " ").trim();
     if (s) q = q.or(`contact_name.ilike.%${s}%,last_message_text.ilike.%${s}%`);
   }
   return check(await q) as ConversationRow[];
+}
+
+/** How many conversations sit in each bucket, for the inbox tabs. */
+export async function countBuckets(workspaceId: string, f: Pick<InboxFilter, "platform" | "kind"> = {}) {
+  const count = async (statuses: ConversationStatus[] | null) => {
+    let q = db().from("conversations").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId);
+    if (f.platform) q = q.eq("platform", f.platform);
+    if (f.kind) q = q.eq("kind", f.kind);
+    if (statuses) q = q.in("status", statuses);
+    const res = await q;
+    if (res.error) throw new Error(`[db] ${res.error.message}`);
+    return res.count ?? 0;
+  };
+  const [wait, auto, answered, closed, all] = await Promise.all([
+    count(BUCKETS.wait),
+    count(BUCKETS.auto),
+    count(BUCKETS.answered),
+    count(BUCKETS.closed),
+    count(null),
+  ]);
+  return { wait, auto, answered, closed, all };
 }
 
 export async function countWaiting(workspaceId: string) {

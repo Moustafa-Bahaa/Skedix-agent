@@ -71,5 +71,5 @@ export async function proxy(req: NextRequest) {
 
 // The cron route stays outside the login: it checks Vercel's CRON_SECRET bearer token itself.
 export const config = {
-  matcher: ["/((?!api/cron|_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!api/cron|_next/static|_next/image|favicon.ico|manifest.webmanifest|icon|apple-icon).*)"],
 };

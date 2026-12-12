@@ -102,6 +102,8 @@ export interface ChannelRow {
   access_token: string | null;
   status: "active" | "disconnected" | "error";
   error: string | null;
+  /** How far new comments have been read by the sync (see sync.ts). Null until the first run. */
+  synced_at?: string | null;
   created_at: string;
 }
 
@@ -148,7 +150,10 @@ export async function upsertChannel(c: Omit<ChannelRow, "id" | "created_at" | "s
   return row.id;
 }
 
-export async function updateChannel(id: string, patch: Partial<Pick<ChannelRow, "status" | "error" | "access_token">>) {
+export async function updateChannel(
+  id: string,
+  patch: Partial<Pick<ChannelRow, "status" | "error" | "access_token" | "synced_at">>,
+) {
   check(await db().from("channels").update(patch).eq("id", id));
 }
 

@@ -194,7 +194,7 @@ textarea.input { min-height: 96px; resize: vertical; }
   .bulk { position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 16px rgba(27,36,33,.08); border-radius: 16px 16px 0 0; }
 
   .thread { display: flex; min-height: calc(100dvh - 64px - 52px - 20px - env(safe-area-inset-bottom)); }
-  .thread > header { padding: 12px 14px; gap: 10px; position: sticky; top: 52px; z-index: 5; background: var(--surface); border-radius: 16px 16px 0 0; }
+  .thread > header { padding: 10px 12px; gap: 8px; position: sticky; top: 52px; z-index: 5; background: var(--surface); border-radius: 16px 16px 0 0; }
   .thread .who h2 { font-size: 16px; }
   .thread-actions { width: 100%; }
   .thread-actions .btn { flex: 1; }
@@ -296,4 +296,4 @@ textarea.input { min-height: 96px; resize: vertical; }
 .switch input:checked + .track::after { inset-inline-start: 21px; }
 .switch input:focus-visible + .track { outline: 2px solid var(--brand); outline-offset: 2px; }
 .error-text { color: var(--bad); font-size: 13px; }
-@media (max-width: 520px) { .buckets { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .buckets a { font-size: 11px; padding: 6px 0; } .buckets a .n { font-size: 14px; } }

@@ -1,4 +1,4 @@
-import { handleEvent, markAnsweredOnPlatform, processBacklog } from "./agent";
+import { handleEvent, markAnsweredOnPlatform, processBacklog, releaseWaiting } from "./agent";
 import { listAllWorkspaces, listChannels, listOpenComments, updateChannel, updateConversation, type ChannelRow, type WorkspaceRow } from "./db";
 import { fetchNewComments, fetchPageReplies } from "./meta/comments";
 
@@ -85,6 +85,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
       console.error(`[sync] ${ws.slug}/${label} answered-check failed:`, err);
       return 0;
     });
+    await releaseWaiting(ws, ch).catch((err) => console.error(`[sync] ${ws.slug}/${label} release failed:`, err));
     const backlog = await processBacklog(ws, ch, deadline).catch((err) => {
       console.error(`[sync] ${ws.slug}/${label} backlog failed:`, err);
       return undefined;

@@ -24,7 +24,7 @@ const Body = z.object({
       faqs: z.array(FaqSchema).max(50),
       quickReplies: z.array(QuickReplySchema).max(20),
       quickReplyMaxPerHour: z.number().int().min(0).max(500),
-      skip: z.object({ noWords: z.boolean(), keywords: z.array(z.string().trim().max(100)).max(50) }),
+      skip: z.object({ noWords: z.boolean(), keywords: z.array(z.string().trim().max(100)).max(100), waitMinutes: z.number().int().min(1).max(120).optional() }),
     })
     .partial()
     .optional(),
@@ -54,7 +54,13 @@ export async function POST(req: NextRequest) {
                 })),
               }
             : {}),
-          ...(b.brand.skip ? { skip: { noWords: b.brand.skip.noWords, keywords: clean(b.brand.skip.keywords) ?? [] } } : {}),
+          ...(b.brand.skip ? {
+                skip: {
+                  noWords: b.brand.skip.noWords,
+                  keywords: clean(b.brand.skip.keywords) ?? [],
+                  waitMinutes: b.brand.skip.waitMinutes ?? brandOf(ws).skip.waitMinutes,
+                },
+              } : {}),
         }
       : undefined;
     if (brand) brandOf({ ...ws, brand }); // throws if the result is not a valid profile

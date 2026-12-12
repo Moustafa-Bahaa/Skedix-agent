@@ -282,6 +282,21 @@ export async function knownMessageIds(workspaceId: string, ids: string[]): Promi
   return known;
 }
 
+/** Moves conversations waiting with `from` since before `beforeIso` to `to`. Returns how many. */
+export async function releaseWaitingConversations(channelId: string, from: string, to: string, beforeIso: string): Promise<number> {
+  const rows = check(
+    await db()
+      .from("conversations")
+      .update({ decision_reason: to })
+      .eq("channel_id", channelId)
+      .eq("status", "new")
+      .eq("decision_reason", from)
+      .lt("last_inbound_at", beforeIso)
+      .select("id"),
+  ) as { id: string }[];
+  return rows.length;
+}
+
 /** Old comments queued by the importer, newest first. */
 export async function listBacklog(channelId: string, limit = 40): Promise<ConversationRow[]> {
   return check(

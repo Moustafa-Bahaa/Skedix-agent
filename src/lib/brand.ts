@@ -26,9 +26,11 @@ export const AutoReplyRulesSchema = z.object({
 export const SkipRulesSchema = z.object({
   // Comments with no words at all ("1", "❤️", "🔥🔥") are closed without the agent.
   noWords: z.boolean().default(true),
-  // Exact comment texts another tool already handles (e.g. a Business Suite automation
-  // that sends a private message for "لينك"). Closed without the agent.
+  // Keywords a Meta Business Suite automation answers ("comment contains"). A comment with
+  // one of them waits `waitMinutes` for that automation's reply; if none appears, Skedix
+  // handles it (quick reply or the agent).
   keywords: z.array(z.string()).default([]),
+  waitMinutes: z.number().int().min(1).max(120).default(10),
 });
 
 export const QuickReplySchema = z.object({
@@ -56,7 +58,7 @@ export const BrandProfileSchema = z.object({
   bannedWords: z.array(z.string()).default([]),
   defaultHashtags: z.array(z.string()).default([]),
   emojiPolicy: z.string().default("At most one or two emojis, only when natural."),
-  skip: SkipRulesSchema.default({ noWords: true, keywords: [] }),
+  skip: SkipRulesSchema.default({ noWords: true, keywords: [], waitMinutes: 10 }),
   quickReplies: z.array(QuickReplySchema).default([]),
   // Safety valve for quick replies, separate from the AI auto replies.
   quickReplyMaxPerHour: z.number().int().min(0).max(500).default(60),
@@ -155,15 +157,32 @@ export function matchQuickReply(text: string, rules: QuickReply[]): QuickReply |
   return null;
 }
 
-const norm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[\s.!؟?،,]+/g, " ").trim();
+/** Words of a comment as matchKey reads them: "@bb_code_ ابعت اللينك!" → ["bb","code","ابعت","اللينك"]. */
+const words = (text: string) =>
+  text
+    .normalize("NFKC")
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
 
 /**
- * Why a comment needs no answer from the agent, or null when it does.
- * Saves AI calls on giveaway entries ("1", "2") and on comments a separate automation answers.
+ * Whether a comment contains one of the Business Suite automation's keywords, the way
+ * "comment contains" reads them: a whole word, or a whole phrase for multi-word keywords.
  */
-export function skipReason(text: string, rules: z.infer<typeof SkipRulesSchema>): string | null {
-  if (rules.noWords && !/\p{L}/u.test(text)) return "no words to answer";
-  const t = norm(text);
-  if (t && rules.keywords.some((k) => norm(k) === t)) return "handled by another automation";
-  return null;
+export function matchesAutomation(text: string, keywords: string[]): boolean {
+  const w = words(text);
+  if (!w.length) return false;
+  const joined = ` ${w.join(" ")} `;
+  return keywords.some((k) => {
+    const kw = words(k);
+    if (!kw.length) return false;
+    return kw.length === 1 ? w.includes(kw[0]) : joined.includes(` ${kw.join(" ")} `);
+  });
+}
+
+/** A comment with no words at all ("1", "❤️", "🔥🔥"), closed when the rule is on. */
+export function isWordless(text: string, rules: z.infer<typeof SkipRulesSchema>): boolean {
+  return rules.noWords && !/\p{L}/u.test(text);
 }

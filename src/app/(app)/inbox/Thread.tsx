@@ -20,7 +20,14 @@ interface Props {
     channelName: string;
     canSend: boolean;
   };
-  messages: { id: string; out: boolean; text: string; at: string; by: string; author: string | null }[];
+  messages: {
+    id: string;
+    out: boolean;
+    text: string;
+    at: string;
+    by: string;
+    author: string | null;
+  }[];
   draft: { id: string; text: string; confidence: number | null } | null;
 }
 
@@ -60,7 +67,10 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
     }
   }
 
-  const where = conv.kind === "message" ? `رسالة خاصة على ${PLATFORM[conv.platform]}` : `كومنت على ${PLATFORM[conv.platform]}`;
+  const where =
+    conv.kind === "message"
+      ? `رسالة خاصة على ${PLATFORM[conv.platform]}`
+      : `كومنت على ${PLATFORM[conv.platform]}`;
   const needsOwner = conv.status === "needs_owner";
   const isSpam = conv.category === "spam";
   const showDraftBubble = Boolean(draft) && text.trim().length > 0;
@@ -73,42 +83,71 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
         ? `اترد عليه من ${PLATFORM[conv.platform]} نفسه، فاتقفل هنا لوحده.`
         : reason === "comment deleted on the platform"
           ? "صاحب الكومنت مسحه، فاتقفل."
-          : reason.startsWith("auto: no words")
-            ? "اتقفل لوحده: الكومنت مفيهوش كلام يترد عليه."
-            : reason.startsWith("auto: handled")
-              ? "اتقفل لوحده: الأوتوميشن التاني بيرد على الكلمة دي."
-              : conv.status === "ignored"
-                ? "المساعد اعتبره سبام ومش محتاج رد."
-                : null;
+          : reason === "auto: waiting for business suite"
+            ? "الكومنت فيه كلمة من كلمات أوتوميشن Business Suite، فبنستنى رده. لو مردش في خلال دقايق، Skedix هيرد."
+            : reason.startsWith("auto: no words")
+              ? "اتقفل لوحده: الكومنت مفيهوش كلام يترد عليه."
+              : reason.startsWith("auto: handled")
+                ? "اتقفل لوحده: الأوتوميشن التاني بيرد على الكلمة دي."
+                : conv.status === "ignored"
+                  ? "المساعد اعتبره سبام ومش محتاج رد."
+                  : null;
 
   return (
     <>
       <header>
         <div className="who">
-          <Link href={backHref} className="btn small quiet" aria-label="رجوع للقايمة">
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+          <Link
+            href={backHref}
+            className="btn small quiet"
+            aria-label="رجوع للقايمة"
+          >
+            <svg
+              aria-hidden="true"
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+            >
               <path d="M9 6l6 6-6 6" />
             </svg>
           </Link>
           <span className={`avatar big ${conv.platform}`} aria-hidden="true">
             {initialOf(conv.contactName)}
           </span>
-          <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
+          <div
+            style={{ display: "flex", flexDirection: "column", minWidth: 0 }}
+          >
             <h2>{conv.contactName ?? "بدون اسم"}</h2>
             <span className="muted sub">
               {where} في {conv.channelName}
-              {conv.category && <span className={`tag ${conv.category}`}>{CATEGORY[conv.category] ?? conv.category}</span>}
+              {conv.category && (
+                <span className={`tag ${conv.category}`}>
+                  {CATEGORY[conv.category] ?? conv.category}
+                </span>
+              )}
             </span>
           </div>
         </div>
         <div className="row">
           {conv.kind === "comment" && isSpam && (
-            <button className="btn small danger" disabled={busy !== null} onClick={() => act({ action: "hide" }, "hide")}>
+            <button
+              className="btn small danger"
+              disabled={busy !== null}
+              onClick={() => act({ action: "hide" }, "hide")}
+            >
               اخفي الكومنت
             </button>
           )}
           {conv.status !== "done" && (
-            <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "done" }, "done")}>
+            <button
+              className="btn small"
+              disabled={busy !== null}
+              onClick={() => act({ action: "done" }, "done")}
+            >
               خلصت منها
             </button>
           )}
@@ -116,13 +155,22 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
       </header>
 
       <div className="msgs" aria-live="polite">
-        {conv.kind === "comment" && conv.postText && <div className="post-ref">على البوست: {conv.postText.slice(0, 160)}</div>}
+        {conv.kind === "comment" && conv.postText && (
+          <div className="post-ref">
+            على البوست: {conv.postText.slice(0, 160)}
+          </div>
+        )}
         {messages.map((m) => (
           <div key={m.id} className={`bubble${m.out ? " out" : ""}`}>
             <span>{m.text}</span>
             <span className="meta">
               {clockTime(m.at)}
-              {m.out && (m.by === "agent" ? "، رد المساعد لوحده" : m.author ? `، من ${PLATFORM[conv.platform]}` : "، ردك")}
+              {m.out &&
+                (m.by === "agent"
+                  ? "، رد المساعد لوحده"
+                  : m.author
+                    ? `، من ${PLATFORM[conv.platform]}`
+                    : "، ردك")}
             </span>
           </div>
         ))}
@@ -138,12 +186,20 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
         {closedNote && <div className="notice ok">{closedNote}</div>}
         {needsOwner && (
           <div className="notice warn">
-            {conv.category === "job_request" ? "طلب شغل" : "شكوى"}، فالمساعد مكتبش رد. ده محتاجك إنت.
+            {conv.category === "job_request" ? "طلب شغل" : "شكوى"}، فالمساعد
+            مكتبش رد. ده محتاجك إنت.
           </div>
         )}
-        {conv.status === "error" && conv.error && <div className="notice bad">حصلت مشكلة وإحنا بنجهز الرد. هنجرب تاني بكرة، أو دوس «اكتب رد تاني».</div>}
+        {conv.status === "error" && conv.error && (
+          <div className="notice bad">
+            حصلت مشكلة وإحنا بنجهز الرد. هنجرب تاني بكرة، أو دوس «اكتب رد تاني».
+          </div>
+        )}
         {!conv.canSend && (
-          <div className="notice warn">عدى أكتر من 24 ساعة على آخر رسالة من الشخص، وميتا مش بتسمح بالرد من هنا. رد عليه من {PLATFORM[conv.platform]} نفسه.</div>
+          <div className="notice warn">
+            عدى أكتر من 24 ساعة على آخر رسالة من الشخص، وميتا مش بتسمح بالرد من
+            هنا. رد عليه من {PLATFORM[conv.platform]} نفسه.
+          </div>
         )}
         {err && <div className="notice bad">{err}</div>}
         {sentNote && !err && <div className="notice ok">الرد اتبعت.</div>}
@@ -152,9 +208,16 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
           <div className="conf">
             <span>ثقة المساعد في الرد</span>
             <span className="bar" aria-hidden="true">
-              <span style={{ width: `${Math.round(conf * 100)}%`, background: confColor(conf) }} />
+              <span
+                style={{
+                  width: `${Math.round(conf * 100)}%`,
+                  background: confColor(conf),
+                }}
+              />
             </span>
-            <span style={{ fontWeight: 600, color: confColor(conf) }}>{Math.round(conf * 100)}%</span>
+            <span style={{ fontWeight: 600, color: confColor(conf) }}>
+              {Math.round(conf * 100)}%
+            </span>
           </div>
         )}
 
@@ -175,12 +238,18 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
           <button
             className="btn primary"
             disabled={busy !== null || !text.trim() || !conv.canSend}
-            onClick={() => act({ action: "reply", text, draftId: draft?.id }, "send")}
+            onClick={() =>
+              act({ action: "reply", text, draftId: draft?.id }, "send")
+            }
           >
             {busy === "send" ? "بيتبعت..." : "ابعت الرد"}
           </button>
           {!needsOwner && (
-            <button className="btn" disabled={busy !== null} onClick={() => act({ action: "redraft" }, "redraft")}>
+            <button
+              className="btn"
+              disabled={busy !== null}
+              onClick={() => act({ action: "redraft" }, "redraft")}
+            >
               {busy === "redraft" ? "بيكتب..." : "اكتب رد تاني"}
             </button>
           )}

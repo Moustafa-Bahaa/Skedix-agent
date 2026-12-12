@@ -10,19 +10,25 @@ describe("brand config", () => {
   it("rejects path tricks", () => expect(() => loadBrand("../x")).toThrow());
 });
 
-import { skipReason } from "../src/lib/brand";
-describe("skipReason", () => {
-  const rules = { noWords: true, keywords: ["لينك", "Link"] };
-  it("closes comments with no words", () => {
-    for (const t of ["1", "٢", "❤️", "🔥🔥", "1 !"]) expect(skipReason(t, rules)).toBe("no words to answer");
+import { isWordless, matchesAutomation } from "../src/lib/brand";
+describe("Business Suite keywords and wordless comments", () => {
+  const kw = ["iDroid", "1", "لينك", "اللينك", "code", "كود"];
+  it("matches a keyword anywhere in the comment, as a whole word", () => {
+    for (const t of ["1", "١", "عايز اللينك", "ممكن لينك؟", "Idroid ده بجد؟", "ابعت الكود"]) {
+      if (t === "ابعت الكود") expect(matchesAutomation(t, kw)).toBe(false);
+      else expect(matchesAutomation(t, kw)).toBe(true);
+    }
   });
-  it("closes exact keyword comments only", () => {
-    expect(skipReason("لينك", rules)).toBe("handled by another automation");
-    expect(skipReason(" link! ", rules)).toBe("handled by another automation");
-    expect(skipReason("ممكن اللينك", rules)).toBeNull();
-    expect(skipReason("ازاي انزله", rules)).toBeNull();
+  it("does not match parts of words", () => {
+    expect(matchesAutomation("12", kw)).toBe(false);
+    expect(matchesAutomation("لينكات", kw)).toBe(false);
   });
-  it("can be turned off", () => expect(skipReason("1", { noWords: false, keywords: [] })).toBeNull());
+  it("closes only comments with no words when on", () => {
+    const on = { noWords: true, keywords: [], waitMinutes: 10 };
+    expect(isWordless("❤️ 1", on)).toBe(true);
+    expect(isWordless("حلو", on)).toBe(false);
+    expect(isWordless("1", { ...on, noWords: false })).toBe(false);
+  });
 });
 
 import { matchKey, matchQuickReply } from "../src/lib/brand";

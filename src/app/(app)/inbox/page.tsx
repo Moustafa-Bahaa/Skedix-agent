@@ -47,6 +47,7 @@ function tagFor(c: ConversationRow) {
   if (c.status === "done") return { cls: "", label: c.decision_reason?.startsWith("auto:") ? "اتقفل لوحده" : "خلصت" };
   if (c.status === "ignored") return { cls: "", label: "اتقفل لوحده" };
   if (c.decision_reason === "backlog") return { cls: "", label: "في الطابور" };
+  if (c.decision_reason === "auto: waiting for business suite") return { cls: "", label: "مستني أوتوميشن Meta" };
   if (c.category) return { cls: c.category, label: CATEGORY[c.category] ?? c.category };
   return { cls: "", label: "جديد" };
 }

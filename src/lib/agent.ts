@@ -1,4 +1,4 @@
-import { brandOf, matchQuickReply, skipReason, type BrandProfile, type QuickReply } from "./brand";
+import { brandOf, isWordless, matchesAutomation, matchQuickReply, type BrandProfile, type QuickReply } from "./brand";
 import { classifyComment, draftReply, type CommentInput } from "./ai/comments";
 import { writeWeeklyReport } from "./ai/report";
 import {
@@ -15,6 +15,7 @@ import {
   lastInboundMessage,
   listAutoClosedComments,
   listBacklog,
+  releaseWaitingConversations,
   listChannels,
   listEditedReplies,
   listErroredConversationsSince,
@@ -72,6 +73,29 @@ export async function handleEvent(ev: IncomingEvent) {
 
 /** Marks a conversation that waits in the backlog queue (old comments imported in bulk). */
 export const BACKLOG = "backlog";
+/** Marks a comment waiting for a Business Suite automation to answer it. */
+export const WAITING_AUTOMATION = "auto: waiting for business suite";
+
+/** Quick replies, then the no-words rule. Returns null when the agent should handle it. */
+async function handleFixedRules(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, brand: BrandProfile) {
+  const rule = matchQuickReply(msg.text, brand.quickReplies);
+  if (rule) return sendQuickReply(ws, channel, conv, msg, rule, brand);
+  if (isWordless(msg.text, brand.skip)) {
+    await updateConversation(conv.id, { status: "done", decision_reason: "auto: no words to answer" });
+    return { status: "skipped" as const, reason: "no words to answer" };
+  }
+  return null;
+}
+
+/**
+ * Comments that waited for the Business Suite automation longer than the set minutes
+ * without a reply from the account join the backlog, so Skedix answers them instead.
+ * (Ones the automation did answer were closed by closeAnsweredElsewhere first.)
+ */
+export async function releaseWaiting(ws: WorkspaceRow, channel: ChannelRow) {
+  const minutes = brandOf(ws).skip.waitMinutes;
+  return releaseWaitingConversations(channel.id, WAITING_AUTOMATION, BACKLOG, new Date(Date.now() - minutes * 60_000).toISOString());
+}
 
 /**
  * Stores an old, unanswered comment without running the agent yet. The sync works
@@ -140,8 +164,8 @@ export async function processBacklog(ws: WorkspaceRow, channel: ChannelRow, dead
       }
       continue;
     }
-    if (skipReason(msg.text, brand.skip)) {
-      await processConversation(ws, channel, conv, msg);
+    if (isWordless(msg.text, brand.skip)) {
+      await updateConversation(conv.id, { status: "done", decision_reason: "auto: no words to answer" });
       closed++;
       continue;
     }
@@ -283,13 +307,13 @@ export async function processConversation(
 ) {
   const brand = brandOf(ws);
   if (conv.kind === "comment") {
-    const rule = matchQuickReply(msg.text, brand.quickReplies);
-    if (rule) return sendQuickReply(ws, channel, conv, msg, rule, brand);
-    const skip = skipReason(msg.text, brand.skip);
-    if (skip) {
-      await updateConversation(conv.id, { status: "done", decision_reason: `auto: ${skip}` });
-      return { status: "skipped" as const, reason: skip };
+    // A Business Suite automation answers these: give it time first (see releaseWaiting).
+    if (conv.decision_reason !== BACKLOG && matchesAutomation(msg.text, brand.skip.keywords)) {
+      await updateConversation(conv.id, { status: "new", decision_reason: WAITING_AUTOMATION });
+      return { status: "waiting_automation" as const };
     }
+    const handled = await handleFixedRules(ws, channel, conv, msg, brand);
+    if (handled) return handled;
   }
   try {
     let postText = conv.post_text;
@@ -429,9 +453,9 @@ async function sendQuickReply(
   const text = personalizeReply(pick(rule.replies.filter((r) => r.trim())), name);
   const sentLastHour = await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString(), "quick_reply");
   if (sentLastHour >= brand.quickReplyMaxPerHour) {
-    await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
-    await updateConversation(conv.id, { status: "pending_approval", decision_reason: "quick reply waiting: hourly limit reached" });
-    return { status: "pending_approval" as const, reason: "quick reply limit" };
+    // Over the hourly limit: queue it; the sync sends it when the allowance frees up.
+    await updateConversation(conv.id, { status: "new", decision_reason: BACKLOG });
+    return { status: "queued" as const, reason: "quick reply limit" };
   }
   try {
     const sent = await deliver(channel, conv, msg, text);
@@ -472,7 +496,7 @@ export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadlin
       sent++;
       await new Promise((res) => setTimeout(res, 1500));
     }
-    if (r.status === "pending_approval") break; // hourly limit reached
+    if (r.status === "queued") break; // hourly limit reached
   }
   const left = Math.max(0, convs.length - checked);
   return { sent, left };

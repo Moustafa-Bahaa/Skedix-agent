@@ -20,7 +20,7 @@ interface Brand {
   defaultHashtags: string[];
   emojiPolicy: string;
   faqs: Faq[];
-  skip: { noWords: boolean; keywords: string[] };
+  skip: { noWords: boolean; keywords: string[]; waitMinutes: number };
 }
 
 const toLines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -86,7 +86,7 @@ export default function BrandForm({
         bannedWords: toLines(b.bannedWords),
         defaultHashtags: b.defaultHashtags.split(/\s+/).filter(Boolean),
         emojiPolicy: b.emojiPolicy,
-        skip: { noWords, keywords: toLines(b.skipKeywords) },
+        skip: { noWords, keywords: toLines(b.skipKeywords), waitMinutes: brand.skip.waitMinutes },
         faqs: faqs
           .filter((f) => f.question.trim() && f.answer.trim())
           .map((f) => ({ ...f, examples: f.examples.map((x) => x.trim()).filter(Boolean) })),
@@ -172,18 +172,19 @@ export default function BrandForm({
           </label>
         </div>
         <div className="stack" style={{ gap: 10 }}>
-          <h3>كومنتات تتقفل لوحدها</h3>
+          <h3>أوتوميشن Business Suite والكومنتات الفاضية</h3>
           <p className="muted" style={{ margin: 0 }}>
-            الكومنتات دي مبتروحش للمساعد ومبتظهرش في «مستني ردك». مفيدة لكومنتات المسابقات، أو لو عندك أوتوميشن في Business Suite بيرد عليها برسالة.
+            لو عندك أوتوميشن في Business Suite بيرد على كلمات معينة، اكتبها هنا. أي كومنت فيه كلمة منهم بيستنى رد الأوتوميشن {brand.skip.waitMinutes} دقايق: لو
+            الأوتوميشن رد، بيتقفل هنا لوحده. ولو مردش، Skedix بيرد عليه بالرد السريع أو بيجهزلك رد.
           </p>
           <label className="check">
             <input type="checkbox" checked={noWords} onChange={(e) => setNoWords(e.target.checked)} disabled={!canEdit} />
             <span>الكومنتات اللي مفيهاش كلام خالص، زي «1» أو «❤️» أو «🔥🔥»</span>
           </label>
           <label className="field">
-            <span>كومنتات بيرد عليها أوتوميشن تاني</span>
+            <span>الكلمات اللي أوتوميشن Business Suite بيرد عليها</span>
             <textarea className="input" rows={3} value={b.skipKeywords} onChange={set("skipKeywords")} disabled={!canEdit} placeholder={"لينك\nعايز اللينك"} />
-            <small>كل كلمة في سطر. الكومنت لازم يكون هو الكلمة دي بالظبط عشان يتقفل.</small>
+            <small>كل كلمة في سطر. زي Business Suite بالظبط: يكفي إن الكومنت فيه الكلمة دي.</small>
           </label>
         </div>
         <label className="field">

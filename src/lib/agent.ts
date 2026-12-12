@@ -362,7 +362,7 @@ export async function processConversation(
     await updateConversation(conv.id, { category: cls.category, classification: cls });
 
     // Decide before drafting: spam and complaints never get a draft.
-    const pre = decide(cls, brand, { autoReplyEnabled: false, autoRepliesLastHour: 0 });
+    const pre = decide(cls, brand, { autoReplyEnabled: false, autoRepliesLastHour: 0, text: msg.text });
     if (pre.action === "ignore" || pre.action === "notify_only") {
       await updateConversation(conv.id, {
         status: pre.action === "ignore" ? "ignored" : "needs_owner",
@@ -378,6 +378,7 @@ export async function processConversation(
       autoReplyEnabled: ws.auto_reply_enabled,
       autoRepliesLastHour: await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString()),
       replyConfidence: reply.data.confidence,
+      text: msg.text,
     });
     const blocked = violatesBrand(reply.data.reply, brand);
     const draft = await insertDraft({

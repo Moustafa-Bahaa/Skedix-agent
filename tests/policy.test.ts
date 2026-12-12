@@ -27,7 +27,14 @@ const cls = (o: Partial<Classification>): Classification => ({
 const on = { autoReplyEnabled: true, autoRepliesLastHour: 0, replyConfidence: 0.95 };
 
 describe("decide", () => {
-  it("ignores spam", () => expect(decide(cls({ category: "spam" }), brand, on).action).toBe("ignore"));
+  it("closes only clear spam (links, phone numbers)", () => {
+    expect(decide(cls({ category: "spam" }), brand, { ...on, text: "اربح 500$ يوميا bit.ly/xyz" }).action).toBe("ignore");
+    expect(decide(cls({ category: "spam" }), brand, { ...on, text: "كلمني 01012345678" }).action).toBe("ignore");
+  });
+  it("lets the owner decide on anything else the model calls spam", () => {
+    expect(decide(cls({ category: "spam" }), brand, { ...on, text: "سيرته" }).action).toBe("needs_approval");
+    expect(decide(cls({ category: "spam" }), brand, on).action).toBe("needs_approval");
+  });
   it("never answers complaints or job requests", () => {
     expect(decide(cls({ category: "complaint" }), brand, on).action).toBe("notify_only");
     expect(decide(cls({ category: "job_request" }), brand, on).action).toBe("notify_only");

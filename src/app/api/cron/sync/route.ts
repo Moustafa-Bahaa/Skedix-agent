@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isCronAuthorized } from "@/lib/cron-auth";
 import { env } from "@/lib/env";
-import { syncAll } from "@/lib/sync";
+import { drainBacklogAll, syncAll } from "@/lib/sync";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +15,9 @@ export async function GET(req: NextRequest) {
   if (!isCronAuthorized(req.headers.get("authorization"), env().CRON_SECRET)) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
-  const out = await syncAll();
-  console.log("[cron] sync", JSON.stringify(out));
+  // ?only=backlog: a second scheduler entry that only works through queued comments.
+  const only = req.nextUrl.searchParams.get("only");
+  const out = only === "backlog" ? await drainBacklogAll() : await syncAll();
+  console.log(`[cron] ${only ?? "sync"}`, JSON.stringify(out));
   return NextResponse.json(out);
 }

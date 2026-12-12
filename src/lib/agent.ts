@@ -141,7 +141,7 @@ export async function queueComment(ws: WorkspaceRow, channel: ChannelRow, ev: In
  */
 export async function processBacklog(ws: WorkspaceRow, channel: ChannelRow, deadline: number, maxAi = 4) {
   const brand = brandOf(ws);
-  const queued = await listBacklog(channel.id, 40);
+  const queued = await listBacklog(channel.id, 60);
   let quick = 0;
   let ai = 0;
   let closed = 0;
@@ -160,7 +160,7 @@ export async function processBacklog(ws: WorkspaceRow, channel: ChannelRow, dead
       if (r.status === "auto_replied") {
         quick++;
         quickLeft--;
-        await new Promise((res) => setTimeout(res, 1500));
+        await new Promise((res) => setTimeout(res, 1000));
       }
       continue;
     }

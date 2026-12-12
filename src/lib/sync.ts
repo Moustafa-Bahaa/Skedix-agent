@@ -115,3 +115,23 @@ export async function syncAll(deadline = Date.now() + 50_000) {
   }
   return out;
 }
+
+/**
+ * Only the queue: quick replies and drafts for queued comments, with the whole run's
+ * time. Called by its own scheduler entry so a busy queue drains while the regular
+ * sync keeps reading new comments.
+ */
+export async function drainBacklogAll(deadline = Date.now() + 52_000) {
+  const out: Record<string, { channel: string; quick: number; ai: number; closed: number }[]> = {};
+  for (const ws of await listAllWorkspaces()) {
+    for (const ch of await listChannels(ws.id)) {
+      if (ch.status !== "active" || Date.now() > deadline) continue;
+      const r = await processBacklog(ws, ch, deadline, 8).catch((err) => {
+        console.error(`[backlog] ${ws.slug}/${ch.username ?? ch.name} failed:`, err);
+        return { quick: 0, ai: 0, closed: 0 };
+      });
+      (out[ws.slug] ??= []).push({ channel: ch.username ?? ch.name, ...r });
+    }
+  }
+  return out;
+}

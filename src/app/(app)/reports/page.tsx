@@ -20,7 +20,17 @@ export default async function ReportsPage() {
           </div>
           <GenerateButton />
         </header>
-        {!reports.length && <p className="muted">لسه مفيش تقارير. أول تقرير بيطلع يوم السبت، أو اعمل واحد دلوقتي.</p>}
+        {!reports.length && (
+          <div className="report-empty">
+            <p>أول تقرير بيطلع يوم السبت الصبح لوحده، أو دوس «اعمل تقرير دلوقتي». هتلاقي فيه:</p>
+            <ul>
+              <li>أحسن بوست في الأسبوع، وليه نجح أكتر من الباقي.</li>
+              <li>أضعف بوست، والحاجة اللي غالبًا قللت تفاعله.</li>
+              <li>الناس كانت بتسأل عن إيه أكتر في الكومنتات والرسايل.</li>
+              <li>3 أفكار محددة للبوستات الجاية، مبنية على الأرقام دي.</li>
+            </ul>
+          </div>
+        )}
         {reports.map((r) => (
           <section className="section" key={r.id}>
             <span className="muted">

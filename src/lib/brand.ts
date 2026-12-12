@@ -23,6 +23,14 @@ export const AutoReplyRulesSchema = z.object({
   maxPerHour: z.number().int().min(0).default(20),
 });
 
+export const SkipRulesSchema = z.object({
+  // Comments with no words at all ("1", "❤️", "🔥🔥") are closed without the agent.
+  noWords: z.boolean().default(true),
+  // Exact comment texts another tool already handles (e.g. a Business Suite automation
+  // that sends a private message for "لينك"). Closed without the agent.
+  keywords: z.array(z.string()).default([]),
+});
+
 export const BrandProfileSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -35,6 +43,7 @@ export const BrandProfileSchema = z.object({
   bannedWords: z.array(z.string()).default([]),
   defaultHashtags: z.array(z.string()).default([]),
   emojiPolicy: z.string().default("At most one or two emojis, only when natural."),
+  skip: SkipRulesSchema.default({ noWords: true, keywords: [] }),
   autoReply: AutoReplyRulesSchema.default({
     categories: ["praise", "faq"],
     minConfidence: 0.85,
@@ -106,4 +115,17 @@ export function brandToPrompt(brand: BrandProfile): string {
   }
   lines.push(`</brand>`);
   return lines.join("\n");
+}
+
+const norm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[\s.!؟?،,]+/g, " ").trim();
+
+/**
+ * Why a comment needs no answer from the agent, or null when it does.
+ * Saves AI calls on giveaway entries ("1", "2") and on comments a separate automation answers.
+ */
+export function skipReason(text: string, rules: z.infer<typeof SkipRulesSchema>): string | null {
+  if (rules.noWords && !/\p{L}/u.test(text)) return "no words to answer";
+  const t = norm(text);
+  if (t && rules.keywords.some((k) => norm(k) === t)) return "handled by another automation";
+  return null;
 }

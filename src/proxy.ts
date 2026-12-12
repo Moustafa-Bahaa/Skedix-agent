@@ -3,12 +3,15 @@ import { NextResponse, type NextRequest } from "next/server";
 
 /**
  * Paths anyone can open without signing in:
+ * - the public home page and its waitlist form,
  * - the legal pages Meta needs for Live mode,
  * - sign in, sign up and the auth callback,
  * - the Meta and Telegram webhooks (each checks its own signature or secret),
  * - the health check.
  */
 const PUBLIC_PATHS = new Set([
+  "/",
+  "/api/waitlist",
   "/privacy",
   "/terms",
   "/data-deletion",

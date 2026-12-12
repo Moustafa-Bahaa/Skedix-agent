@@ -7,6 +7,7 @@ import {
   getConversation,
   listChannels,
   listConversations,
+  inboxOverview,
   listMessages,
   pendingDraft,
   WAITING,
@@ -15,6 +16,7 @@ import {
 } from "@/lib/db";
 import AutoRefresh from "./AutoRefresh";
 import ConversationList, { type ListItem } from "./ConversationList";
+import Overview from "./Overview";
 import Thread from "./Thread";
 import { CATEGORY, initialOf, timeAgo } from "./labels";
 
@@ -41,7 +43,8 @@ function href(sp: SP, patch: Partial<SP>) {
 function tagFor(c: ConversationRow) {
   if (c.status === "error") return { cls: "error", label: "فيه مشكلة" };
   if (c.status === "replied" || c.status === "auto_replied") return { cls: "", label: "اتبعت" };
-  if (c.status === "done") return { cls: "", label: "خلصت" };
+  if (c.status === "done") return { cls: "", label: c.decision_reason?.startsWith("auto:") ? "اتقفل لوحده" : "خلصت" };
+  if (c.status === "ignored") return { cls: "", label: "اتقفل لوحده" };
   if (c.category) return { cls: c.category, label: CATEGORY[c.category] ?? c.category };
   return { cls: "", label: "جديد" };
 }
@@ -160,16 +163,15 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
               contactName: selected.conv.contact_name,
               postText: selected.conv.post_text,
               error: selected.conv.error,
+              decisionReason: selected.conv.decision_reason,
               channelName: selected.channelName,
               canSend: selected.conv.kind === "comment" || canReplyPrivately(selected.conv.last_inbound_at),
             }}
-            messages={selected.messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by }))}
+            messages={selected.messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name }))}
             draft={selected.draft ? { id: selected.draft.id, text: selected.draft.text, confidence: selected.draft.confidence } : null}
           />
         ) : (
-          <div className="empty" style={{ margin: "auto", textAlign: "center", alignItems: "center" }}>
-            <p>اختار محادثة من القايمة عشان تشوفها وترد عليها.</p>
-          </div>
+          <Overview data={await inboxOverview(ws.id)} brandName={ws.name} connected={channels.some((c) => c.status === "active")} />
         )}
       </main>
     </div>

@@ -1,4 +1,4 @@
-import { brandOf } from "./brand";
+import { brandOf, skipReason } from "./brand";
 import { classifyComment, draftReply, type CommentInput } from "./ai/comments";
 import { writeWeeklyReport } from "./ai/report";
 import {
@@ -196,6 +196,13 @@ export async function processConversation(
   msg: MessageRow,
 ) {
   const brand = brandOf(ws);
+  if (conv.kind === "comment") {
+    const skip = skipReason(msg.text, brand.skip);
+    if (skip) {
+      await updateConversation(conv.id, { status: "done", decision_reason: `auto: ${skip}` });
+      return { status: "skipped" as const, reason: skip };
+    }
+  }
   try {
     let postText = conv.post_text;
     if (conv.kind === "comment" && !postText && conv.post_id) {

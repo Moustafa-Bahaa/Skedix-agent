@@ -60,6 +60,7 @@ export default async function SettingsPage({
             defaultHashtags: brand.defaultHashtags,
             emojiPolicy: brand.emojiPolicy,
             faqs: brand.faqs,
+            skip: brand.skip,
           }}
         />
       </div>

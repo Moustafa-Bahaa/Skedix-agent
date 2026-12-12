@@ -3,9 +3,11 @@
 export default function WorkspaceSwitcher({ current, options }: { current: string; options: { id: string; name: string }[] }) {
   if (options.length < 2) {
     return (
-      <span className="muted" style={{ fontSize: 12, display: "flex", gap: 8 }}>
+      <span className="muted" style={{ fontSize: 12, display: "flex", gap: 8, alignItems: "center" }}>
         <span>{options[0]?.name}</span>
-        <a href="/onboarding?new=1">مساحة جديدة</a>
+        <a href="/onboarding?new=1" className="ws-add" title="ضيف براند تاني" aria-label="ضيف براند تاني">
+          +
+        </a>
       </span>
     );
   }

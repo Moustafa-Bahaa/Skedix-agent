@@ -309,6 +309,63 @@ export async function countWaiting(workspaceId: string) {
   };
 }
 
+export interface Overview {
+  /** New conversations per day, oldest first (7 days, Cairo days). */
+  days: { day: string; count: number }[];
+  today: number;
+  week: number;
+  /** Closed with no work from the owner: auto replies, automation keywords, empty comments. */
+  handledForYou: number;
+  /** Answered by the owner (from Skedix or the Meta apps). */
+  youAnswered: number;
+  waiting: number;
+  byCategory: { key: string; count: number }[];
+}
+
+const CAIRO = "Africa/Cairo";
+const dayKey = (iso: string | Date) => new Intl.DateTimeFormat("en-CA", { timeZone: CAIRO }).format(new Date(iso));
+
+/** Numbers for the inbox overview: what came in this week and who handled it. */
+export async function inboxOverview(workspaceId: string, now = new Date()): Promise<Overview> {
+  const since = new Date(now.getTime() - 7 * 86400_000).toISOString();
+  const rows = check(
+    await db()
+      .from("conversations")
+      .select("status,category,decision_reason,created_at")
+      .eq("workspace_id", workspaceId)
+      .gte("created_at", since)
+      .limit(5000),
+  ) as { status: ConversationStatus; category: string | null; decision_reason: string | null; created_at: string }[];
+
+  const days: { day: string; count: number }[] = [];
+  for (let i = 6; i >= 0; i--) days.push({ day: dayKey(new Date(now.getTime() - i * 86400_000)), count: 0 });
+  const index = new Map(days.map((d, i) => [d.day, i]));
+  const cats: Record<string, number> = {};
+  let handledForYou = 0;
+  let youAnswered = 0;
+  let waiting = 0;
+  for (const r of rows) {
+    const i = index.get(dayKey(r.created_at));
+    if (i !== undefined) days[i].count++;
+    if (r.category) cats[r.category] = (cats[r.category] ?? 0) + 1;
+    const auto = r.decision_reason?.startsWith("auto:");
+    if (r.status === "auto_replied" || r.status === "ignored" || (r.status === "done" && auto)) handledForYou++;
+    else if (r.status === "replied" || r.status === "done") youAnswered++;
+    else if (WAITING.includes(r.status)) waiting++;
+  }
+  return {
+    days,
+    today: days.at(-1)?.count ?? 0,
+    week: rows.length,
+    handledForYou,
+    youAnswered,
+    waiting,
+    byCategory: Object.entries(cats)
+      .map(([key, count]) => ({ key, count }))
+      .sort((a, b) => b.count - a.count),
+  };
+}
+
 export async function listErroredConversationsSince(workspaceId: string, sinceIso: string, limit = 20) {
   return check(
     await db()
@@ -552,4 +609,14 @@ export async function importPhase1(workspaceId: string, brandId: string): Promis
   return check(
     await db().rpc("import_phase1_comments", { p_workspace: workspaceId, p_brand: brandId }),
   ) as number;
+}
+
+// ---------- Waitlist ----------
+
+/** Adds someone to the waitlist. Returns false when the email is already on it. */
+export async function joinWaitlist(w: { email: string; page: string | null; business: string | null }): Promise<boolean> {
+  const res = await db().from("waitlist").insert(w);
+  if (res.error?.code === "23505") return false;
+  check(res);
+  return true;
 }

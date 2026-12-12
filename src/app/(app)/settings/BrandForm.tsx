@@ -20,6 +20,7 @@ interface Brand {
   defaultHashtags: string[];
   emojiPolicy: string;
   faqs: Faq[];
+  skip: { noWords: boolean; keywords: string[] };
 }
 
 const toLines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
@@ -46,7 +47,9 @@ export default function BrandForm({
     bannedWords: brand.bannedWords.join("\n"),
     defaultHashtags: brand.defaultHashtags.join(" "),
     emojiPolicy: brand.emojiPolicy,
+    skipKeywords: brand.skip.keywords.join("\n"),
   });
+  const [noWords, setNoWords] = useState(brand.skip.noWords);
   const [faqs, setFaqs] = useState<Faq[]>(brand.faqs);
   const [auto, setAuto] = useState(autoReply);
   const [busy, setBusy] = useState(false);
@@ -83,6 +86,7 @@ export default function BrandForm({
         bannedWords: toLines(b.bannedWords),
         defaultHashtags: b.defaultHashtags.split(/\s+/).filter(Boolean),
         emojiPolicy: b.emojiPolicy,
+        skip: { noWords, keywords: toLines(b.skipKeywords) },
         faqs: faqs
           .filter((f) => f.question.trim() && f.answer.trim())
           .map((f) => ({ ...f, examples: f.examples.map((x) => x.trim()).filter(Boolean) })),
@@ -165,6 +169,21 @@ export default function BrandForm({
           <label className="field">
             <span>الإيموجي</span>
             <input className="input" value={b.emojiPolicy} onChange={set("emojiPolicy")} disabled={!canEdit} />
+          </label>
+        </div>
+        <div className="stack" style={{ gap: 10 }}>
+          <h3>كومنتات تتقفل لوحدها</h3>
+          <p className="muted" style={{ margin: 0 }}>
+            الكومنتات دي مبتروحش للمساعد ومبتظهرش في «مستني ردك». مفيدة لكومنتات المسابقات، أو لو عندك أوتوميشن في Business Suite بيرد عليها برسالة.
+          </p>
+          <label className="check">
+            <input type="checkbox" checked={noWords} onChange={(e) => setNoWords(e.target.checked)} disabled={!canEdit} />
+            <span>الكومنتات اللي مفيهاش كلام خالص، زي «1» أو «❤️» أو «🔥🔥»</span>
+          </label>
+          <label className="field">
+            <span>كومنتات بيرد عليها أوتوميشن تاني</span>
+            <textarea className="input" rows={3} value={b.skipKeywords} onChange={set("skipKeywords")} disabled={!canEdit} placeholder={"لينك\nعايز اللينك"} />
+            <small>كل كلمة في سطر. الكومنت لازم يكون هو الكلمة دي بالظبط عشان يتقفل.</small>
           </label>
         </div>
         <label className="field">

@@ -26,27 +26,27 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <SideNav waiting={waiting.all} />
 
         <div className="group">
-          <span className="label">المنصات</span>
+          <span className="label">حسب المنصة</span>
           <a className="link" href="/inbox">
             <span className="row" style={{ gap: 10 }}>
               <span className="dot all" aria-hidden="true" />
               كل المنصات
             </span>
-            <span className="count soft">{waiting.all}</span>
+            {waiting.all > 0 && <span className="count soft" title="مستنيين ردك">{waiting.all}</span>}
           </a>
           <a className="link" href="/inbox?p=facebook">
             <span className="row" style={{ gap: 10 }}>
               <span className="dot fb" aria-hidden="true" />
               فيسبوك
             </span>
-            <span className="count soft">{waiting.facebook}</span>
+            {waiting.facebook > 0 && <span className="count soft" title="مستنيين ردك">{waiting.facebook}</span>}
           </a>
           <a className="link" href="/inbox?p=instagram">
             <span className="row" style={{ gap: 10 }}>
               <span className="dot ig" aria-hidden="true" />
               إنستجرام
             </span>
-            <span className="count soft">{waiting.instagram}</span>
+            {waiting.instagram > 0 && <span className="count soft" title="مستنيين ردك">{waiting.instagram}</span>}
           </a>
         </div>
 

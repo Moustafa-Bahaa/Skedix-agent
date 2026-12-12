@@ -16,10 +16,11 @@ interface Props {
     contactName: string | null;
     postText: string | null;
     error: string | null;
+    decisionReason: string | null;
     channelName: string;
     canSend: boolean;
   };
-  messages: { id: string; out: boolean; text: string; at: string; by: string }[];
+  messages: { id: string; out: boolean; text: string; at: string; by: string; author: string | null }[];
   draft: { id: string; text: string; confidence: number | null } | null;
 }
 
@@ -64,6 +65,21 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
   const isSpam = conv.category === "spam";
   const showDraftBubble = Boolean(draft) && text.trim().length > 0;
   const conf = draft?.confidence ?? null;
+  const reason = conv.decisionReason ?? "";
+  const closedNote =
+    conv.status === "auto_replied"
+      ? "المساعد رد على ده لوحده."
+      : reason === "answered on the platform"
+        ? `اترد عليه من ${PLATFORM[conv.platform]} نفسه، فاتقفل هنا لوحده.`
+        : reason === "comment deleted on the platform"
+          ? "صاحب الكومنت مسحه، فاتقفل."
+          : reason.startsWith("auto: no words")
+            ? "اتقفل لوحده: الكومنت مفيهوش كلام يترد عليه."
+            : reason.startsWith("auto: handled")
+              ? "اتقفل لوحده: الأوتوميشن التاني بيرد على الكلمة دي."
+              : conv.status === "ignored"
+                ? "المساعد اعتبره سبام ومش محتاج رد."
+                : null;
 
   return (
     <>
@@ -79,9 +95,9 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
           </span>
           <div style={{ display: "flex", flexDirection: "column", minWidth: 0 }}>
             <h2>{conv.contactName ?? "بدون اسم"}</h2>
-            <span className="muted">
-              {where}، على {conv.channelName}
-              {conv.category ? `، ${CATEGORY[conv.category] ?? conv.category}` : ""}
+            <span className="muted sub">
+              {where} في {conv.channelName}
+              {conv.category && <span className={`tag ${conv.category}`}>{CATEGORY[conv.category] ?? conv.category}</span>}
             </span>
           </div>
         </div>
@@ -106,7 +122,7 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
             <span>{m.text}</span>
             <span className="meta">
               {clockTime(m.at)}
-              {m.out && m.by === "agent" ? "، رد تلقائي" : ""}
+              {m.out && (m.by === "agent" ? "، رد المساعد لوحده" : m.author ? `، من ${PLATFORM[conv.platform]}` : "، ردك")}
             </span>
           </div>
         ))}
@@ -119,6 +135,7 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
       </div>
 
       <div className="composer">
+        {closedNote && <div className="notice ok">{closedNote}</div>}
         {needsOwner && (
           <div className="notice warn">
             {conv.category === "job_request" ? "طلب شغل" : "شكوى"}، فالمساعد مكتبش رد. ده محتاجك إنت.

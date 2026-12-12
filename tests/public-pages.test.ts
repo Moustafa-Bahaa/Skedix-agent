@@ -25,6 +25,8 @@ describe("public paths need no sign-in", () => {
     "/api/webhooks/meta",
     "/api/telegram/webhook",
     "/api/health",
+    "/",
+    "/api/waitlist",
   ]) {
     it(`${path} returns 200 without a session`, async () => {
       expect(isPublicPath(path)).toBe(true);
@@ -34,7 +36,7 @@ describe("public paths need no sign-in", () => {
 });
 
 describe("everything else needs a session", () => {
-  for (const path of ["/", "/inbox", "/settings", "/captions", "/onboarding", "/privacy-x"]) {
+  for (const path of ["/inbox", "/settings", "/captions", "/onboarding", "/privacy-x"]) {
     it(`${path} sends a signed-out visitor to /login`, async () => {
       expect(isPublicPath(path)).toBe(false);
       const res = await proxy(req(path));

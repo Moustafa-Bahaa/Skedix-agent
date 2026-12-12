@@ -22,6 +22,7 @@ const Body = z.object({
       defaultHashtags: lines,
       emojiPolicy: z.string().max(300),
       faqs: z.array(FaqSchema).max(50),
+      skip: z.object({ noWords: z.boolean(), keywords: z.array(z.string().trim().max(100)).max(50) }),
     })
     .partial()
     .optional(),
@@ -42,6 +43,7 @@ export async function POST(req: NextRequest) {
           voice: clean(b.brand.voice) ?? ws.brand.voice,
           bannedWords: clean(b.brand.bannedWords) ?? ws.brand.bannedWords,
           defaultHashtags: clean(b.brand.defaultHashtags) ?? ws.brand.defaultHashtags,
+          ...(b.brand.skip ? { skip: { noWords: b.brand.skip.noWords, keywords: clean(b.brand.skip.keywords) ?? [] } } : {}),
         }
       : undefined;
     if (brand) brandOf({ ...ws, brand }); // throws if the result is not a valid profile

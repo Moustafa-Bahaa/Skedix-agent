@@ -194,10 +194,21 @@ export async function hideComment(ch: ChannelRow, commentId: string): Promise<vo
   await graph(commentId, channelToken(ch), { method: "POST", params });
 }
 
-/** Turns on webhook delivery (comments and messages) for a Facebook Page. */
-export async function subscribePage(pageId: string, pageToken: string): Promise<void> {
-  await graph(`${pageId}/subscribed_apps`, pageToken, {
-    method: "POST",
-    params: { subscribed_fields: "feed,messages,messaging_postbacks" },
-  });
+/**
+ * Turns on webhook delivery for a Facebook Page: comments, plus private messages
+ * when the app has pages_messaging. Without it Meta refuses the message fields,
+ * so we fall back to comments only.
+ */
+export async function subscribePage(pageId: string, pageToken: string): Promise<"feed,messages" | "feed"> {
+  try {
+    await graph(`${pageId}/subscribed_apps`, pageToken, {
+      method: "POST",
+      params: { subscribed_fields: "feed,messages" },
+    });
+    return "feed,messages";
+  } catch (err) {
+    if (!(err instanceof GraphError) || !/pages_messaging/.test(err.message)) throw err;
+    await graph(`${pageId}/subscribed_apps`, pageToken, { method: "POST", params: { subscribed_fields: "feed" } });
+    return "feed";
+  }
 }

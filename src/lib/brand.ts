@@ -135,9 +135,12 @@ export function brandToPrompt(brand: BrandProfile): string {
   return lines.join("\n");
 }
 
+/** Stretched letters back to one: "ليييينك" → "لينك", "linkkkk" → "link". Digits are left alone. */
+const stretchFree = (t: string) => t.replace(/(\p{L})\1{2,}/gu, "$1");
+
 /** Comment text reduced to letters and digits, Arabic digits as Latin: "١ 🔥" → "1". */
 export function matchKey(text: string): string {
-  return text
+  return stretchFree(text)
     .normalize("NFKC")
     .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
@@ -159,7 +162,7 @@ export function matchQuickReply(text: string, rules: QuickReply[]): QuickReply |
 
 /** Words of a comment as matchKey reads them: "@bb_code_ ابعت اللينك!" → ["bb","code","ابعت","اللينك"]. */
 const words = (text: string) =>
-  text
+  stretchFree(text)
     .normalize("NFKC")
     .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
     .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))

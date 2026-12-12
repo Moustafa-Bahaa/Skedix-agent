@@ -37,6 +37,7 @@ describe("quick replies", () => {
   it("reads Arabic digits, spaces, punctuation and emoji away", () => {
     expect(matchKey(" ١ 🔥!")).toBe("1");
     expect(matchKey("Link ")).toBe("link");
+    expect(matchKey("ليييينك")).toBe("لينك");
   });
   it("matches exact triggers only", () => {
     for (const t of ["1", "١", "1 ", " 2🔥", "لينك!", "لينك 🙏"]) expect(matchQuickReply(t, [rule])?.id).toBe("a");

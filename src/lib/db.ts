@@ -270,6 +270,22 @@ export async function listOpenComments(channelId: string, sinceIso: string, limi
   ) as ConversationRow[];
 }
 
+/** Comments closed by the skip rules (no words, other automation) since a time. */
+export async function listAutoClosedComments(workspaceId: string, sinceIso: string, limit = 200): Promise<ConversationRow[]> {
+  return check(
+    await db()
+      .from("conversations")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("kind", "comment")
+      .eq("status", "done")
+      .in("decision_reason", ["auto: no words to answer", "auto: handled by another automation"])
+      .gte("last_inbound_at", sinceIso)
+      .order("last_inbound_at", { ascending: false })
+      .limit(limit),
+  ) as ConversationRow[];
+}
+
 export interface InboxFilter {
   platform?: Platform;
   kind?: "comment" | "message";
@@ -514,12 +530,12 @@ export async function logAction(ws: WorkspaceRow, kind: string, refId: string | 
   );
 }
 
-export async function countAutoRepliesSince(workspaceId: string, sinceIso: string): Promise<number> {
+export async function countAutoRepliesSince(workspaceId: string, sinceIso: string, kind = "auto_reply"): Promise<number> {
   const res = await db()
     .from("action_log")
     .select("id", { count: "exact", head: true })
     .eq("workspace_id", workspaceId)
-    .eq("kind", "auto_reply")
+    .eq("kind", kind)
     .gte("created_at", sinceIso);
   if (res.error) throw new Error(`[db] ${res.error.message}`);
   return res.count ?? 0;

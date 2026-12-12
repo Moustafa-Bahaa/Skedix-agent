@@ -1,4 +1,4 @@
-import { brandOf, skipReason } from "./brand";
+import { brandOf, matchQuickReply, skipReason, type BrandProfile, type QuickReply } from "./brand";
 import { classifyComment, draftReply, type CommentInput } from "./ai/comments";
 import { writeWeeklyReport } from "./ai/report";
 import {
@@ -13,6 +13,7 @@ import {
   insertDraft,
   insertMessage,
   lastInboundMessage,
+  listAutoClosedComments,
   listChannels,
   listEditedReplies,
   listErroredConversationsSince,
@@ -197,6 +198,8 @@ export async function processConversation(
 ) {
   const brand = brandOf(ws);
   if (conv.kind === "comment") {
+    const rule = matchQuickReply(msg.text, brand.quickReplies);
+    if (rule) return sendQuickReply(ws, channel, conv, msg, rule, brand);
     const skip = skipReason(msg.text, brand.skip);
     if (skip) {
       await updateConversation(conv.id, { status: "done", decision_reason: `auto: ${skip}` });
@@ -319,6 +322,80 @@ async function alertOwner(ws: WorkspaceRow, channel: ChannelRow, conv: Conversat
     msg.text.slice(0, 700),
   ].join("\n");
   await sendTelegram(ws.telegram_chat_id, text).catch((e) => console.error("[telegram]", (e as Error).message));
+}
+
+// ---------- Quick replies (fixed text, no AI) ----------
+
+const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+
+/**
+ * Answers a comment with one of the rule's fixed replies. Over the hourly limit the
+ * reply waits as a draft instead, so the owner can send it (or bulk-send it) later.
+ */
+async function sendQuickReply(
+  ws: WorkspaceRow,
+  channel: ChannelRow,
+  conv: ConversationRow,
+  msg: MessageRow,
+  rule: QuickReply,
+  brand: BrandProfile,
+) {
+  const name = msg.author_name ?? conv.contact_name;
+  const text = personalizeReply(pick(rule.replies.filter((r) => r.trim())), name);
+  const sentLastHour = await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString(), "quick_reply");
+  if (sentLastHour >= brand.quickReplyMaxPerHour) {
+    await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
+    await updateConversation(conv.id, { status: "pending_approval", decision_reason: "quick reply waiting: hourly limit reached" });
+    return { status: "pending_approval" as const, reason: "quick reply limit" };
+  }
+  try {
+    const sent = await deliver(channel, conv, msg, text);
+    await recordSent(ws, conv, null, text, sent.id, "agent");
+    await updateConversation(conv.id, { status: "auto_replied", error: null, decision_reason: `auto: quick reply ${rule.id}` });
+    await logAction(ws, "quick_reply", conv.id, { platform: channel.platform, rule: rule.id, text });
+    return { status: "auto_replied" as const, rule: rule.id };
+  } catch (err) {
+    if (isGoneError(err)) {
+      await updateConversation(conv.id, { status: "ignored", decision_reason: "comment deleted on the platform" });
+      return { status: "ignored" as const };
+    }
+    await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
+    await updateConversation(conv.id, { status: "error", error: String(err), decision_reason: "quick reply failed" });
+    return { status: "error" as const };
+  }
+}
+
+/**
+ * Runs the quick replies on comments closed automatically in the last day
+ * (before the rule existed). At most `limit` per call, spaced out.
+ */
+export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadline = Date.now() + 50_000) {
+  const brand = brandOf(ws);
+  const convs = await listAutoClosedComments(ws.id, new Date(Date.now() - DAY_MS).toISOString(), 200);
+  let sent = 0;
+  let checked = 0;
+  for (const conv of convs) {
+    if (sent >= limit || Date.now() > deadline) break;
+    checked++;
+    const msg = await lastInboundMessage(conv.id);
+    if (!msg) continue;
+    const rule = matchQuickReply(msg.text, brand.quickReplies);
+    if (!rule) continue;
+    const channel = await getChannel(conv.channel_id);
+    const r = await sendQuickReply(ws, channel, conv, msg, rule, brand);
+    if (r.status === "auto_replied") {
+      sent++;
+      await new Promise((res) => setTimeout(res, 1500));
+    }
+    if (r.status === "pending_approval") break; // hourly limit reached
+  }
+  const left = Math.max(0, convs.length - checked);
+  return { sent, left };
+}
+
+/** "{name}" becomes the person's name (or nothing), so repeated replies differ. */
+export function personalizeReply(text: string, name: string | null) {
+  return text.replace(/\{name\}/g, name ?? "").replace(/[ \t]{2,}/g, " ").replace(/\s+([،,.!؟?])/g, "$1").trim();
 }
 
 // ---------- Owner actions (called from the inbox) ----------

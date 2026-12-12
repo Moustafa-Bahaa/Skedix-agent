@@ -69,7 +69,9 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
     for (const ev of batch) {
       if (Date.now() > deadline) break;
       try {
-        await handleEvent(ev);
+        const r = (await handleEvent(ev)) as { status?: string } | undefined;
+        // Space out replies sent without a person, so Meta doesn't read them as spam.
+        if (r?.status === "auto_replied") await new Promise((res) => setTimeout(res, 1500));
       } catch (err) {
         console.error(`[sync] ${ws.slug}/${label} comment ${ev.externalId} failed:`, err);
       }

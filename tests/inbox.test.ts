@@ -64,3 +64,11 @@ describe("brand profile per workspace", () => {
     expect(b.autoReply.categories).toEqual(["praise", "faq"]);
   });
 });
+
+import { personalizeReply } from "../src/lib/agent";
+describe("personalizeReply", () => {
+  it("puts the name in, or drops the placeholder cleanly", () => {
+    expect(personalizeReply("ابعت لينك يا {name} 👌", "mona")).toBe("ابعت لينك يا mona 👌");
+    expect(personalizeReply("تمام {name}، ابعت لينك", null)).toBe("تمام، ابعت لينك");
+  });
+});

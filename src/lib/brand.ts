@@ -31,6 +31,19 @@ export const SkipRulesSchema = z.object({
   keywords: z.array(z.string()).default([]),
 });
 
+export const QuickReplySchema = z.object({
+  id: z.string(),
+  enabled: z.boolean().default(true),
+  // Comments that are exactly one of these (after dropping spaces, punctuation and emoji,
+  // with Arabic digits read as Latin: "١ " matches "1").
+  triggers: z.array(z.string()).default([]),
+  // Also any comment with no words at all (only numbers, emoji, punctuation).
+  noWords: z.boolean().default(false),
+  // One is picked at random each time; {name} becomes the person's name.
+  replies: z.array(z.string()).default([]),
+});
+export type QuickReply = z.infer<typeof QuickReplySchema>;
+
 export const BrandProfileSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -44,6 +57,9 @@ export const BrandProfileSchema = z.object({
   defaultHashtags: z.array(z.string()).default([]),
   emojiPolicy: z.string().default("At most one or two emojis, only when natural."),
   skip: SkipRulesSchema.default({ noWords: true, keywords: [] }),
+  quickReplies: z.array(QuickReplySchema).default([]),
+  // Safety valve for quick replies, separate from the AI auto replies.
+  quickReplyMaxPerHour: z.number().int().min(0).max(500).default(60),
   autoReply: AutoReplyRulesSchema.default({
     categories: ["praise", "faq"],
     minConfidence: 0.85,
@@ -115,6 +131,28 @@ export function brandToPrompt(brand: BrandProfile): string {
   }
   lines.push(`</brand>`);
   return lines.join("\n");
+}
+
+/** Comment text reduced to letters and digits, Arabic digits as Latin: "١ 🔥" → "1". */
+export function matchKey(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .replace(/[\u06f0-\u06f9]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+}
+
+/** The first enabled quick reply that fits a comment, or null. */
+export function matchQuickReply(text: string, rules: QuickReply[]): QuickReply | null {
+  const key = matchKey(text);
+  const noWords = !/\p{L}/u.test(text);
+  for (const r of rules) {
+    if (!r.enabled || !r.replies.some((x) => x.trim())) continue;
+    if (key && r.triggers.some((t) => matchKey(t) === key)) return r;
+    if (r.noWords && noWords) return r;
+  }
+  return null;
 }
 
 const norm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[\s.!؟?،,]+/g, " ").trim();

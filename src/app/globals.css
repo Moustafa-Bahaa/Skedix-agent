@@ -222,3 +222,4 @@ textarea.input { min-height: 96px; resize: vertical; }
 .report-empty { border: 1px dashed var(--line); border-radius: 14px; padding: 22px 24px; color: var(--ink-2); line-height: 1.9; max-width: 640px; }
 .report-empty p { margin: 0 0 6px; }
 .report-empty ul { margin: 0; padding-inline-start: 20px; }
+.qr { border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; background: var(--sunk); }

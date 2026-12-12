@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, requireApi } from "@/lib/auth";
-import { brandOf, FaqSchema } from "@/lib/brand";
+import { brandOf, FaqSchema, QuickReplySchema } from "@/lib/brand";
 import { updateWorkspace } from "@/lib/db";
 
 export const runtime = "nodejs";
@@ -22,6 +22,8 @@ const Body = z.object({
       defaultHashtags: lines,
       emojiPolicy: z.string().max(300),
       faqs: z.array(FaqSchema).max(50),
+      quickReplies: z.array(QuickReplySchema).max(20),
+      quickReplyMaxPerHour: z.number().int().min(0).max(500),
       skip: z.object({ noWords: z.boolean(), keywords: z.array(z.string().trim().max(100)).max(50) }),
     })
     .partial()
@@ -43,6 +45,15 @@ export async function POST(req: NextRequest) {
           voice: clean(b.brand.voice) ?? ws.brand.voice,
           bannedWords: clean(b.brand.bannedWords) ?? ws.brand.bannedWords,
           defaultHashtags: clean(b.brand.defaultHashtags) ?? ws.brand.defaultHashtags,
+          ...(b.brand.quickReplies
+            ? {
+                quickReplies: b.brand.quickReplies.map((r) => ({
+                  ...r,
+                  triggers: clean(r.triggers) ?? [],
+                  replies: clean(r.replies) ?? [],
+                })),
+              }
+            : {}),
           ...(b.brand.skip ? { skip: { noWords: b.brand.skip.noWords, keywords: clean(b.brand.skip.keywords) ?? [] } } : {}),
         }
       : undefined;

@@ -1,6 +1,6 @@
 import type { ChannelRow } from "../db";
 import { channelToken, graph } from "./graph";
-import type { IncomingComment } from "./webhook";
+import type { IncomingComment, PageReply } from "./webhook";
 
 /**
  * Reads new comments straight from the Graph API.
@@ -39,12 +39,26 @@ interface Page<T> {
 const newer = (iso: string, since: number) => new Date(iso).getTime() > since;
 
 /** Instagram comments and replies on one media newer than `since`. Exported for tests. */
+export function isOwnIg(ch: Pick<ChannelRow, "external_id" | "username">, c: IgComment) {
+  return c.from?.id === ch.external_id || (!!ch.username && (c.username ?? c.from?.username) === ch.username);
+}
+
+const asReply = (c: { id: string; text?: string; message?: string }, at: string): PageReply => ({
+  id: c.id,
+  text: c.text ?? c.message ?? "",
+  createdAt: new Date(at).toISOString(),
+});
+
+/** The account's own replies in a thread written at or after `at`. */
+const repliesAfter = (own: PageReply[], at: string) => own.filter((r) => r.createdAt >= new Date(at).toISOString());
+
 export function igToEvents(ch: Pick<ChannelRow, "external_id" | "username">, mediaId: string, rows: IgComment[], since: number) {
   const out: IncomingComment[] = [];
-  const own = (c: IgComment) =>
-    c.from?.id === ch.external_id || (!!ch.username && (c.username ?? c.from?.username) === ch.username);
+  const own = (c: IgComment) => isOwnIg(ch, c);
+  let threadOwn: PageReply[] = [];
   const push = (c: IgComment, parentId: string | null) => {
     if (!c.text || own(c) || !newer(c.timestamp, since)) return;
+    const pageReplies = repliesAfter(threadOwn, c.timestamp);
     out.push({
       type: "comment",
       platform: "instagram",
@@ -56,9 +70,11 @@ export function igToEvents(ch: Pick<ChannelRow, "external_id" | "username">, med
       authorName: c.username ?? c.from?.username ?? null,
       text: c.text,
       createdAt: new Date(c.timestamp).toISOString(),
+      ...(pageReplies.length ? { pageReplies } : {}),
     });
   };
   for (const c of rows) {
+    threadOwn = (c.replies?.data ?? []).filter(own).map((r) => asReply(r, r.timestamp));
     push(c, null);
     for (const r of c.replies?.data ?? []) push(r, c.id);
   }
@@ -68,8 +84,17 @@ export function igToEvents(ch: Pick<ChannelRow, "external_id" | "username">, med
 /** Facebook comments on one post newer than `since`. Exported for tests. */
 export function fbToEvents(ch: Pick<ChannelRow, "external_id">, postId: string, rows: FbComment[], since: number) {
   const out: IncomingComment[] = [];
+  const root = (c: FbComment) => (c.parent?.id && c.parent.id !== postId ? c.parent.id : c.id);
+  const ownByThread = new Map<string, PageReply[]>();
+  for (const c of rows) {
+    if (c.from?.id !== ch.external_id || !c.message) continue;
+    const list = ownByThread.get(root(c)) ?? [];
+    list.push(asReply(c, c.created_time));
+    ownByThread.set(root(c), list);
+  }
   for (const c of rows) {
     if (!c.message || c.from?.id === ch.external_id || !newer(c.created_time, since)) continue;
+    const pageReplies = repliesAfter(ownByThread.get(root(c)) ?? [], c.created_time);
     out.push({
       type: "comment",
       platform: "facebook",
@@ -81,6 +106,7 @@ export function fbToEvents(ch: Pick<ChannelRow, "external_id">, postId: string, 
       authorName: c.from?.name ?? null,
       text: c.message,
       createdAt: new Date(c.created_time).toISOString(),
+      ...(pageReplies.length ? { pageReplies } : {}),
     });
   }
   return out;
@@ -145,4 +171,37 @@ export async function fetchNewComments(ch: ChannelRow, sinceIso: string): Promis
   const since = new Date(sinceIso).getTime();
   const rows = ch.platform === "instagram" ? await instagramComments(ch, since) : await facebookComments(ch, since);
   return rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/**
+ * The account's own replies in already-known comment threads, keyed by the thread's
+ * top comment id. Used to close threads answered outside Skedix after they arrived
+ * (by hand in the Meta apps, or by a Business Suite automation). One API call per 50 threads.
+ */
+export async function fetchPageReplies(ch: ChannelRow, threadIds: string[]): Promise<Map<string, PageReply[]>> {
+  const out = new Map<string, PageReply[]>();
+  const token = channelToken(ch);
+  for (let i = 0; i < threadIds.length; i += 50) {
+    const ids = threadIds.slice(i, i + 50).join(",");
+    if (ch.platform === "instagram") {
+      const res = await graph<Record<string, { replies?: { data?: IgComment[] } }>>("", token, {
+        params: { ids, fields: "replies{id,text,timestamp,username,from{id,username}}" },
+      });
+      for (const [id, c] of Object.entries(res)) {
+        const own = (c.replies?.data ?? []).filter((r) => isOwnIg(ch, r) && r.text).map((r) => asReply(r, r.timestamp));
+        if (own.length) out.set(id, own);
+      }
+    } else {
+      const res = await graph<Record<string, { comments?: { data?: FbComment[] } }>>("", token, {
+        params: { ids, fields: "comments.limit(50){id,message,created_time,from{id}}" },
+      });
+      for (const [id, c] of Object.entries(res)) {
+        const own = (c.comments?.data ?? [])
+          .filter((r) => r.from?.id === ch.external_id && r.message)
+          .map((r) => asReply(r, r.created_time));
+        if (own.length) out.set(id, own);
+      }
+    }
+  }
+  return out;
 }

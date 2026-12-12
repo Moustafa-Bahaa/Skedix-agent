@@ -37,7 +37,7 @@ import {
   replyToComment,
   sendPrivateMessage,
 } from "./meta/graph";
-import type { IncomingComment, IncomingEvent, IncomingMessage } from "./meta/webhook";
+import type { IncomingComment, IncomingEvent, IncomingMessage, PageReply } from "./meta/webhook";
 import { decide, violatesBrand } from "./policy";
 import { isReportDue } from "./schedule";
 import { sendTelegram } from "./telegram";
@@ -98,7 +98,42 @@ async function handleComment(ws: WorkspaceRow, channel: ChannelRow, ev: Incoming
     status: "new",
     error: null,
   });
+  // Already answered on the platform (by the owner or a Business Suite automation): no draft, no alert.
+  if (ev.pageReplies?.length) {
+    await markAnsweredOnPlatform(ws, channel, conv, ev.pageReplies);
+    return { status: "answered_on_platform" as const };
+  }
   return processConversation(ws, channel, { ...conv, last_inbound_at: ev.createdAt }, msg);
+}
+
+/**
+ * Records replies the account wrote outside Skedix (Meta apps, Business Suite
+ * automations) and closes the conversation, dropping any pending draft.
+ */
+export async function markAnsweredOnPlatform(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, replies: PageReply[]) {
+  const sorted = [...replies].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const r of sorted) {
+    await insertMessage({
+      conversation_id: conv.id,
+      workspace_id: ws.id,
+      direction: "out",
+      sent_by: "owner",
+      external_id: r.id,
+      text: r.text,
+      author_name: channel.username ?? channel.name,
+      created_at: r.createdAt,
+    });
+  }
+  const draft = await pendingDraft(conv.id);
+  if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
+  const last = sorted.at(-1)!;
+  await updateConversation(conv.id, {
+    status: "replied",
+    error: null,
+    decision_reason: "answered on the platform",
+    last_message_at: last.createdAt,
+    last_message_text: last.text,
+  });
 }
 
 async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, ev: IncomingMessage) {

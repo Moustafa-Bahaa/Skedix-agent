@@ -128,6 +128,16 @@ textarea.input { min-height: 96px; resize: vertical; }
 .item .text, .item .tags { padding-inline-start: 39px; }
 .item .text { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.item.pickable { border: 0; background: transparent; font: inherit; text-align: start; cursor: pointer; width: 100%; }
+.item.pickable.on { background: var(--brand-tint); }
+.item .pick { width: 30px; height: 18px; margin: 0; accent-color: var(--brand); flex: none; pointer-events: none; }
+.pickbar { display: flex; justify-content: space-between; align-items: center; min-height: 36px; padding: 0 12px 6px; }
+.pickbar .btn.quiet { height: 32px; font-size: 13px; padding: 0 8px; }
+.pick-all { display: flex; align-items: center; gap: 9px; font-size: 13px; color: var(--ink-2); cursor: pointer; padding-inline-start: 2px; }
+.pick-all input { width: 18px; height: 18px; margin: 0 6px; accent-color: var(--brand); }
+.bulk { border-top: 1px solid var(--line); padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 10px; background: var(--surface); border-radius: 0 0 18px 18px; }
+.bulk textarea { resize: vertical; min-height: 72px; }
+.bulk .notice { margin: 0; font-size: 13px; }
 .avatar { width: 30px; height: 30px; border-radius: 999px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 600; flex: none; }
 .avatar.big { width: 42px; height: 42px; font-size: 15px; }
 .avatar.facebook { background: var(--fb-bg); color: var(--fb); }

@@ -26,3 +26,11 @@ export function timeAgo(iso: string, now = Date.now()): string {
 export function clockTime(iso: string): string {
   return new Date(iso).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit", timeZone: "Africa/Cairo" });
 }
+
+/** "{name}" in a bulk reply becomes each person's name, so the replies aren't all identical. */
+export function personalize(text: string, name: string | null) {
+  return text
+    .replace(/\{name\}/g, name ?? "")
+    .replace(/[ \t]{2,}/g, " ")
+    .trim();
+}

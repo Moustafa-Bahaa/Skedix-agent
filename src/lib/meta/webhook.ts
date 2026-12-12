@@ -21,6 +21,17 @@ export interface IncomingComment {
   authorName: string | null;
   text: string;
   createdAt: string;
+  /**
+   * Replies the account itself already wrote in this thread after this comment
+   * (from the Meta apps or a Business Suite automation). Filled by the sync only.
+   */
+  pageReplies?: PageReply[];
+}
+
+export interface PageReply {
+  id: string;
+  text: string;
+  createdAt: string;
 }
 
 export interface IncomingMessage {

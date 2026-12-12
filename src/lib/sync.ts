@@ -1,6 +1,6 @@
-import { handleEvent } from "./agent";
-import { listAllWorkspaces, listChannels, updateChannel, type ChannelRow, type WorkspaceRow } from "./db";
-import { fetchNewComments } from "./meta/comments";
+import { handleEvent, markAnsweredOnPlatform } from "./agent";
+import { listAllWorkspaces, listChannels, listOpenComments, updateChannel, type ChannelRow, type WorkspaceRow } from "./db";
+import { fetchNewComments, fetchPageReplies } from "./meta/comments";
 
 /**
  * Comment sync: reads new comments from the Graph API and runs each one through
@@ -19,7 +19,28 @@ export interface SyncResult {
   channel: string;
   found: number;
   handled: number;
+  /** Waiting threads closed because the account answered them outside Skedix. */
+  closed?: number;
   error?: string;
+}
+
+/** Open threads this recent are checked for answers written outside Skedix. */
+const OPEN_WINDOW_MS = 7 * 86400_000;
+
+/** Closes waiting comment threads the account already answered in the Meta apps or by automation. */
+export async function closeAnsweredElsewhere(ws: WorkspaceRow, ch: ChannelRow): Promise<number> {
+  const open = await listOpenComments(ch.id, new Date(Date.now() - OPEN_WINDOW_MS).toISOString());
+  if (!open.length) return 0;
+  const replies = await fetchPageReplies(ch, open.map((c) => c.thread_key));
+  let closed = 0;
+  for (const conv of open) {
+    const since = conv.last_inbound_at ?? conv.created_at;
+    const after = (replies.get(conv.thread_key) ?? []).filter((r) => r.createdAt >= new Date(since).toISOString());
+    if (!after.length) continue;
+    await markAnsweredOnPlatform(ws, ch, conv, after);
+    closed++;
+  }
+  return closed;
 }
 
 /** Where the next read starts. Exported for tests. */
@@ -50,7 +71,11 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
     }
     const cursor = nextCursor(since, done, now);
     if (cursor !== ch.synced_at) await updateChannel(ch.id, { synced_at: cursor });
-    return { channel: label, found: found.length, handled: done.length };
+    const closed = await closeAnsweredElsewhere(ws, ch).catch((err) => {
+      console.error(`[sync] ${ws.slug}/${label} answered-check failed:`, err);
+      return 0;
+    });
+    return { channel: label, found: found.length, handled: done.length, closed };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[sync] ${ws.slug}/${label} failed:`, message);

@@ -50,3 +50,29 @@ describe("nextCursor", () => {
     );
   });
 });
+
+describe("answers written outside Skedix", () => {
+  it("attaches the account's own Instagram reply to the comment it answers", () => {
+    const ev = igToEvents({ external_id: "IG1", username: "bb_code_" }, "M1", [
+      {
+        id: "c1",
+        text: "لينك",
+        timestamp: "2026-12-12T01:10:00+0000",
+        username: "ali",
+        replies: { data: [{ id: "a1", text: "بعتلك رسالة", timestamp: "2026-12-12T01:10:05+0000", username: "bb_code_" }] },
+      },
+      { id: "c2", text: "1", timestamp: "2026-12-12T01:11:00+0000", username: "omar" },
+    ], since);
+    expect(ev[0].pageReplies).toEqual([{ id: "a1", text: "بعتلك رسالة", createdAt: "2026-12-12T01:10:05.000Z" }]);
+    expect(ev[1].pageReplies).toBeUndefined();
+  });
+
+  it("finds the page's Facebook reply in the same thread", () => {
+    const ev = fbToEvents({ external_id: "P1" }, "P1_9", [
+      { id: "r", message: "أهلا", created_time: "2026-12-12T01:31:00+0000", from: { id: "P1" }, parent: { id: "a" } },
+      { id: "a", message: "سؤال", created_time: "2026-12-12T01:30:00+0000", from: { id: "U1", name: "Ali" } },
+    ], since);
+    expect(ev).toHaveLength(1);
+    expect(ev[0].pageReplies?.map((r) => r.id)).toEqual(["r"]);
+  });
+});

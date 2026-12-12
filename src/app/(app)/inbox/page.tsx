@@ -14,6 +14,7 @@ import {
   type Platform,
 } from "@/lib/db";
 import AutoRefresh from "./AutoRefresh";
+import ConversationList, { type ListItem } from "./ConversationList";
 import Thread from "./Thread";
 import { CATEGORY, initialOf, timeAgo } from "./labels";
 
@@ -114,34 +115,21 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             ))}
           </nav>
         </div>
-        <div className="items">
-          {list.map((c) => {
-            const tag = tagFor(c);
-            const quiet = !WAITING.includes(c.status) && c.status !== "new";
-            return (
-              <Link key={c.id} href={href(sp, { c: c.id })} className={`item${c.id === sp.c ? " on" : ""}${quiet ? " quiet" : ""}`} aria-current={c.id === sp.c ? "true" : undefined}>
-                <span className="top">
-                  <span className="who">
-                    <span className={`avatar ${c.platform}`} aria-hidden="true">
-                      {initialOf(c.contact_name)}
-                    </span>
-                    <span>{c.contact_name ?? "بدون اسم"}</span>
-                  </span>
-                  <span className="muted" style={{ fontSize: 12, flex: "none" }}>
-                    {timeAgo(c.last_message_at)}
-                  </span>
-                </span>
-                <span className="text">{c.last_message_text}</span>
-                <span className="tags">
-                  <span className={`tag ${c.platform === "facebook" ? "fb" : "ig"}`}>
-                    {c.kind === "comment" ? "كومنت" : "رسالة"} {c.platform === "facebook" ? "فيسبوك" : "إنستجرام"}
-                  </span>
-                  <span className={`tag ${tag.cls}`}>{tag.label}</span>
-                </span>
-              </Link>
-            );
-          })}
-          {!list.length && (
+        <ConversationList
+          items={list.map((c): ListItem => ({
+            id: c.id,
+            href: href(sp, { c: c.id }),
+            on: c.id === sp.c,
+            quiet: !WAITING.includes(c.status) && c.status !== "new",
+            name: c.contact_name ?? "بدون اسم",
+            initial: initialOf(c.contact_name),
+            platform: c.platform,
+            time: timeAgo(c.last_message_at),
+            text: c.last_message_text ?? "",
+            source: `${c.kind === "comment" ? "كومنت" : "رسالة"} ${c.platform === "facebook" ? "فيسبوك" : "إنستجرام"}`,
+            tag: tagFor(c),
+          }))}
+          empty={
             <div className="empty">
               {channels.some((c) => c.status === "active") ? (
                 <p>{tab === "wait" ? "مفيش حاجة مستنياك. كله اترد عليه." : sp.q ? "مفيش نتايج للبحث ده." : "لسه مفيش كومنتات أو رسايل. أول ما توصل هتظهر هنا."}</p>
@@ -154,8 +142,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
                 </>
               )}
             </div>
-          )}
-        </div>
+          }
+        />
       </section>
 
       <main className="panel thread">

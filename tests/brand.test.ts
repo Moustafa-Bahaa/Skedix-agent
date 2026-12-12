@@ -41,7 +41,10 @@ describe("quick replies", () => {
   });
   it("matches exact triggers only", () => {
     for (const t of ["1", "١", "1 ", " 2🔥", "لينك!", "لينك 🙏"]) expect(matchQuickReply(t, [rule])?.id).toBe("a");
-    for (const t of ["12", "ممكن لينك", "ازاي انزله", "❤️"]) expect(matchQuickReply(t, [rule])).toBeNull();
+    for (const t of ["12", "ازاي انزله", "❤️", "انا جربت لينك امبارح ومش شغال خالص"]) expect(matchQuickReply(t, [rule])).toBeNull();
+  });
+  it("matches short comments that contain a trigger word", () => {
+    for (const t of ["٢ 2", "1 نجرب", "ممكن لينك", "1 ❤️ تسلم"]) expect(matchQuickReply(t, [rule])?.id).toBe("a");
   });
   it("can catch every comment with no words", () => expect(matchQuickReply("❤️", [{ ...rule, noWords: true }])?.id).toBe("a"));
   it("skips disabled rules and rules with no reply", () => {

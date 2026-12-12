@@ -148,13 +148,23 @@ export function matchKey(text: string): string {
     .replace(/[^\p{L}\p{N}]+/gu, "");
 }
 
-/** The first enabled quick reply that fits a comment, or null. */
+/** Comments this short count as a quick-reply match when one of their words is a trigger. */
+export const QUICK_REPLY_MAX_WORDS = 4;
+
+/**
+ * The first enabled quick reply that fits a comment, or null. A comment fits when it is
+ * a trigger ("١ " = "1"), or is short (up to 4 words) and has a trigger as a whole word
+ * ("1 نجرب", "٢ 2", "عايز لينك").
+ */
 export function matchQuickReply(text: string, rules: QuickReply[]): QuickReply | null {
   const key = matchKey(text);
+  const w = words(text);
   const noWords = !/\p{L}/u.test(text);
   for (const r of rules) {
     if (!r.enabled || !r.replies.some((x) => x.trim())) continue;
-    if (key && r.triggers.some((t) => matchKey(t) === key)) return r;
+    const triggers = r.triggers.map(matchKey).filter(Boolean);
+    if (key && triggers.includes(key)) return r;
+    if (w.length > 0 && w.length <= QUICK_REPLY_MAX_WORDS && w.some((x) => triggers.includes(x))) return r;
     if (r.noWords && noWords) return r;
   }
   return null;

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { sendOwnerReply, setConversationDone } from "@/lib/agent";
+import { CommentGoneError, sendOwnerReply, setConversationDone } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
 import { getConversation } from "@/lib/db";
 import { personalize } from "@/app/(app)/inbox/labels";
@@ -28,6 +28,7 @@ export async function POST(req: NextRequest) {
     const deadline = Date.now() + 50_000;
     const done: string[] = [];
     const failed: { id: string; error: string }[] = [];
+    const gone: string[] = [];
     const left: string[] = [];
 
     for (const [i, id] of b.ids.entries()) {
@@ -44,10 +45,14 @@ export async function POST(req: NextRequest) {
         }
         done.push(id);
       } catch (err) {
+        if (err instanceof CommentGoneError) {
+          gone.push(id);
+          continue;
+        }
         failed.push({ id, error: err instanceof Error ? err.message : String(err) });
       }
     }
-    return NextResponse.json({ done, failed, left });
+    return NextResponse.json({ done, failed, left, gone });
   } catch (err) {
     return apiError(err);
   }

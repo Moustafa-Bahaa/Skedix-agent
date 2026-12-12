@@ -316,6 +316,18 @@ async function alertOwner(ws: WorkspaceRow, channel: ChannelRow, conv: Conversat
 
 // ---------- Owner actions (called from the inbox) ----------
 
+/** The comment was deleted (or hidden) on the platform, so it can't be answered any more. */
+export class CommentGoneError extends Error {
+  constructor() {
+    super("الكومنت ده اتمسح من على المنصة، فاتقفل هنا");
+  }
+}
+
+export function isGoneError(err: unknown) {
+  const m = err instanceof Error ? err.message : String(err);
+  return /does not exist|cannot be loaded due to missing permissions/i.test(m);
+}
+
 /** Sends the owner's reply (an approved draft, edited or not, or their own text). */
 export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, text: string, draftId?: string) {
   const conv = await getConversation(conversationId);
@@ -339,6 +351,11 @@ export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, t
     });
     return { ok: true as const, id: sent.id };
   } catch (err) {
+    if (conv.kind === "comment" && isGoneError(err)) {
+      if (draft) await updateDraft(draft.id, { status: "rejected", error: String(err), decided_at: new Date().toISOString() });
+      await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: "comment deleted on the platform" });
+      throw new CommentGoneError();
+    }
     if (draft) await updateDraft(draft.id, { status: "failed", error: String(err) });
     throw err;
   }

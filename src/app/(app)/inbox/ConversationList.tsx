@@ -56,13 +56,14 @@ export default function ConversationList({ items, empty }: { items: ListItem[]; 
         headers: { "content-type": "application/json" },
         body: JSON.stringify(action === "reply" ? { action, ids, text } : { action, ids }),
       });
-      const body = (await res.json().catch(() => ({}))) as { done?: string[]; failed?: { id: string; error: string }[]; left?: string[]; error?: string };
+      const body = (await res.json().catch(() => ({}))) as { done?: string[]; failed?: { id: string; error: string }[]; left?: string[]; gone?: string[]; error?: string };
       if (!res.ok) throw new Error(body.error ?? "حصلت مشكلة، جرّب تاني");
       const done = body.done?.length ?? 0;
       const failed = body.failed?.length ?? 0;
       const left = body.left?.length ?? 0;
       const verb = action === "reply" ? "اتبعت الرد لـ" : "اتقفلت";
       const parts = [`${verb} ${done}`];
+      if (body.gone?.length) parts.push(`${body.gone.length} صاحبه مسح الكومنت فاتقفل`);
       if (failed) parts.push(`${failed} موصلش${body.failed?.[0] ? `: ${body.failed[0].error}` : ""}`);
       if (left) parts.push(`${left} لسه، ابعتهم تاني`);
       setNote({ ok: !failed, text: parts.join("، ") });

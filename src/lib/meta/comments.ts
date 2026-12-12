@@ -178,30 +178,43 @@ export async function fetchNewComments(ch: ChannelRow, sinceIso: string): Promis
  * top comment id. Used to close threads answered outside Skedix after they arrived
  * (by hand in the Meta apps, or by a Business Suite automation). One API call per 50 threads.
  */
-export async function fetchPageReplies(ch: ChannelRow, threadIds: string[]): Promise<Map<string, PageReply[]>> {
-  const out = new Map<string, PageReply[]>();
+export async function fetchPageReplies(
+  ch: ChannelRow,
+  threadIds: string[],
+): Promise<{ replies: Map<string, PageReply[]>; gone: string[] }> {
+  const replies = new Map<string, PageReply[]>();
+  const gone: string[] = [];
   const token = channelToken(ch);
+  const fields =
+    ch.platform === "instagram"
+      ? "replies{id,text,timestamp,username,from{id,username}}"
+      : "comments.limit(50){id,message,created_time,from{id}}";
+
+  const read = (id: string, c: { replies?: { data?: IgComment[] }; comments?: { data?: FbComment[] } }) => {
+    const own =
+      ch.platform === "instagram"
+        ? (c.replies?.data ?? []).filter((r) => isOwnIg(ch, r) && r.text).map((r) => asReply(r, r.timestamp))
+        : (c.comments?.data ?? []).filter((r) => r.from?.id === ch.external_id && r.message).map((r) => asReply(r, r.created_time));
+    if (own.length) replies.set(id, own);
+  };
+
   for (let i = 0; i < threadIds.length; i += 50) {
-    const ids = threadIds.slice(i, i + 50).join(",");
-    if (ch.platform === "instagram") {
-      const res = await graph<Record<string, { replies?: { data?: IgComment[] } }>>("", token, {
-        params: { ids, fields: "replies{id,text,timestamp,username,from{id,username}}" },
+    const chunk = threadIds.slice(i, i + 50);
+    try {
+      const res = await graph<Record<string, { replies?: { data?: IgComment[] }; comments?: { data?: FbComment[] } }>>("", token, {
+        params: { ids: chunk.join(","), fields },
       });
-      for (const [id, c] of Object.entries(res)) {
-        const own = (c.replies?.data ?? []).filter((r) => isOwnIg(ch, r) && r.text).map((r) => asReply(r, r.timestamp));
-        if (own.length) out.set(id, own);
-      }
-    } else {
-      const res = await graph<Record<string, { comments?: { data?: FbComment[] } }>>("", token, {
-        params: { ids, fields: "comments.limit(50){id,message,created_time,from{id}}" },
-      });
-      for (const [id, c] of Object.entries(res)) {
-        const own = (c.comments?.data ?? [])
-          .filter((r) => r.from?.id === ch.external_id && r.message)
-          .map((r) => asReply(r, r.created_time));
-        if (own.length) out.set(id, own);
+      for (const [id, c] of Object.entries(res)) read(id, c);
+    } catch {
+      // One deleted comment fails the whole batch: check them one by one.
+      for (const id of chunk) {
+        try {
+          read(id, await graph(id, token, { params: { fields } }));
+        } catch (err) {
+          if (/does not exist|cannot be loaded/i.test(err instanceof Error ? err.message : "")) gone.push(id);
+        }
       }
     }
   }
-  return out;
+  return { replies, gone };
 }

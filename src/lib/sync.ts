@@ -1,5 +1,5 @@
 import { handleEvent, markAnsweredOnPlatform } from "./agent";
-import { listAllWorkspaces, listChannels, listOpenComments, updateChannel, type ChannelRow, type WorkspaceRow } from "./db";
+import { listAllWorkspaces, listChannels, listOpenComments, updateChannel, updateConversation, type ChannelRow, type WorkspaceRow } from "./db";
 import { fetchNewComments, fetchPageReplies } from "./meta/comments";
 
 /**
@@ -31,9 +31,15 @@ const OPEN_WINDOW_MS = 7 * 86400_000;
 export async function closeAnsweredElsewhere(ws: WorkspaceRow, ch: ChannelRow): Promise<number> {
   const open = await listOpenComments(ch.id, new Date(Date.now() - OPEN_WINDOW_MS).toISOString());
   if (!open.length) return 0;
-  const replies = await fetchPageReplies(ch, open.map((c) => c.thread_key));
+  const { replies, gone } = await fetchPageReplies(ch, open.map((c) => c.thread_key));
   let closed = 0;
   for (const conv of open) {
+    if (gone.includes(conv.thread_key)) {
+      // Deleted by its author (or removed by Meta): nothing left to answer.
+      await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: "comment deleted on the platform" });
+      closed++;
+      continue;
+    }
     const since = conv.last_inbound_at ?? conv.created_at;
     const after = (replies.get(conv.thread_key) ?? []).filter((r) => r.createdAt >= new Date(since).toISOString());
     if (!after.length) continue;

@@ -30,9 +30,9 @@ type SP = { p?: string; t?: string; k?: string; q?: string; c?: string };
 
 /** Who has the conversation now. "wait" is the default view. */
 const TABS: { id: Bucket; label: string; hint: string }[] = [
-  { id: "wait", label: "مستني ردك", hint: "محتاجة قرار منك" },
-  { id: "auto", label: "شغالين عليها", hint: "في الطابور أو مستنية أوتوميشن Meta" },
-  { id: "answered", label: "اترد عليها", hint: "ردك، أو رد المساعد، أو الرد السريع" },
+  { id: "wait", label: "مستنيك", hint: "محتاجة ردك أو قرارك" },
+  { id: "auto", label: "شغالين", hint: "في الطابور أو مستنية أوتوميشن Meta" },
+  { id: "answered", label: "اترد", hint: "ردك، أو رد المساعد، أو الرد السريع" },
   { id: "closed", label: "اتقفلت", hint: "سبام، أو من غير كلام، أو اتمسحت، أو خلصت منها" },
   { id: "all", label: "الكل", hint: "كل المحادثات" },
 ];

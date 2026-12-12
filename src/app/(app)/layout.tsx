@@ -1,6 +1,6 @@
 import { requirePage } from "@/lib/auth";
 import { countWaiting, listChannels } from "@/lib/db";
-import SideNav from "./SideNav";
+import SideNav, { TabBar } from "./SideNav";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
 
 export const dynamic = "force-dynamic";
@@ -88,6 +88,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </div>
       </aside>
       {children}
+      <TabBar waiting={waiting.all} />
     </div>
   );
 }

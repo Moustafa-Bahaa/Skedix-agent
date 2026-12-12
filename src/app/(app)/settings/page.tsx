@@ -29,7 +29,7 @@ export default async function SettingsPage({
 }: {
   searchParams: Promise<{ s?: string; connected?: string; error?: string; welcome?: string }>;
 }) {
-  const { ws, role } = await requirePage();
+  const { ws, role, user } = await requirePage();
   const sp = await searchParams;
   const section: Section = SECTIONS.some((x) => x.id === sp.s) ? (sp.s as Section) : "accounts";
   const brand = brandOf(ws);
@@ -66,6 +66,22 @@ export default async function SettingsPage({
                 .map((c) => ({ id: c.id, platform: c.platform, name: c.name, username: c.username, status: c.status, error: c.error }))}
             />
             <Telegram canEdit={canEdit} ready={telegramReady()} connected={Boolean(ws.telegram_chat_id)} />
+            <section className="section me-card" aria-label="حسابك">
+              <h2>حسابك</h2>
+              <div className="row" style={{ justifyContent: "space-between", gap: 12 }}>
+                <span className="muted ltr">{user.email}</span>
+                <form action="/auth/signout" method="post">
+                  <button className="btn small" type="submit">
+                    اخرج
+                  </button>
+                </form>
+              </div>
+              <div className="row muted" style={{ gap: 16, fontSize: 13 }}>
+                <a href="/privacy">الخصوصية</a>
+                <a href="/terms">الشروط</a>
+                <a href="/data-deletion">حذف البيانات</a>
+              </div>
+            </section>
           </>
         )}
 

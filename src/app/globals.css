@@ -172,16 +172,53 @@ textarea.input { min-height: 96px; resize: vertical; }
 .doc ul, .doc ol { padding-inline-start: 20px; margin: 8px 0; }
 .doc h3 { margin-top: 12px; }
 
+.tabbar { display: none; }
+.me-card { display: none; }
+
+/* Phones and small tablets: top bar, full-screen panels, bottom tab bar */
 @media (max-width: 900px) {
-  .app { padding: 10px; gap: 10px; }
-  .side { flex: 1 1 100%; padding: 8px 4px; gap: 14px; }
-  .side .group, .side .foot { display: none; }
-  .side nav { flex-direction: row; overflow-x: auto; }
-  .list, .thread { height: auto; min-height: 0; max-width: none; }
+  .app { padding: 0; gap: 0; display: block; padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .side { position: sticky; top: 0; z-index: 20; padding: 10px 14px; gap: 0; background: rgba(241,243,239,.94); backdrop-filter: blur(8px); border-bottom: 1px solid var(--line); }
+  .side nav, .side .group, .side .foot { display: none; }
+  .brand-mark { padding: 0; }
+  .brand-mark .logo { width: 32px; height: 32px; font-size: 15px; }
+  .main { display: block; padding: 10px; }
+  .panel { border-radius: 16px; }
+  .list, .thread { height: auto; min-height: 0; max-width: none; width: 100%; }
   .main.has-thread .list { display: none; }
   .main:not(.has-thread) .thread { display: none; }
-  .msgs { min-height: 50vh; }
+  .list .head { padding: 16px 14px 10px; gap: 12px; }
+  .items { padding: 0 6px 8px; overflow: visible; }
+  .item { padding: 12px 10px; }
+  .kinds .hint { display: none; }
+  .bulk { position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 16px rgba(27,36,33,.08); border-radius: 16px 16px 0 0; }
+
+  .thread { display: flex; min-height: calc(100dvh - 64px - 52px - 20px - env(safe-area-inset-bottom)); }
+  .thread > header { padding: 12px 14px; gap: 10px; position: sticky; top: 52px; z-index: 5; background: var(--surface); border-radius: 16px 16px 0 0; }
+  .thread .who h2 { font-size: 16px; }
+  .thread-actions { width: 100%; }
+  .thread-actions .btn { flex: 1; }
+  .msgs { padding: 16px 12px; min-height: 40vh; }
   .bubble { max-width: 88%; }
+  .post-ref { max-width: 100%; }
+  .composer { padding: 12px; position: sticky; bottom: calc(64px + env(safe-area-inset-bottom)); background: var(--surface); box-shadow: 0 -6px 16px rgba(27,36,33,.06); border-radius: 0 0 16px 16px; }
+  .composer .row { flex-wrap: wrap; }
+  .composer .btn { flex: 1 1 auto; }
+
+  .page { padding: 18px 14px; gap: 16px; }
+  .subnav { margin-inline: -14px; padding-inline: 8px; }
+  .me-card { display: flex; }
+  .overview { padding: 20px 16px; }
+
+  /* Inputs at 16px so iPhones don't zoom in when typing */
+  .input, textarea.input, select.input, .search input { font-size: 16px; }
+  .btn { min-height: 40px; }
+
+  .tabbar { display: grid; grid-template-columns: repeat(4, 1fr); position: fixed; inset-inline: 0; bottom: 0; z-index: 30; height: calc(64px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom); background: var(--surface); border-top: 1px solid var(--line); }
+  .tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-size: 11px; color: var(--muted); }
+  .tabbar a.on { color: var(--brand); font-weight: 600; }
+  .tabbar .ico { position: relative; display: inline-flex; }
+  .tabbar .badge { position: absolute; top: -6px; inset-inline-end: -12px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--warn); color: #fff; font-size: 10px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
 

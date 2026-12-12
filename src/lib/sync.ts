@@ -86,8 +86,13 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
       return 0;
     });
     await releaseWaiting(ws, ch).catch((err) => console.error(`[sync] ${ws.slug}/${label} release failed:`, err));
-    // The queue itself is worked by /api/cron/sync?only=backlog (drainBacklogAll).
-    return { channel: label, found: found.length, handled: done.length, closed };
+    // Also works the queue with whatever time is left. A dedicated run
+    // (/api/cron/sync?only=backlog) adds throughput; claims keep runs from overlapping.
+    const backlog = await processBacklog(ws, ch, deadline).catch((err) => {
+      console.error(`[sync] ${ws.slug}/${label} backlog failed:`, err);
+      return undefined;
+    });
+    return { channel: label, found: found.length, handled: done.length, closed, backlog };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[sync] ${ws.slug}/${label} failed:`, message);

@@ -282,6 +282,21 @@ export async function knownMessageIds(workspaceId: string, ids: string[]): Promi
   return known;
 }
 
+/** Conversations whose decision_reason starts with `prefix` (claims in progress). */
+export async function listClaimed(channelId: string, prefix: string): Promise<ConversationRow[]> {
+  return check(
+    await db().from("conversations").select("*").eq("channel_id", channelId).eq("status", "new").like("decision_reason", `${prefix}%`).limit(100),
+  ) as ConversationRow[];
+}
+
+/** Atomically moves one conversation's decision_reason from `from` to `to`. False if someone else got it first. */
+export async function claimConversation(id: string, from: string, to: string): Promise<boolean> {
+  const rows = check(
+    await db().from("conversations").update({ decision_reason: to }).eq("id", id).eq("decision_reason", from).select("id"),
+  ) as { id: string }[];
+  return rows.length === 1;
+}
+
 /** Moves conversations waiting with `from` since before `beforeIso` to `to`. Returns how many. */
 export async function releaseWaitingConversations(channelId: string, from: string, to: string, beforeIso: string): Promise<number> {
   const rows = check(

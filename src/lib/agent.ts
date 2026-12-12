@@ -16,6 +16,8 @@ import {
   listAutoClosedComments,
   listBacklog,
   releaseWaitingConversations,
+  claimConversation,
+  listClaimed,
   listChannels,
   listEditedReplies,
   listErroredConversationsSince,
@@ -73,6 +75,22 @@ export async function handleEvent(ev: IncomingEvent) {
 
 /** Marks a conversation that waits in the backlog queue (old comments imported in bulk). */
 export const BACKLOG = "backlog";
+/** Prefix of a queued comment a run is answering right now; the claim time follows it. */
+export const WORKING = "auto: working since ";
+
+/** Puts back in the queue comments a crashed run claimed more than 5 minutes ago. */
+export async function recoverClaims(channelId: string) {
+  const stuck = await listClaimed(channelId, WORKING);
+  const old = Date.now() - 5 * 60_000;
+  let n = 0;
+  for (const c of stuck) {
+    const at = Date.parse((c.decision_reason ?? "").slice(WORKING.length));
+    if (!Number.isNaN(at) && at > old) continue;
+    if (await claimConversation(c.id, c.decision_reason ?? "", BACKLOG)) n++;
+  }
+  return n;
+}
+
 /** Marks a comment waiting for a Business Suite automation to answer it. */
 export const WAITING_AUTOMATION = "auto: waiting for business suite";
 
@@ -141,6 +159,7 @@ export async function queueComment(ws: WorkspaceRow, channel: ChannelRow, ev: In
  */
 export async function processBacklog(ws: WorkspaceRow, channel: ChannelRow, deadline: number, maxAi = 4) {
   const brand = brandOf(ws);
+  await recoverClaims(channel.id);
   const queued = await listBacklog(channel.id, 60);
   let quick = 0;
   let ai = 0;
@@ -154,8 +173,12 @@ export async function processBacklog(ws: WorkspaceRow, channel: ChannelRow, dead
     const msg = await lastInboundMessage(conv.id);
     if (!msg) continue;
     const rule = matchQuickReply(msg.text, brand.quickReplies);
+    if (rule && quickLeft <= 0) continue; // waits for next hour's allowance
+    if (!rule && !isWordless(msg.text, brand.skip) && ai >= maxAi) continue;
+    // Claim it, so two overlapping runs never answer the same comment twice.
+    if (!(await claimConversation(conv.id, BACKLOG, `${WORKING}${new Date().toISOString()}`))) continue;
+    conv.decision_reason = BACKLOG;
     if (rule) {
-      if (quickLeft <= 0) continue; // waits for next hour's allowance
       const r = await sendQuickReply(ws, channel, conv, msg, rule, brand);
       if (r.status === "auto_replied") {
         quick++;
@@ -169,7 +192,6 @@ export async function processBacklog(ws: WorkspaceRow, channel: ChannelRow, dead
       closed++;
       continue;
     }
-    if (ai >= maxAi) continue;
     await updateConversation(conv.id, { decision_reason: null });
     // Old comments never get an automatic AI reply: they wait for the owner's approval.
     await processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg);

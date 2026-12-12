@@ -46,7 +46,7 @@ function tagFor(c: ConversationRow) {
   if (c.status === "replied" || c.status === "auto_replied") return { cls: "", label: "اتبعت" };
   if (c.status === "done") return { cls: "", label: c.decision_reason?.startsWith("auto:") ? "اتقفل لوحده" : "خلصت" };
   if (c.status === "ignored") return { cls: "", label: "اتقفل لوحده" };
-  if (c.decision_reason === "backlog") return { cls: "", label: "في الطابور" };
+  if (c.decision_reason === "backlog" || c.decision_reason?.startsWith("auto: working since")) return { cls: "", label: "في الطابور" };
   if (c.decision_reason === "auto: waiting for business suite") return { cls: "", label: "مستني أوتوميشن Meta" };
   if (c.category) return { cls: c.category, label: CATEGORY[c.category] ?? c.category };
   return { cls: "", label: "جديد" };

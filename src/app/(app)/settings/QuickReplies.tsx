@@ -100,8 +100,8 @@ export default function QuickReplies({ rules, maxPerHour, canEdit }: { rules: Ru
           <div className="grid2">
             <label className="field">
               <span>لما الكومنت يكون</span>
-              <textarea className="input" rows={3} value={r.triggers} onChange={(e) => patch(i, { triggers: e.target.value })} disabled={!canEdit} />
-              <small>كل كلمة في سطر. الكومنت لازم يكون هي بالظبط.</small>
+              <textarea className="input" rows={5} value={r.triggers} onChange={(e) => patch(i, { triggers: e.target.value })} disabled={!canEdit} />
+              <small>كل كلمة في سطر. الكومنت يكون هي، أو كومنت قصير (4 كلمات بالكتير) فيه الكلمة دي، زي «1 نجرب».</small>
               <label className="check" style={{ marginTop: 4 }}>
                 <input type="checkbox" checked={r.noWords} onChange={(e) => patch(i, { noWords: e.target.checked })} disabled={!canEdit} />
                 <span>وكمان أي كومنت مفيهوش كلام (أرقام وإيموجي بس)</span>
@@ -111,7 +111,7 @@ export default function QuickReplies({ rules, maxPerHour, canEdit }: { rules: Ru
               <span>يترد عليه بـ</span>
               <textarea
                 className="input"
-                rows={3}
+                rows={5}
                 value={r.replies}
                 onChange={(e) => patch(i, { replies: e.target.value })}
                 disabled={!canEdit}
@@ -142,7 +142,7 @@ export default function QuickReplies({ rules, maxPerHour, canEdit }: { rules: Ru
               />
             </label>
           </div>
-          <small className="muted">لو العدد عدّى الحد، الرد بيستناك في «مستني ردك» وتقدر تبعته مع غيره مرة واحدة.</small>
+          <small className="muted">لو العدد عدّى الحد، الكومنت بيستنى في الطابور ويترد عليه أول ما الساعة تسمح.</small>
           <div className="row" style={{ gap: 10, flexWrap: "wrap" }}>
             <button type="button" className="btn primary" onClick={save} disabled={busy !== null}>
               {busy === "save" ? "بيتحفظ…" : "احفظ الردود السريعة"}

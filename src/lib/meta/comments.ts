@@ -218,3 +218,59 @@ export async function fetchPageReplies(
   }
   return { replies, gone };
 }
+
+/**
+ * Top-level comments on the channel's recent posts that the account never answered
+ * publicly. Reads newest posts first and stops at the deadline; `done` is false
+ * when it stopped early (run again: comments already imported are skipped).
+ */
+export async function fetchUnansweredComments(
+  ch: ChannelRow,
+  opts: { posts?: number; pagesPerPost?: number; deadline: number },
+): Promise<{ comments: IncomingComment[]; postsRead: number; done: boolean }> {
+  const token = channelToken(ch);
+  const postsLimit = String(opts.posts ?? 10);
+  const pages = opts.pagesPerPost ?? 30;
+  const out: IncomingComment[] = [];
+  let postsRead = 0;
+
+  const ids =
+    ch.platform === "instagram"
+      ? (await graph<Page<{ id: string; comments_count?: number }>>(`${ch.external_id}/media`, token, {
+          params: { limit: postsLimit, fields: "id,comments_count" },
+        })).data.filter((m) => m.comments_count)
+      : (await graph<Page<{ id: string }>>(`${ch.external_id}/posts`, token, { params: { limit: postsLimit, fields: "id" } })).data;
+
+  for (const post of ids) {
+    let after: string | undefined;
+    for (let page = 0; page < pages; page++) {
+      if (Date.now() > opts.deadline) return { comments: out, postsRead, done: false };
+      if (ch.platform === "instagram") {
+        const res = await graph<Page<IgComment>>(`${post.id}/comments`, token, {
+          params: {
+            limit: "50",
+            fields: "id,text,timestamp,username,from{id,username},replies{id,text,timestamp,username,from{id,username}}",
+            ...(after ? { after } : {}),
+          },
+        });
+        out.push(...igToEvents(ch, post.id, res.data, 0).filter((e) => !e.parentId && !e.pageReplies));
+        after = res.paging?.next ? res.paging.cursors?.after : undefined;
+      } else {
+        const res = await graph<Page<FbComment & { comments?: { data?: FbComment[] } }>>(`${post.id}/comments`, token, {
+          params: {
+            limit: "50",
+            filter: "toplevel",
+            fields: "id,message,created_time,from{id,name},comments.limit(25){id,message,created_time,from{id}}",
+            ...(after ? { after } : {}),
+          },
+        });
+        const flat: FbComment[] = res.data.flatMap((c) => [c, ...(c.comments?.data ?? []).map((r) => ({ ...r, parent: { id: c.id } }))]);
+        out.push(...fbToEvents(ch, post.id, flat, 0).filter((e) => !e.parentId && !e.pageReplies));
+        after = res.paging?.next ? res.paging.cursors?.after : undefined;
+      }
+      if (!after) break;
+    }
+    postsRead++;
+  }
+  return { comments: out, postsRead, done: true };
+}

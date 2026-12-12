@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { requirePage } from "@/lib/auth";
 import { brandOf } from "@/lib/brand";
-import { listChannels } from "@/lib/db";
+import { countBacklog, listChannels } from "@/lib/db";
 import { telegramReady } from "@/lib/telegram";
 import Channels from "./Channels";
 import BrandForm from "./BrandForm";
 import QuickReplies from "./QuickReplies";
+import Backlog from "./Backlog";
 import Telegram from "./Telegram";
 
 export const metadata: Metadata = { title: "الإعدادات · Skedix Agent" };
@@ -48,6 +49,8 @@ export default async function SettingsPage({
         <Telegram canEdit={canEdit} ready={telegramReady()} connected={Boolean(ws.telegram_chat_id)} />
 
         <QuickReplies canEdit={canEdit} rules={brand.quickReplies} maxPerHour={brand.quickReplyMaxPerHour} />
+
+        <Backlog canEdit={canEdit} queued={await countBacklog(ws.id)} />
 
         <BrandForm
           canEdit={canEdit}

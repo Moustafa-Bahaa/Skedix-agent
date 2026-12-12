@@ -14,6 +14,7 @@ import {
   insertMessage,
   lastInboundMessage,
   listAutoClosedComments,
+  listBacklog,
   listChannels,
   listEditedReplies,
   listErroredConversationsSince,
@@ -67,6 +68,90 @@ export async function handleEvent(ev: IncomingEvent) {
   const ws = await getWorkspace(channel.workspace_id);
   if (!ws) return { skipped: "no workspace" as const };
   return ev.type === "comment" ? handleComment(ws, channel, ev) : handleMessage(ws, channel, ev);
+}
+
+/** Marks a conversation that waits in the backlog queue (old comments imported in bulk). */
+export const BACKLOG = "backlog";
+
+/**
+ * Stores an old, unanswered comment without running the agent yet. The sync works
+ * through these a few at a time (processBacklog), so hundreds of comments don't
+ * turn into hundreds of AI calls or replies in one go. Returns false if it was known.
+ */
+export async function queueComment(ws: WorkspaceRow, channel: ChannelRow, ev: IncomingComment): Promise<boolean> {
+  const conv = await getOrCreateConversation({
+    workspace_id: ws.id,
+    channel_id: channel.id,
+    platform: channel.platform,
+    kind: "comment",
+    thread_key: ev.parentId ?? ev.externalId,
+    contact_id: ev.authorId,
+    contact_name: ev.authorName,
+    post_id: ev.postId,
+  });
+  const msg = await insertMessage({
+    conversation_id: conv.id,
+    workspace_id: ws.id,
+    direction: "in",
+    sent_by: "contact",
+    external_id: ev.externalId,
+    text: ev.text,
+    author_name: ev.authorName,
+    created_at: ev.createdAt,
+  });
+  if (!msg) return false;
+  await updateConversation(conv.id, {
+    last_message_at: ev.createdAt,
+    last_inbound_at: ev.createdAt,
+    last_message_text: ev.text,
+    status: "new",
+    error: null,
+    decision_reason: BACKLOG,
+  });
+  return true;
+}
+
+/**
+ * Works through queued old comments on one channel: quick replies within their
+ * hourly limit, empty comments closed, and at most `maxAi` comments sent to the agent.
+ */
+export async function processBacklog(ws: WorkspaceRow, channel: ChannelRow, deadline: number, maxAi = 4) {
+  const brand = brandOf(ws);
+  const queued = await listBacklog(channel.id, 40);
+  let quick = 0;
+  let ai = 0;
+  let closed = 0;
+  let quickLeft = Math.max(
+    0,
+    brand.quickReplyMaxPerHour - (await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString(), "quick_reply")),
+  );
+  for (const conv of queued) {
+    if (Date.now() > deadline) break;
+    const msg = await lastInboundMessage(conv.id);
+    if (!msg) continue;
+    const rule = matchQuickReply(msg.text, brand.quickReplies);
+    if (rule) {
+      if (quickLeft <= 0) continue; // waits for next hour's allowance
+      const r = await sendQuickReply(ws, channel, conv, msg, rule, brand);
+      if (r.status === "auto_replied") {
+        quick++;
+        quickLeft--;
+        await new Promise((res) => setTimeout(res, 1500));
+      }
+      continue;
+    }
+    if (skipReason(msg.text, brand.skip)) {
+      await processConversation(ws, channel, conv, msg);
+      closed++;
+      continue;
+    }
+    if (ai >= maxAi) continue;
+    await updateConversation(conv.id, { decision_reason: null });
+    // Old comments never get an automatic AI reply: they wait for the owner's approval.
+    await processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg);
+    ai++;
+  }
+  return { quick, ai, closed };
 }
 
 async function handleComment(ws: WorkspaceRow, channel: ChannelRow, ev: IncomingComment) {

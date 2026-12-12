@@ -7,7 +7,17 @@ const dayLabel = (key: string) => WEEKDAY.format(new Date(`${key}T12:00:00Z`));
 const num = (n: number) => n.toLocaleString("ar-EG");
 
 /** Shown in place of a thread when none is open: the week at a glance. */
-export default function Overview({ data, brandName, connected }: { data: Data; brandName: string; connected: boolean }) {
+export default function Overview({
+  data,
+  brandName,
+  connected,
+  backlog = 0,
+}: {
+  data: Data;
+  brandName: string;
+  connected: boolean;
+  backlog?: number;
+}) {
   const max = Math.max(1, ...data.days.map((d) => d.count));
   const share = data.week ? Math.round((data.handledForYou / data.week) * 100) : 0;
 
@@ -83,6 +93,12 @@ export default function Overview({ data, brandName, connected }: { data: Data; b
             ))}
           </ul>
         </div>
+      )}
+
+      {backlog > 0 && (
+        <p className="notice ok" style={{ margin: 0 }}>
+          فيه {num(backlog)} كومنت قديم في الطابور، وبيتعامل معاهم شوية شوية كل دقيقة.
+        </p>
       )}
 
       {data.waiting > 0 && (

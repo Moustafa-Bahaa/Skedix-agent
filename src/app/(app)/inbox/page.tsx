@@ -7,6 +7,7 @@ import {
   getConversation,
   listChannels,
   listConversations,
+  countBacklog,
   inboxOverview,
   listMessages,
   pendingDraft,
@@ -45,6 +46,7 @@ function tagFor(c: ConversationRow) {
   if (c.status === "replied" || c.status === "auto_replied") return { cls: "", label: "اتبعت" };
   if (c.status === "done") return { cls: "", label: c.decision_reason?.startsWith("auto:") ? "اتقفل لوحده" : "خلصت" };
   if (c.status === "ignored") return { cls: "", label: "اتقفل لوحده" };
+  if (c.decision_reason === "backlog") return { cls: "", label: "في الطابور" };
   if (c.category) return { cls: c.category, label: CATEGORY[c.category] ?? c.category };
   return { cls: "", label: "جديد" };
 }
@@ -171,7 +173,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             draft={selected.draft ? { id: selected.draft.id, text: selected.draft.text, confidence: selected.draft.confidence } : null}
           />
         ) : (
-          <Overview data={await inboxOverview(ws.id)} brandName={ws.name} connected={channels.some((c) => c.status === "active")} />
+          <Overview data={await inboxOverview(ws.id)} backlog={await countBacklog(ws.id)} brandName={ws.name} connected={channels.some((c) => c.status === "active")} />
         )}
       </main>
     </div>

@@ -270,6 +270,43 @@ export async function listOpenComments(channelId: string, sinceIso: string, limi
   ) as ConversationRow[];
 }
 
+/** Which of these platform message ids are already stored in the workspace. */
+export async function knownMessageIds(workspaceId: string, ids: string[]): Promise<Set<string>> {
+  const known = new Set<string>();
+  for (let i = 0; i < ids.length; i += 200) {
+    const rows = check(
+      await db().from("messages").select("external_id").eq("workspace_id", workspaceId).in("external_id", ids.slice(i, i + 200)),
+    ) as { external_id: string }[];
+    rows.forEach((r) => known.add(r.external_id));
+  }
+  return known;
+}
+
+/** Old comments queued by the importer, newest first. */
+export async function listBacklog(channelId: string, limit = 40): Promise<ConversationRow[]> {
+  return check(
+    await db()
+      .from("conversations")
+      .select("*")
+      .eq("channel_id", channelId)
+      .eq("status", "new")
+      .eq("decision_reason", "backlog")
+      .order("last_inbound_at", { ascending: false })
+      .limit(limit),
+  ) as ConversationRow[];
+}
+
+export async function countBacklog(workspaceId: string): Promise<number> {
+  const res = await db()
+    .from("conversations")
+    .select("id", { count: "exact", head: true })
+    .eq("workspace_id", workspaceId)
+    .eq("status", "new")
+    .eq("decision_reason", "backlog");
+  if (res.error) throw new Error(`[db] ${res.error.message}`);
+  return res.count ?? 0;
+}
+
 /** Comments closed by the skip rules (no words, other automation) since a time. */
 export async function listAutoClosedComments(workspaceId: string, sinceIso: string, limit = 200): Promise<ConversationRow[]> {
   return check(

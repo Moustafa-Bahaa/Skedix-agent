@@ -1,4 +1,4 @@
-import { handleEvent, markAnsweredOnPlatform } from "./agent";
+import { handleEvent, markAnsweredOnPlatform, processBacklog } from "./agent";
 import { listAllWorkspaces, listChannels, listOpenComments, updateChannel, updateConversation, type ChannelRow, type WorkspaceRow } from "./db";
 import { fetchNewComments, fetchPageReplies } from "./meta/comments";
 
@@ -21,6 +21,8 @@ export interface SyncResult {
   handled: number;
   /** Waiting threads closed because the account answered them outside Skedix. */
   closed?: number;
+  /** Old imported comments worked through this run. */
+  backlog?: { quick: number; ai: number; closed: number };
   error?: string;
 }
 
@@ -83,7 +85,11 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
       console.error(`[sync] ${ws.slug}/${label} answered-check failed:`, err);
       return 0;
     });
-    return { channel: label, found: found.length, handled: done.length, closed };
+    const backlog = await processBacklog(ws, ch, deadline).catch((err) => {
+      console.error(`[sync] ${ws.slug}/${label} backlog failed:`, err);
+      return undefined;
+    });
+    return { channel: label, found: found.length, handled: done.length, closed, backlog };
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     console.error(`[sync] ${ws.slug}/${label} failed:`, message);

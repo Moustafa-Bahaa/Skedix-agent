@@ -28,10 +28,13 @@ const EnvSchema = z.object({
   // Optional: a "Facebook Login for Business" configuration id. Without it the
   // login dialog asks for the scopes in META_LOGIN_SCOPES.
   META_LOGIN_CONFIG_ID: z.string().default(""),
+  // pages_messaging (Facebook private messages) is left out until the app has the
+  // Messenger use case; Meta refuses the whole login dialog for a scope the app lacks.
+  // Add it here, or in META_LOGIN_SCOPES, once it is there.
   META_LOGIN_SCOPES: z
     .string()
     .default(
-      "pages_show_list,pages_read_engagement,pages_manage_engagement,pages_manage_metadata,pages_read_user_content,pages_messaging,instagram_basic,instagram_manage_comments,instagram_manage_messages,business_management",
+      "pages_show_list,pages_read_engagement,pages_manage_engagement,pages_manage_metadata,pages_read_user_content,instagram_basic,instagram_manage_comments,instagram_manage_messages,business_management",
     ),
 
   // Supabase

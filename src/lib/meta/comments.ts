@@ -1,5 +1,8 @@
 import { isGone } from "@/shared/errors";
 import type { ChannelRow, IncomingComment, PageReply, SyncGap } from "@/shared/types";
+import { fbToEvents, type FbComment } from "./adapters/facebook";
+import { igToEvents, isOwnIg, type IgComment } from "./adapters/instagram";
+import { asReply, newer } from "./adapters/shared";
 import { channelToken, graph } from "./graph";
 
 /**
@@ -15,102 +18,9 @@ const RECENT_POSTS = 8; // posts checked on each run, newest first
 /** Pages of one post read in one go (2,000 comments); the rest becomes a gap. */
 const PAGES_PER_POST = 40;
 
-interface IgComment {
-  id: string;
-  text?: string;
-  timestamp: string;
-  username?: string;
-  from?: { id?: string; username?: string };
-  replies?: { data?: IgComment[] };
-}
-
-interface FbComment {
-  id: string;
-  message?: string;
-  created_time: string;
-  from?: { id?: string; name?: string };
-  parent?: { id?: string };
-}
-
 interface Page<T> {
   data: T[];
   paging?: { cursors?: { after?: string }; next?: string };
-}
-
-const newer = (iso: string, since: number) => new Date(iso).getTime() > since;
-
-/** Instagram comments and replies on one media newer than `since`. Exported for tests. */
-export function isOwnIg(ch: Pick<ChannelRow, "external_id" | "username">, c: IgComment) {
-  return c.from?.id === ch.external_id || (!!ch.username && (c.username ?? c.from?.username) === ch.username);
-}
-
-const asReply = (c: { id: string; text?: string; message?: string }, at: string): PageReply => ({
-  id: c.id,
-  text: c.text ?? c.message ?? "",
-  createdAt: new Date(at).toISOString(),
-});
-
-/** The account's own replies in a thread written at or after `at`. */
-const repliesAfter = (own: PageReply[], at: string) => own.filter((r) => r.createdAt >= new Date(at).toISOString());
-
-export function igToEvents(ch: Pick<ChannelRow, "external_id" | "username">, mediaId: string, rows: IgComment[], since: number) {
-  const out: IncomingComment[] = [];
-  const own = (c: IgComment) => isOwnIg(ch, c);
-  let threadOwn: PageReply[] = [];
-  const push = (c: IgComment, parentId: string | null) => {
-    if (!c.text || own(c) || !newer(c.timestamp, since)) return;
-    const pageReplies = repliesAfter(threadOwn, c.timestamp);
-    out.push({
-      type: "comment",
-      platform: "instagram",
-      accountId: ch.external_id,
-      externalId: c.id,
-      postId: mediaId,
-      parentId,
-      authorId: c.from?.id ?? null,
-      authorName: c.username ?? c.from?.username ?? null,
-      text: c.text,
-      createdAt: new Date(c.timestamp).toISOString(),
-      ...(pageReplies.length ? { pageReplies } : {}),
-    });
-  };
-  for (const c of rows) {
-    threadOwn = (c.replies?.data ?? []).filter(own).map((r) => asReply(r, r.timestamp));
-    push(c, null);
-    for (const r of c.replies?.data ?? []) push(r, c.id);
-  }
-  return out;
-}
-
-/** Facebook comments on one post newer than `since`. Exported for tests. */
-export function fbToEvents(ch: Pick<ChannelRow, "external_id">, postId: string, rows: FbComment[], since: number) {
-  const out: IncomingComment[] = [];
-  const root = (c: FbComment) => (c.parent?.id && c.parent.id !== postId ? c.parent.id : c.id);
-  const ownByThread = new Map<string, PageReply[]>();
-  for (const c of rows) {
-    if (c.from?.id !== ch.external_id || !c.message) continue;
-    const list = ownByThread.get(root(c)) ?? [];
-    list.push(asReply(c, c.created_time));
-    ownByThread.set(root(c), list);
-  }
-  for (const c of rows) {
-    if (!c.message || c.from?.id === ch.external_id || !newer(c.created_time, since)) continue;
-    const pageReplies = repliesAfter(ownByThread.get(root(c)) ?? [], c.created_time);
-    out.push({
-      type: "comment",
-      platform: "facebook",
-      accountId: ch.external_id,
-      externalId: c.id,
-      postId,
-      parentId: c.parent?.id && c.parent.id !== postId ? c.parent.id : null,
-      authorId: c.from?.id ?? null,
-      authorName: c.from?.name ?? null,
-      text: c.message,
-      createdAt: new Date(c.created_time).toISOString(),
-      ...(pageReplies.length ? { pageReplies } : {}),
-    });
-  }
-  return out;
 }
 
 /** One page of a post's comments, newest first. `next` is null once everything newer than `since` was read. */

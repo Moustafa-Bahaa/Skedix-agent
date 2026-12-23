@@ -82,6 +82,18 @@ describe("dependency boundaries", () => {
     expect(calls.sort()).toEqual(["lib/meta/graph.ts", "lib/meta/index.ts", "lib/outbound.ts", "modules/integrations/platform.ts"]);
   });
 
+  it("every event comes in through modules/events/engine.ts, which never sends", () => {
+    const only = (names: RegExp, ...where: string[]) => expect(files.filter((f) => names.test(text.get(f)!) && !where.includes(f)).sort()).toEqual([]);
+    only(/\b(takeEvent|linkEvent|recordRejected)\b/, "lib/event-log.ts", "modules/events/engine.ts");
+    only(/\b(recordInbound|getOrCreateConversation)\b/, "lib/db.ts", "modules/events/engine.ts");
+    only(/\bprocessInbound\b/, "lib/agent.ts", "modules/events/engine.ts");
+    expect(broken((i) => inside(i.from, "modules/events") && (i.to === "lib/outbound.ts" || inside(i.to, "lib/llm", "lib/ai", "lib/meta")))).toEqual([]);
+  });
+
+  it("the event model and failure rules stay pure", () => {
+    expect(broken((i) => ["modules/events/event.ts", "modules/events/failures.ts"].includes(i.from) && !inside(i.to, "shared") && i.to !== "zod")).toEqual([]);
+  });
+
   it("environment variables are read in config/ only", () => {
     expect(files.filter((f) => text.get(f)!.includes("process.env") && !inside(f, "config"))).toEqual([]);
   });

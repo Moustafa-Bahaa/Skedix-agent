@@ -162,6 +162,8 @@ export interface IncomingComment {
    * (from the Meta apps or a Business Suite automation). Filled by the sync only.
    */
   pageReplies?: PageReply[];
+  /** What the platform sent, kept with the event for tracing. */
+  raw?: unknown;
 }
 
 export interface PageReply {
@@ -181,9 +183,48 @@ export interface IncomingMessage {
   /** True when the Page itself sent it (from Skedix, or from the Meta apps). */
   fromPage: boolean;
   createdAt: string;
+  raw?: unknown;
 }
 
+/** What an adapter reads. modules/events/event.ts turns it into the one normalized shape. */
 export type IncomingEvent = IncomingComment | IncomingMessage;
+
+/** Something that should have been an event, but can't be read as one. */
+export interface InvalidEvent {
+  platform: Platform;
+  accountId: string;
+  type: "comment" | "message";
+  externalId: string | null;
+  reason: string;
+  raw: unknown;
+}
+
+/** A row of the event log (see modules/events/engine.ts for what each status means). */
+export interface EventRow {
+  id: string;
+  workspace_id: string;
+  channel_id: string;
+  platform: Platform;
+  type: "comment" | "message";
+  external_id: string | null;
+  source: "webhook" | "sync" | "import";
+  status: "received" | "processing" | "processed" | "failed" | "rejected";
+  result: string | null;
+  /** The NormalizedEvent, as stored. */
+  event: unknown;
+  raw: unknown;
+  conversation_id: string | null;
+  message_id: string | null;
+  attempts: number;
+  claimed_until: string | null;
+  next_attempt_at: string;
+  error: string | null;
+  error_kind: string | null;
+  retryable: boolean;
+  occurred_at: string | null;
+  processed_at: string | null;
+  created_at: string;
+}
 
 export interface PostMetrics {
   id: string;

@@ -35,6 +35,8 @@ export interface PlatformFailure {
   gone?: boolean;
   /** The request itself was refused (a bad id or page marker): repeating it won't help. */
   refused?: boolean;
+  /** The connection lacks a permission, or has expired: the account must be connected again. */
+  permission?: boolean;
 }
 
 /** A social platform refused a call, or never answered it. */
@@ -42,11 +44,13 @@ export class PlatformError extends AppError {
   readonly certainlyNotSent: boolean;
   readonly gone: boolean;
   readonly refused: boolean;
+  readonly permission: boolean;
   constructor(message: string, f: PlatformFailure = {}) {
     super(502, message);
     this.certainlyNotSent = f.certainlyNotSent ?? true;
     this.gone = f.gone ?? false;
     this.refused = f.refused ?? false;
+    this.permission = f.permission ?? false;
   }
 }
 

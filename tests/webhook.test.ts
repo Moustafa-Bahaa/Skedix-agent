@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ATTACHMENT_TEXT, parseWebhook, verifySignature } from "../src/lib/meta/webhook";
+import { ATTACHMENT_TEXT } from "../src/lib/meta/adapters/shared";
+import { readWebhook, verifySignature } from "../src/lib/meta/webhook";
 import type { IncomingComment, IncomingMessage } from "../src/shared/types";
 
 describe("verifySignature", () => {
@@ -14,7 +15,7 @@ describe("verifySignature", () => {
   });
 });
 
-describe("parseWebhook: comments", () => {
+describe("readWebhook: comments", () => {
   it("reads a new Facebook comment and skips the page's own", () => {
     const payload = {
       object: "page",
@@ -45,7 +46,7 @@ describe("parseWebhook: comments", () => {
         },
       ],
     };
-    const out = parseWebhook(payload) as IncomingComment[];
+    const out = readWebhook(payload).events as IncomingComment[];
     expect(out).toHaveLength(1);
     expect(out[0]).toMatchObject({ type: "comment", platform: "facebook", accountId: "PAGE", externalId: "1_2", parentId: null, authorName: "Ali" });
   });
@@ -62,7 +63,7 @@ describe("parseWebhook: comments", () => {
         },
       ],
     };
-    expect((parseWebhook(payload)[0] as IncomingComment).parentId).toBe("1_2");
+    expect((readWebhook(payload).events[0] as IncomingComment).parentId).toBe("1_2");
   });
 
   it("reads an Instagram comment and skips the account's own", () => {
@@ -78,25 +79,25 @@ describe("parseWebhook: comments", () => {
         },
       ],
     };
-    const out = parseWebhook(payload) as IncomingComment[];
+    const out = readWebhook(payload).events as IncomingComment[];
     expect(out.map((c) => c.externalId)).toEqual(["c1"]);
     expect(out[0]).toMatchObject({ platform: "instagram", accountId: "IGU", postId: "m1", authorName: "sara" });
   });
 
   it("ignores junk", () => {
-    expect(parseWebhook(null)).toEqual([]);
-    expect(parseWebhook({ object: "page" })).toEqual([]);
-    expect(parseWebhook({ object: "whatsapp_business_account", entry: [{ id: "1" }] })).toEqual([]);
+    expect(readWebhook(null).events).toEqual([]);
+    expect(readWebhook({ object: "page" }).events).toEqual([]);
+    expect(readWebhook({ object: "whatsapp_business_account", entry: [{ id: "1" }] }).events).toEqual([]);
   });
 });
 
-describe("parseWebhook: private messages", () => {
+describe("readWebhook: private messages", () => {
   it("reads an inbound Messenger message", () => {
     const payload = {
       object: "page",
       entry: [{ id: "PAGE", messaging: [{ sender: { id: "PSID1" }, recipient: { id: "PAGE" }, timestamp: 1765400000000, message: { mid: "m.1", text: "ممكن السعر؟" } }] }],
     };
-    const [m] = parseWebhook(payload) as IncomingMessage[];
+    const [m] = readWebhook(payload).events as IncomingMessage[];
     expect(m).toMatchObject({ type: "message", platform: "facebook", accountId: "PAGE", contactId: "PSID1", messageId: "m.1", fromPage: false });
     expect(m.createdAt).toBe(new Date(1765400000000).toISOString());
   });
@@ -106,7 +107,7 @@ describe("parseWebhook: private messages", () => {
       object: "instagram",
       entry: [{ id: "IGU", messaging: [{ sender: { id: "IGU" }, recipient: { id: "IGSID9" }, message: { mid: "m.2", text: "أهلا", is_echo: true } }] }],
     };
-    const [m] = parseWebhook(payload) as IncomingMessage[];
+    const [m] = readWebhook(payload).events as IncomingMessage[];
     expect(m).toMatchObject({ platform: "instagram", contactId: "IGSID9", fromPage: true });
   });
 
@@ -125,7 +126,7 @@ describe("parseWebhook: private messages", () => {
         },
       ],
     };
-    const out = parseWebhook(payload) as IncomingMessage[];
+    const out = readWebhook(payload).events as IncomingMessage[];
     expect(out).toHaveLength(1);
     expect(out[0].text).toBe(ATTACHMENT_TEXT);
   });

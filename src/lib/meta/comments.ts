@@ -1,6 +1,6 @@
-import type { ChannelRow, SyncGap } from "../db";
+import { isGone } from "@/shared/errors";
+import type { ChannelRow, IncomingComment, PageReply, SyncGap } from "@/shared/types";
 import { channelToken, graph } from "./graph";
-import type { IncomingComment, PageReply } from "./webhook";
 
 /**
  * Reads new comments straight from the Graph API.
@@ -219,7 +219,7 @@ export async function fetchPageReplies(
         try {
           read(id, await graph(id, token, { params: { fields } }));
         } catch (err) {
-          if (/does not exist|cannot be loaded/i.test(err instanceof Error ? err.message : "")) gone.push(id);
+          if (isGone(err)) gone.push(id);
         }
       }
     }

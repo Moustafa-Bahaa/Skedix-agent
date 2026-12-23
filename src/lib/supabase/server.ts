@@ -1,6 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { cookies } from "next/headers";
-import { publicSupabase } from "../env";
+import { publicSupabase } from "@/config/public";
 
 /**
  * Supabase client that acts as the signed-in person (their session cookie).

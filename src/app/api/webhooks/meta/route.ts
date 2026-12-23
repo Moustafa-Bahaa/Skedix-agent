@@ -1,6 +1,6 @@
 import { after, NextResponse, type NextRequest } from "next/server";
+import { metaConfig } from "@/config";
 import { processEvent, storeEvent, type StoredEvent } from "@/lib/agent";
-import { env } from "@/lib/env";
 import { parseWebhook, verifySignature } from "@/lib/meta/webhook";
 
 export const runtime = "nodejs";
@@ -11,7 +11,7 @@ export const maxDuration = 300;
 /** Meta calls this once when you save the webhook URL in the app dashboard. */
 export async function GET(req: NextRequest) {
   const p = req.nextUrl.searchParams;
-  if (p.get("hub.mode") === "subscribe" && p.get("hub.verify_token") === env().META_WEBHOOK_VERIFY_TOKEN) {
+  if (p.get("hub.mode") === "subscribe" && p.get("hub.verify_token") === metaConfig().webhookVerifyToken) {
     return new NextResponse(p.get("hub.challenge") ?? "", { status: 200 });
   }
   return new NextResponse("Forbidden", { status: 403 });
@@ -24,9 +24,8 @@ export async function GET(req: NextRequest) {
  * part (classify, draft, maybe auto-reply) runs after the answer, in the same function call.
  */
 export async function POST(req: NextRequest) {
-  const e = env();
   const raw = await req.text();
-  if (!verifySignature(raw, req.headers.get("x-hub-signature-256"), e.META_APP_SECRET)) {
+  if (!verifySignature(raw, req.headers.get("x-hub-signature-256"), metaConfig().appSecret)) {
     return new NextResponse("Bad signature", { status: 401 });
   }
 

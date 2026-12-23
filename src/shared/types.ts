@@ -1,0 +1,214 @@
+/**
+ * The words every module shares: workspaces, channels, conversations, messages, drafts,
+ * replies on their way out, and what the platforms tell us. Types only, no behaviour.
+ * The *Row types mirror the database columns (supabase/migrations).
+ */
+
+export type Platform = "facebook" | "instagram";
+
+// ---------- Workspaces ----------
+
+export interface WorkspaceRow {
+  id: string;
+  slug: string;
+  name: string;
+  brand: Record<string, unknown>;
+  auto_reply_enabled: boolean;
+  telegram_chat_id: string | null;
+  telegram_link_code: string | null;
+  created_at: string;
+}
+
+export type Role = "owner" | "admin" | "member";
+
+// ---------- Channels ----------
+
+export interface ChannelRow {
+  id: string;
+  workspace_id: string;
+  platform: Platform;
+  external_id: string;
+  page_id: string;
+  name: string;
+  username: string | null;
+  access_token: string | null;
+  status: "active" | "disconnected" | "error";
+  error: string | null;
+  /** How far new comments have been read by the sync (see sync.ts). Null until the first run. */
+  synced_at?: string | null;
+  /** Older stretches of comments the sync still has to read (see sync.ts). */
+  sync_gaps?: SyncGap[];
+  /** Goes up with every saved sync, so overlapping runs can't overwrite each other's progress. */
+  sync_rev?: number;
+  created_at: string;
+}
+
+/** Comments on one post, newer than `since`, that have not been read from page `after` (null: the newest) down. */
+export interface SyncGap {
+  post: string;
+  after: string | null;
+  since: string;
+  /** Only this one page: something on it could not be stored. */
+  one?: true;
+}
+
+// ---------- Conversations, messages, drafts ----------
+
+export type ConversationStatus =
+  | "new"
+  | "pending_approval"
+  | "needs_owner"
+  | "replied"
+  | "auto_replied"
+  | "done"
+  | "ignored"
+  | "error";
+
+export interface ConversationRow {
+  id: string;
+  workspace_id: string;
+  channel_id: string;
+  platform: Platform;
+  kind: "comment" | "message";
+  thread_key: string;
+  contact_id: string | null;
+  contact_name: string | null;
+  post_id: string | null;
+  post_text: string | null;
+  status: ConversationStatus;
+  category: string | null;
+  classification: Record<string, unknown> | null;
+  decision_reason: string | null;
+  error: string | null;
+  last_message_at: string;
+  last_inbound_at: string | null;
+  last_message_text: string | null;
+  created_at: string;
+}
+
+export interface MessageRow {
+  id: string;
+  conversation_id: string;
+  workspace_id: string;
+  direction: "in" | "out";
+  sent_by: "contact" | "owner" | "agent";
+  external_id: string | null;
+  text: string;
+  author_name: string | null;
+  /** While the agent works on it (see claimMessage). Past and not cleared: the run was cut off. */
+  processing_until?: string | null;
+  processing_attempts?: number;
+  created_at: string;
+}
+
+export interface DraftRow {
+  id: string;
+  conversation_id: string;
+  message_id: string | null;
+  text: string;
+  final_text: string | null;
+  model: string | null;
+  confidence: number | null;
+  status: "pending" | "sent" | "rejected" | "failed";
+  sent_external_id: string | null;
+  error: string | null;
+  created_at: string;
+  decided_at: string | null;
+}
+
+// ---------- Replies on their way out (see lib/outbound.ts) ----------
+
+export type ActionKind = "auto_reply" | "quick_reply" | "owner_reply";
+export type ActionStatus = "sending" | "sent" | "failed" | "unknown";
+
+export interface ActionRow {
+  id: string;
+  workspace_id: string;
+  channel_id: string;
+  conversation_id: string;
+  message_id: string | null;
+  draft_id: string | null;
+  kind: ActionKind;
+  idempotency_key: string;
+  text: string;
+  target_id: string;
+  status: ActionStatus;
+  attempts: number;
+  actor_user_id: string | null;
+  resolved_by: string | null;
+  external_id: string | null;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  finalized_at: string | null;
+  created_at: string;
+}
+
+// ---------- What comes in from a platform ----------
+
+export interface IncomingComment {
+  type: "comment";
+  platform: Platform;
+  accountId: string; // the Page id or Instagram account id that received it
+  externalId: string; // comment id
+  postId: string;
+  parentId: string | null; // the top comment this one answers, if any
+  authorId: string | null;
+  authorName: string | null;
+  text: string;
+  createdAt: string;
+  /**
+   * Replies the account itself already wrote in this thread after this comment
+   * (from the Meta apps or a Business Suite automation). Filled by the sync only.
+   */
+  pageReplies?: PageReply[];
+}
+
+export interface PageReply {
+  id: string;
+  text: string;
+  createdAt: string;
+}
+
+export interface IncomingMessage {
+  type: "message";
+  platform: Platform;
+  accountId: string;
+  /** The other person (sender of an inbound message, recipient of an echo). */
+  contactId: string;
+  messageId: string;
+  text: string;
+  /** True when the Page itself sent it (from Skedix, or from the Meta apps). */
+  fromPage: boolean;
+  createdAt: string;
+}
+
+export type IncomingEvent = IncomingComment | IncomingMessage;
+
+export interface PostMetrics {
+  id: string;
+  platform: Platform;
+  text: string;
+  createdAt: string;
+  likes: number;
+  comments: number;
+  shares: number | null;
+  permalink: string | null;
+}
+
+// ---------- Reports ----------
+
+export interface ReportRow {
+  id: string;
+  period_start: string;
+  period_end: string;
+  report: {
+    headline: string;
+    bestPost: { id: string; why: string } | null;
+    worstPost: { id: string; why: string } | null;
+    patterns: string[];
+    nextWeek: string[];
+  };
+  data: { commentStats: Record<string, unknown>; postCount: number };
+  created_at: string;
+}

@@ -1,4 +1,5 @@
-import { env } from "../env";
+import { metaConfig } from "@/config";
+import { PlatformError } from "@/shared/errors";
 import { graph } from "./graph";
 
 /**
@@ -11,26 +12,26 @@ import { graph } from "./graph";
 export const OAUTH_COOKIE = "skx_fb_state";
 
 export function loginUrl(redirectUri: string, state: string): string {
-  const e = env();
-  const url = new URL(`https://www.facebook.com/${e.META_GRAPH_VERSION}/dialog/oauth`);
-  url.searchParams.set("client_id", e.META_APP_ID);
+  const c = metaConfig();
+  const url = new URL(`https://www.facebook.com/${c.graphVersion}/dialog/oauth`);
+  url.searchParams.set("client_id", c.appId);
   url.searchParams.set("redirect_uri", redirectUri);
   url.searchParams.set("state", state);
   url.searchParams.set("response_type", "code");
-  if (e.META_LOGIN_CONFIG_ID) url.searchParams.set("config_id", e.META_LOGIN_CONFIG_ID);
-  else url.searchParams.set("scope", e.META_LOGIN_SCOPES);
+  if (c.loginConfigId) url.searchParams.set("config_id", c.loginConfigId);
+  else url.searchParams.set("scope", c.loginScopes);
   return url.toString();
 }
 
 async function oauthToken(params: Record<string, string>): Promise<string> {
-  const e = env();
-  const url = new URL(`https://graph.facebook.com/${e.META_GRAPH_VERSION}/oauth/access_token`);
-  for (const [k, v] of Object.entries({ client_id: e.META_APP_ID, client_secret: e.META_APP_SECRET, ...params })) {
+  const c = metaConfig();
+  const url = new URL(`https://graph.facebook.com/${c.graphVersion}/oauth/access_token`);
+  for (const [k, v] of Object.entries({ client_id: c.appId, client_secret: c.appSecret, ...params })) {
     url.searchParams.set(k, v);
   }
   const res = await fetch(url);
   const body = (await res.json()) as { access_token?: string; error?: { message: string } };
-  if (!res.ok || !body.access_token) throw new Error(body.error?.message ?? "Facebook login failed");
+  if (!res.ok || !body.access_token) throw new PlatformError(body.error?.message ?? "Facebook login failed");
   return body.access_token;
 }
 

@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { scheduleConfig } from "@/config";
 import { isCronAuthorized } from "@/lib/cron-auth";
-import { env } from "@/lib/env";
 import { drainBacklogAll, syncAll } from "@/lib/sync";
 
 export const runtime = "nodejs";
@@ -12,7 +12,7 @@ export const maxDuration = 60;
  * Called every minute by a scheduler with "Authorization: Bearer <CRON_SECRET>".
  */
 export async function GET(req: NextRequest) {
-  if (!isCronAuthorized(req.headers.get("authorization"), env().CRON_SECRET)) {
+  if (!isCronAuthorized(req.headers.get("authorization"), scheduleConfig().cronSecret)) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
   // ?only=backlog: a second scheduler entry that only works through queued comments.

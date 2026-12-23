@@ -1,6 +1,6 @@
+import type { Classification } from "@/modules/conversations/classification";
 import type { BrandProfile } from "./brand";
 import { findLinks, plainText } from "./links";
-import type { Classification } from "./ai/comments";
 
 export type Decision =
   | { action: "auto_reply"; reason: string }

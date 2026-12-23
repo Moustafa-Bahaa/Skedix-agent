@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
+import { telegramConfig } from "@/config";
 import { findWorkspaceByLinkCode, updateWorkspace } from "@/lib/db";
-import { env } from "@/lib/env";
 import { parseStartCommand, sendTelegram } from "@/lib/telegram";
 
 export const runtime = "nodejs";
@@ -15,8 +15,7 @@ function secretOk(given: string | null, expected: string) {
 
 /** Telegram calls this for every message to the bot. Only "/start <code>" does something. */
 export async function POST(req: NextRequest) {
-  const e = env();
-  if (!secretOk(req.headers.get("x-telegram-bot-api-secret-token"), e.TELEGRAM_WEBHOOK_SECRET)) {
+  if (!secretOk(req.headers.get("x-telegram-bot-api-secret-token"), telegramConfig().webhookSecret)) {
     return new NextResponse("Forbidden", { status: 403 });
   }
   const cmd = parseStartCommand(await req.json().catch(() => null));

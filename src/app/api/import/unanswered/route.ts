@@ -3,7 +3,7 @@ import { z } from "zod";
 import { queueComment } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
 import { countBacklog, knownMessageIds, listChannels } from "@/lib/db";
-import { fetchUnansweredComments } from "@/lib/meta/comments";
+import { platformOf } from "@/modules/integrations";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     let complete = true;
     for (const ch of await listChannels(ws.id)) {
       if (ch.status !== "active") continue;
-      const res = await fetchUnansweredComments(ch, { posts, deadline });
+      const res = await platformOf(ch).unansweredComments(ch, { posts, deadline });
       found += res.comments.length;
       const known = await knownMessageIds(ws.id, res.comments.map((c) => c.externalId));
       for (const ev of res.comments.filter((c) => !known.has(c.externalId))) {

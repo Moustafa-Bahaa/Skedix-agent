@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { hideSpam, markSpam, redraft, reopenConversation, sendOwnerReply, setConversationDone, settleUnknownSend } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
+import { hideSpam, markSpam, redraft, reopenConversation, sendOwnerReply, setConversationDone, settleUnknownSend } from "@/modules/approvals/owner-actions";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;

@@ -1,4 +1,8 @@
 import { createHash } from "node:crypto";
+import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
+import { platformOf } from "@/modules/integrations";
+import { AppError, certainlyNotSent, ConflictError } from "@/shared/errors";
+import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
 import {
   claimAction,
   findAction,
@@ -13,15 +17,7 @@ import {
   updateConversation,
   updateDraft,
   usedExternalIds,
-  type ActionKind,
-  type ActionRow,
-  type ChannelRow,
-  type ConversationRow,
-  type MessageRow,
-  type WorkspaceRow,
 } from "./db";
-import { fetchPageReplies } from "./meta/comments";
-import { certainlyNotSent, fetchOwnMessages, replyToComment, sendPrivateMessage } from "./meta/graph";
 import { sendTelegram } from "./telegram";
 
 /**
@@ -33,24 +29,12 @@ import { sendTelegram } from "./telegram";
  * it is found on the platform, or a person says what happened.
  */
 
-/** decision_reason of a conversation whose last reply has an unknown outcome. */
-export const UNRESOLVED = "send: outcome unknown";
-
 /** Longer than any route may run (300s): after this, whoever was sending is gone. */
 export const SEND_LEASE_MS = 6 * 60_000;
 /** How long the sync keeps looking for a reply with an unknown outcome by itself. */
 const AUTO_RECONCILE_MS = 60 * 60_000;
-const DAY_MS = 86400_000;
-
-/** Meta lets a page answer a private message normally only within 24 hours of the person's last message. */
-export function canReplyPrivately(lastInboundAt: string | null, now = Date.now()): boolean {
-  return Boolean(lastInboundAt) && now - new Date(lastInboundAt as string).getTime() < DAY_MS;
-}
-
 /** The reply was not sent because another one is already sent, on its way, or unsettled. */
-export class SendConflictError extends Error {
-  status = 409;
-}
+export class SendConflictError extends ConflictError {}
 export class UnknownSendError extends SendConflictError {
   constructor() {
     super("الاتصال بميتا اتقطع ومش عارفين الرد وصل ولا لأ. متبعتوش تاني، وافتح المحادثة وأكّد حصل إيه.");
@@ -87,11 +71,11 @@ async function insist<T>(fn: () => Promise<T>): Promise<T> {
 async function deliver(channel: ChannelRow, conv: ConversationRow, targetId: string, text: string) {
   if (conv.kind === "message") {
     if (!canReplyPrivately(conv.last_inbound_at)) {
-      throw new Error("مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.");
+      throw new AppError(422, "مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.");
     }
-    return sendPrivateMessage(channel, targetId, text);
+    return platformOf(channel).sendPrivateMessage(channel, targetId, text);
   }
-  return replyToComment(channel, targetId, text);
+  return platformOf(channel).replyToComment(channel, targetId, text);
 }
 
 export interface SendRequest {
@@ -169,7 +153,7 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
 
 /** Puts the conversation in front of the owner until the outcome is settled. */
 export async function markUnresolved(conversationId: string) {
-  await updateConversation(conversationId, { status: "needs_owner", error: null, decision_reason: UNRESOLVED });
+  await updateConversation(conversationId, { status: "needs_owner", error: null, decision_reason: REASON.sendUnknown });
 }
 
 async function tellOwner(ws: WorkspaceRow, conv: ConversationRow, a: ActionRow) {
@@ -208,7 +192,7 @@ async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: Conversatio
     error: null,
     last_message_at: at,
     last_message_text: a.text,
-    ...(a.kind === "owner_reply" ? {} : { decision_reason: a.kind === "quick_reply" ? "auto: quick reply" : "auto: reply sent" }),
+    ...(a.kind === "owner_reply" ? {} : { decision_reason: a.kind === "quick_reply" ? REASON.quickReply : REASON.autoReply }),
   });
   // The log row shares the action's id, so it is written once.
   await logAction(ws, a.kind, conv.id, { platform: channel.platform, kind: conv.kind, text: a.text, actor: a.actor_user_id, draft: a.draft_id }, a.id);
@@ -235,8 +219,8 @@ export async function reconcile(ws: WorkspaceRow, channel: ChannelRow, a: Action
   const conv = await getConversation(a.conversation_id);
   const seen =
     conv.kind === "message"
-      ? await fetchOwnMessages(channel, conv.thread_key)
-      : [...(await fetchPageReplies(channel, [...new Set([conv.thread_key, a.target_id])])).replies.values()].flat();
+      ? await platformOf(channel).ownMessages(channel, conv.thread_key)
+      : [...(await platformOf(channel).ownReplies(channel, [...new Set([conv.thread_key, a.target_id])])).replies.values()].flat();
   const from = Date.parse(a.started_at) - 2 * 60_000; // Meta's clock and ours may differ a little
   const matches = seen.filter((m) => same(m.text, a.text) && Date.parse(m.createdAt) >= from);
   if (!matches.length) return false;
@@ -301,7 +285,7 @@ export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv
   const moved = await moveAction(a.id, "unknown", { status: "failed", resolved_by: actor, error: "a person confirmed it was not posted" });
   if (moved) {
     await audit(ws, "send_not_posted", moved, actor, null);
-    await updateConversation(conv.id, { status: "pending_approval", decision_reason: "owner: the reply was not posted" });
+    await updateConversation(conv.id, { status: "pending_approval", decision_reason: REASON.notPosted });
   }
   return { settled: Boolean(moved) };
 }

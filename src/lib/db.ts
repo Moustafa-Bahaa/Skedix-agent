@@ -1,43 +1,51 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { env } from "./env";
+import { databaseConfig } from "@/config";
+import { BUCKETS, MAX_INTERRUPTED, REASON, STUCK_MS, WAITING, type Bucket } from "@/modules/conversations/rules";
+import { ConflictError, DatabaseError } from "@/shared/errors";
+import type {
+  ActionRow,
+  ActionStatus,
+  ChannelRow,
+  ConversationRow,
+  ConversationStatus,
+  DraftRow,
+  MessageRow,
+  Platform,
+  ReportRow,
+  Role,
+  SyncGap,
+  WorkspaceRow,
+} from "@/shared/types";
 
 let sb: SupabaseClient | null = null;
 
 /** Server-only client with the service role. Never import this into a client component. */
 export function db(): SupabaseClient {
   if (!sb) {
-    const e = env();
-    sb = createClient(e.SUPABASE_URL, e.SUPABASE_SERVICE_ROLE_KEY, {
+    const c = databaseConfig();
+    sb = createClient(c.url, c.serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
   }
   return sb;
 }
 
-function check<T>(res: { data: T; error: { message: string; code?: string } | null }): T {
-  if (res.error) throw new Error(`[db] ${res.error.message}`);
+type DbError = { message: string; code?: string };
+
+function check<T>(res: { data: T; error: DbError | null }): T {
+  if (res.error) throw new DatabaseError(res.error.message, res.error.code);
   return res.data;
+}
+
+function checkCount(res: { count: number | null; error: DbError | null }): number {
+  if (res.error) throw new DatabaseError(res.error.message, res.error.code);
+  return res.count ?? 0;
 }
 
 /** Text from outside without what Postgres can't store: NUL, and halves of a cut-off emoji. */
 const storable = (t: string) => t.replace(/\u0000/g, "").replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
 
-export type Platform = "facebook" | "instagram";
-
 // ---------- Workspaces ----------
-
-export interface WorkspaceRow {
-  id: string;
-  slug: string;
-  name: string;
-  brand: Record<string, unknown>;
-  auto_reply_enabled: boolean;
-  telegram_chat_id: string | null;
-  telegram_link_code: string | null;
-  created_at: string;
-}
-
-export type Role = "owner" | "admin" | "member";
 
 export async function getWorkspace(id: string): Promise<WorkspaceRow | null> {
   return check(await db().from("workspaces").select("*").eq("id", id).maybeSingle()) as WorkspaceRow | null;
@@ -94,35 +102,6 @@ export async function findWorkspaceByLinkCode(code: string): Promise<WorkspaceRo
 
 // ---------- Channels ----------
 
-export interface ChannelRow {
-  id: string;
-  workspace_id: string;
-  platform: Platform;
-  external_id: string;
-  page_id: string;
-  name: string;
-  username: string | null;
-  access_token: string | null;
-  status: "active" | "disconnected" | "error";
-  error: string | null;
-  /** How far new comments have been read by the sync (see sync.ts). Null until the first run. */
-  synced_at?: string | null;
-  /** Older stretches of comments the sync still has to read (see sync.ts). */
-  sync_gaps?: SyncGap[];
-  /** Goes up with every saved sync, so overlapping runs can't overwrite each other's progress. */
-  sync_rev?: number;
-  created_at: string;
-}
-
-/** Comments on one post, newer than `since`, that have not been read from page `after` (null: the newest) down. */
-export interface SyncGap {
-  post: string;
-  after: string | null;
-  since: string;
-  /** Only this one page: something on it could not be stored. */
-  one?: true;
-}
-
 /** Saves how far a channel was read. False, and nothing changes, when another run saved first. */
 export async function saveSync(ch: ChannelRow, p: { synced_at: string; sync_gaps: SyncGap[] }): Promise<boolean> {
   const rev = ch.sync_rev ?? 0;
@@ -156,13 +135,18 @@ export async function findChannel(platform: Platform, externalId: string): Promi
   ) as ChannelRow | null;
 }
 
+/** A channel by id, only if it belongs to the workspace. For ids that come from a request. */
+export async function findOwnChannel(workspaceId: string, id: string): Promise<ChannelRow | null> {
+  return check(await db().from("channels").select("*").eq("workspace_id", workspaceId).eq("id", id).maybeSingle()) as ChannelRow | null;
+}
+
 /** Adds a channel, or reconnects it. A channel already in another workspace is refused. */
 export async function upsertChannel(c: Omit<ChannelRow, "id" | "created_at" | "status" | "error">) {
   const existing = check(
     await db().from("channels").select("*").eq("platform", c.platform).eq("external_id", c.external_id).maybeSingle(),
   ) as ChannelRow | null;
   if (existing && existing.workspace_id !== c.workspace_id && existing.status === "active") {
-    throw new Error(`${c.name} is already connected to another workspace`);
+    throw new ConflictError(`${c.name} متربطة بالفعل في مساحة عمل تانية`);
   }
   if (existing) {
     check(
@@ -185,38 +169,6 @@ export async function updateChannel(
 }
 
 // ---------- Conversations ----------
-
-export type ConversationStatus =
-  | "new"
-  | "pending_approval"
-  | "needs_owner"
-  | "replied"
-  | "auto_replied"
-  | "done"
-  | "ignored"
-  | "error";
-
-export interface ConversationRow {
-  id: string;
-  workspace_id: string;
-  channel_id: string;
-  platform: Platform;
-  kind: "comment" | "message";
-  thread_key: string;
-  contact_id: string | null;
-  contact_name: string | null;
-  post_id: string | null;
-  post_text: string | null;
-  status: ConversationStatus;
-  category: string | null;
-  classification: Record<string, unknown> | null;
-  decision_reason: string | null;
-  error: string | null;
-  last_message_at: string;
-  last_inbound_at: string | null;
-  last_message_text: string | null;
-  created_at: string;
-}
 
 /** Finds the conversation for a thread, creating it the first time. */
 export async function getOrCreateConversation(c: {
@@ -259,6 +211,13 @@ export async function getOrCreateConversation(c: {
 
 export async function getConversation(id: string): Promise<ConversationRow> {
   return check(await db().from("conversations").select("*").eq("id", id).single()) as ConversationRow;
+}
+
+/** A conversation by id, only if it belongs to the workspace. For ids that come from a request. */
+export async function findConversation(workspaceId: string, id: string): Promise<ConversationRow | null> {
+  return check(
+    await db().from("conversations").select("*").eq("workspace_id", workspaceId).eq("id", id).maybeSingle(),
+  ) as ConversationRow | null;
 }
 
 export async function updateConversation(
@@ -309,9 +268,6 @@ export async function knownMessageIds(workspaceId: string, ids: string[]): Promi
   return known;
 }
 
-/** After this many runs were cut off in a row, a message goes to the owner instead of another try. */
-const MAX_INTERRUPTED = 3;
-
 /**
  * Conversations still "new" with no decision since before `beforeIso` go to `to` (the queue):
  * the run that was handling them was cut off. One being handled right now is left alone.
@@ -346,12 +302,9 @@ export async function requeueUndecided(channelId: string, to: string, beforeIso:
     return rows.length;
   };
   const free = found.map((c) => c.id).filter((id) => !busy.has(id));
-  await move(free.filter((id) => worn.has(id)), { status: "needs_owner", decision_reason: INTERRUPTED });
+  await move(free.filter((id) => worn.has(id)), { status: "needs_owner", decision_reason: REASON.interrupted });
   return move(free.filter((id) => !worn.has(id)), { decision_reason: to });
 }
-
-/** decision_reason of a message whose processing was cut off again and again. */
-export const INTERRUPTED = "processing was interrupted several times";
 
 /** When a stored message was written, by the platform's clock. */
 export async function messageTime(id: string): Promise<string | null> {
@@ -413,7 +366,7 @@ export async function listBacklog(channelId: string, limit = 40, kind: "comment"
       .eq("channel_id", channelId)
       .eq("kind", kind)
       .eq("status", "new")
-      .eq("decision_reason", "backlog")
+      .eq("decision_reason", REASON.backlog)
       .order("last_inbound_at", { ascending: false })
       .limit(limit),
   ) as ConversationRow[];
@@ -425,9 +378,8 @@ export async function countBacklog(workspaceId: string): Promise<number> {
     .select("id", { count: "exact", head: true })
     .eq("workspace_id", workspaceId)
     .eq("status", "new")
-    .eq("decision_reason", "backlog");
-  if (res.error) throw new Error(`[db] ${res.error.message}`);
-  return res.count ?? 0;
+    .eq("decision_reason", REASON.backlog);
+  return checkCount(res);
 }
 
 /** Comments closed by the skip rules (no words, other automation) since a time. */
@@ -439,20 +391,11 @@ export async function listAutoClosedComments(workspaceId: string, sinceIso: stri
       .eq("workspace_id", workspaceId)
       .eq("kind", "comment")
       .eq("status", "done")
-      .in("decision_reason", ["auto: no words to answer", "auto: handled by another automation"])
+      .in("decision_reason", [REASON.noWords, REASON.otherAutomation])
       .gte("last_inbound_at", sinceIso)
       .order("last_inbound_at", { ascending: false })
       .limit(limit),
   ) as ConversationRow[];
-}
-
-export const WAITING: ConversationStatus[] = ["pending_approval", "needs_owner", "error"];
-
-/** A message, or a comment nobody decided on, still "new" after this long was cut off: it needs attention. */
-export const STUCK_MS = 10 * 60_000;
-
-export function isStuck(c: Pick<ConversationRow, "status" | "kind" | "decision_reason" | "last_inbound_at">, now = Date.now()): boolean {
-  return c.status === "new" && (c.kind === "message" || !c.decision_reason) && Boolean(c.last_inbound_at) && now - Date.parse(c.last_inbound_at!) > STUCK_MS;
 }
 
 /** The same rule as isStuck, as database filters: waiting for the owner includes stuck; "auto" leaves it out. */
@@ -463,15 +406,6 @@ function stuckFilters() {
     notStuck: `last_inbound_at.is.null,last_inbound_at.gte.${t},and(kind.eq.comment,decision_reason.not.is.null)`,
   };
 }
-
-/** The inbox's top-level split, by who has the conversation now. */
-export const BUCKETS = {
-  wait: WAITING, // waiting for the owner
-  auto: ["new"] as ConversationStatus[], // Skedix or a Meta automation is on it
-  answered: ["replied", "auto_replied"] as ConversationStatus[],
-  closed: ["done", "ignored"] as ConversationStatus[],
-};
-export type Bucket = keyof typeof BUCKETS | "all";
 
 export interface InboxFilter {
   platform?: Platform;
@@ -509,8 +443,7 @@ export async function countBuckets(workspaceId: string, f: Pick<InboxFilter, "pl
     if (statuses) q = q.in("status", statuses);
     if (or) q = q.or(or);
     const res = await q;
-    if (res.error) throw new Error(`[db] ${res.error.message}`);
-    return res.count ?? 0;
+    return checkCount(res);
   };
   const [wait, auto, answered, closed, all] = await Promise.all([
     count(null, stuckFilters().waiting),
@@ -533,62 +466,19 @@ export async function countWaiting(workspaceId: string) {
   };
 }
 
-export interface Overview {
-  /** New conversations per day, oldest first (7 days, Cairo days). */
-  days: { day: string; count: number }[];
-  today: number;
-  week: number;
-  /** Closed with no work from the owner: auto replies, automation keywords, empty comments. */
-  handledForYou: number;
-  /** Answered by the owner (from Skedix or the Meta apps). */
-  youAnswered: number;
-  waiting: number;
-  byCategory: { key: string; count: number }[];
-}
-
-const CAIRO = "Africa/Cairo";
-const dayKey = (iso: string | Date) => new Intl.DateTimeFormat("en-CA", { timeZone: CAIRO }).format(new Date(iso));
-
-/** Numbers for the inbox overview: what came in this week and who handled it. */
-export async function inboxOverview(workspaceId: string, now = new Date()): Promise<Overview> {
-  const since = new Date(now.getTime() - 7 * 86400_000).toISOString();
-  const rows = check(
+/** What the inbox overview counts: this workspace's conversations since a time. */
+export async function listConversationFacts(workspaceId: string, sinceIso: string): Promise<ConversationFacts[]> {
+  return check(
     await db()
       .from("conversations")
       .select("status,kind,category,decision_reason,last_inbound_at,created_at")
       .eq("workspace_id", workspaceId)
-      .gte("created_at", since)
+      .gte("created_at", sinceIso)
       .limit(5000),
-  ) as Pick<ConversationRow, "status" | "kind" | "category" | "decision_reason" | "last_inbound_at" | "created_at">[];
-
-  const days: { day: string; count: number }[] = [];
-  for (let i = 6; i >= 0; i--) days.push({ day: dayKey(new Date(now.getTime() - i * 86400_000)), count: 0 });
-  const index = new Map(days.map((d, i) => [d.day, i]));
-  const cats: Record<string, number> = {};
-  let handledForYou = 0;
-  let youAnswered = 0;
-  let waiting = 0;
-  for (const r of rows) {
-    const i = index.get(dayKey(r.created_at));
-    if (i !== undefined) days[i].count++;
-    if (r.category) cats[r.category] = (cats[r.category] ?? 0) + 1;
-    const auto = r.decision_reason?.startsWith("auto:");
-    if (r.status === "auto_replied" || r.status === "ignored" || (r.status === "done" && auto)) handledForYou++;
-    else if (r.status === "replied" || r.status === "done") youAnswered++;
-    else if (WAITING.includes(r.status) || isStuck(r, now.getTime())) waiting++;
-  }
-  return {
-    days,
-    today: days.at(-1)?.count ?? 0,
-    week: rows.length,
-    handledForYou,
-    youAnswered,
-    waiting,
-    byCategory: Object.entries(cats)
-      .map(([key, count]) => ({ key, count }))
-      .sort((a, b) => b.count - a.count),
-  };
+  ) as ConversationFacts[];
 }
+
+export type ConversationFacts = Pick<ConversationRow, "status" | "kind" | "category" | "decision_reason" | "last_inbound_at" | "created_at">;
 
 export async function listErroredConversationsSince(workspaceId: string, sinceIso: string, limit = 20) {
   return check(
@@ -604,21 +494,6 @@ export async function listErroredConversationsSince(workspaceId: string, sinceIs
 }
 
 // ---------- Messages ----------
-
-export interface MessageRow {
-  id: string;
-  conversation_id: string;
-  workspace_id: string;
-  direction: "in" | "out";
-  sent_by: "contact" | "owner" | "agent";
-  external_id: string | null;
-  text: string;
-  author_name: string | null;
-  /** While the agent works on it (see claimMessage). Past and not cleared: the run was cut off. */
-  processing_until?: string | null;
-  processing_attempts?: number;
-  created_at: string;
-}
 
 /**
  * Stores an inbound message and marks its conversation as new, in one transaction
@@ -705,21 +580,6 @@ export async function lastInboundMessage(conversationId: string): Promise<Messag
 
 // ---------- Drafts ----------
 
-export interface DraftRow {
-  id: string;
-  conversation_id: string;
-  message_id: string | null;
-  text: string;
-  final_text: string | null;
-  model: string | null;
-  confidence: number | null;
-  status: "pending" | "sent" | "rejected" | "failed";
-  sent_external_id: string | null;
-  error: string | null;
-  created_at: string;
-  decided_at: string | null;
-}
-
 export async function insertDraft(d: {
   conversation_id: string;
   message_id: string | null;
@@ -755,6 +615,12 @@ export async function pendingDraft(conversationId: string): Promise<DraftRow | n
   ) as DraftRow | null;
 }
 
+/** The waiting draft, if any, is no longer needed: someone answered or closed the conversation. */
+export async function dropPendingDraft(conversationId: string) {
+  const draft = await pendingDraft(conversationId);
+  if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
+}
+
 export async function updateDraft(
   id: string,
   patch: Partial<Pick<DraftRow, "status" | "final_text" | "error" | "sent_external_id" | "decided_at">>,
@@ -779,32 +645,6 @@ export async function listEditedReplies(workspaceId: string, limit = 8) {
 
 // ---------- Outbound actions (see outbound.ts) ----------
 
-export type ActionKind = "auto_reply" | "quick_reply" | "owner_reply";
-export type ActionStatus = "sending" | "sent" | "failed" | "unknown";
-
-export interface ActionRow {
-  id: string;
-  workspace_id: string;
-  channel_id: string;
-  conversation_id: string;
-  message_id: string | null;
-  draft_id: string | null;
-  kind: ActionKind;
-  idempotency_key: string;
-  text: string;
-  target_id: string;
-  status: ActionStatus;
-  attempts: number;
-  actor_user_id: string | null;
-  resolved_by: string | null;
-  external_id: string | null;
-  error: string | null;
-  started_at: string;
-  finished_at: string | null;
-  finalized_at: string | null;
-  created_at: string;
-}
-
 type NewAction = Pick<
   ActionRow,
   "workspace_id" | "channel_id" | "conversation_id" | "message_id" | "draft_id" | "kind" | "idempotency_key" | "text" | "target_id" | "actor_user_id"
@@ -819,7 +659,7 @@ export async function claimAction(a: NewAction): Promise<ActionRow | null> {
   const started_at = new Date().toISOString();
   const res = await db().from("outbound_actions").insert({ ...a, status: "sending", started_at }).select("*").single();
   if (!res.error) return res.data as ActionRow;
-  if (res.error.code !== "23505") throw new Error(`[db] ${res.error.message}`);
+  if (res.error.code !== "23505") throw new DatabaseError(res.error.message, res.error.code);
   // Known intent: it may be claimed again only from "failed".
   const before = await findAction(a.idempotency_key);
   if (before?.status !== "failed") return null;
@@ -907,8 +747,7 @@ export async function countAutoRepliesSince(workspaceId: string, sinceIso: strin
     .eq("workspace_id", workspaceId)
     .eq("kind", kind)
     .gte("created_at", sinceIso);
-  if (res.error) throw new Error(`[db] ${res.error.message}`);
-  return res.count ?? 0;
+  return checkCount(res);
 }
 
 export async function conversationStatsSince(workspaceId: string, sinceIso: string) {
@@ -962,21 +801,6 @@ export async function saveReport(
       .select("id")
       .single(),
   ) as { id: string };
-}
-
-export interface ReportRow {
-  id: string;
-  period_start: string;
-  period_end: string;
-  report: {
-    headline: string;
-    bestPost: { id: string; why: string } | null;
-    worstPost: { id: string; why: string } | null;
-    patterns: string[];
-    nextWeek: string[];
-  };
-  data: { commentStats: Record<string, unknown>; postCount: number };
-  created_at: string;
 }
 
 export async function listReports(workspaceId: string, limit = 12): Promise<ReportRow[]> {

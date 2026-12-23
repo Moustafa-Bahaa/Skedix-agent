@@ -1,7 +1,7 @@
 import { z } from "zod";
+import type { PostMetrics } from "@/shared/types";
 import type { BrandProfile } from "../brand";
 import { writeStructured } from "../llm";
-import type { PostMetrics } from "../meta/graph";
 import { baseSystem } from "./prompts";
 
 export const WeeklyReportSchema = z.object({

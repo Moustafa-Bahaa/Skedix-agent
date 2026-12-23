@@ -1,17 +1,15 @@
 import type { Classification } from "@/modules/conversations/classification";
 import { CATEGORY_LABEL, personalizeReply, REASON, settledByOwner } from "@/modules/conversations/rules";
+import type { NormalizedEvent } from "@/modules/events/event";
 import { platformOf } from "@/modules/integrations";
 import { isGone } from "@/shared/errors";
-import type { ChannelRow, ConversationRow, IncomingComment, IncomingEvent, IncomingMessage, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
+import type { ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
 import { classifyComment, draftReply, type CommentInput } from "./ai/comments";
 import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
 import {
   countAutoRepliesSince,
-  findChannel,
   getChannel,
   getConversation,
-  getOrCreateConversation,
-  getWorkspace,
   insertDraft,
   insertMessage,
   lastInboundMessage,
@@ -29,11 +27,11 @@ import {
   listErroredConversationsSince,
   listMessages,
   ownerRepliedSince,
-  recordInbound,
   releaseMessage,
   updateConversation,
   updateDraft,
 } from "./db";
+import { failMessageEvent, settleMessageEvent } from "./event-log";
 import { findLinks, restrictedLink } from "./links";
 import { autoKey, blockedByEarlierSend, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
 import { decide, verifiedAnswer, violatesBrand } from "./policy";
@@ -41,64 +39,12 @@ import { sendTelegram } from "./telegram";
 
 const DAY_MS = 86400_000;
 
-/** An event that is safely in the database, ready to be worked on. */
-export type StoredEvent =
-  | { skipped: "unknown account" | "no workspace" | "duplicate" }
-  | { skipped?: undefined; ws: WorkspaceRow; channel: ChannelRow; conv: ConversationRow; msg: MessageRow; ev: IncomingEvent };
-
 /**
- * First half of handling an event: writes it down, nothing else. If this throws, the
- * event is not stored and must be delivered (or read) again.
+ * Works on one event that is already in the inbox: classify, draft, maybe reply. Called by
+ * modules/events/engine.ts. If it is cut off, recoverClaims finds the conversation.
  */
-export async function storeEvent(ev: IncomingEvent): Promise<StoredEvent> {
-  const channel = await findChannel(ev.platform, ev.accountId);
-  if (!channel) return { skipped: "unknown account" };
-  const ws = await getWorkspace(channel.workspace_id);
-  if (!ws) return { skipped: "no workspace" };
-  const comment = ev.type === "comment";
-  const conv = await getOrCreateConversation({
-    workspace_id: ws.id,
-    channel_id: channel.id,
-    platform: channel.platform,
-    kind: ev.type,
-    // Replies to a comment join the top comment's thread.
-    thread_key: comment ? (ev.parentId ?? ev.externalId) : ev.contactId,
-    contact_id: comment ? ev.authorId : ev.contactId,
-    contact_name: comment ? ev.authorName : null,
-    post_id: comment ? ev.postId : null,
-  });
-  const msg =
-    ev.type === "message" && ev.fromPage
-      ? await insertMessage({
-          conversation_id: conv.id,
-          workspace_id: ws.id,
-          direction: "out",
-          sent_by: "owner",
-          external_id: ev.messageId,
-          text: ev.text,
-          author_name: channel.name,
-          created_at: ev.createdAt,
-        })
-      : await recordInbound(conv.id, {
-          external_id: ev.type === "comment" ? ev.externalId : ev.messageId,
-          text: ev.text,
-          author_name: ev.type === "comment" ? ev.authorName : conv.contact_name,
-          created_at: ev.createdAt,
-        });
-  if (!msg) return { skipped: "duplicate" }; // includes the echo of a reply sent from Skedix
-  return { ws, channel, conv, msg, ev };
-}
-
-/** Second half: classify, draft, maybe reply. If it is cut off, recoverClaims finds the conversation. */
-export async function processEvent(stored: StoredEvent) {
-  if (stored.skipped !== undefined) return stored;
-  const { ws, channel, conv, msg, ev } = stored;
+export async function processInbound(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, ev: NormalizedEvent) {
   return ev.type === "comment" ? handleComment(ws, channel, conv, msg, ev) : handleMessage(ws, channel, conv, msg, ev);
-}
-
-/** Stores an event and works on it. Unknown accounts are skipped. */
-export async function handleEvent(ev: IncomingEvent) {
-  return processEvent(await storeEvent(ev));
 }
 
 /**
@@ -145,27 +91,6 @@ export async function releaseWaiting(ws: WorkspaceRow, channel: ChannelRow) {
 }
 
 /**
- * Stores an old, unanswered comment without running the agent yet. The sync works
- * through these a few at a time (processBacklog), so hundreds of comments don't
- * turn into hundreds of AI calls or replies in one go. Returns false if it was known.
- */
-export async function queueComment(ws: WorkspaceRow, channel: ChannelRow, ev: IncomingComment, reason: string = REASON.backlog): Promise<boolean> {
-  const conv = await getOrCreateConversation({
-    workspace_id: ws.id,
-    channel_id: channel.id,
-    platform: channel.platform,
-    kind: "comment",
-    thread_key: ev.parentId ?? ev.externalId,
-    contact_id: ev.authorId,
-    contact_name: ev.authorName,
-    post_id: ev.postId,
-  });
-  const msg = await recordInbound(conv.id, { external_id: ev.externalId, text: ev.text, author_name: ev.authorName, created_at: ev.createdAt }, reason);
-  if (msg && ev.pageReplies?.length) await markAnsweredOnPlatform(ws, channel, conv, ev.pageReplies);
-  return Boolean(msg);
-}
-
-/**
  * Works through queued old comments on one channel: quick replies within their
  * hourly limit, empty comments closed, and at most `maxAi` comments sent to the agent.
  * Private messages whose processing was cut off come first; the comment rules don't
@@ -195,6 +120,7 @@ export async function processBacklog(
     const isComment = conv.kind === "comment";
     if (isComment && spamReason(msg.text, brand.spam)) {
       await handleFixedRules(ws, channel, conv, msg, brand);
+      await settleMessageEvent(msg.id, "ignored");
       closed++;
       continue;
     }
@@ -207,6 +133,7 @@ export async function processBacklog(
     conv.decision_reason = REASON.backlog;
     if (rule) {
       const r = await sendQuickReply(ws, channel, conv, msg, rule, brand);
+      await settleMessageEvent(msg.id, r.status);
       if (r.status === "auto_replied") {
         quick++;
         quickLeft--;
@@ -216,6 +143,7 @@ export async function processBacklog(
     }
     if (wordless) {
       await updateConversation(conv.id, { status: "done", decision_reason: REASON.noWords });
+      await settleMessageEvent(msg.id, "skipped");
       closed++;
       continue;
     }
@@ -223,20 +151,24 @@ export async function processBacklog(
     // Old comments never get an automatic AI reply: they wait for the owner's approval.
     ai++;
     // A failure is already recorded on the conversation; it must not hold up the rest of the queue.
-    await processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg).catch((err) =>
-      console.error(`[backlog] conversation ${conv.id} failed:`, err),
-    );
+    try {
+      const r = await processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg);
+      if (r.status !== "in_progress") await settleMessageEvent(msg.id, r.status);
+    } catch (err) {
+      await failMessageEvent(msg.id, err);
+      console.error(`[backlog] conversation ${conv.id} failed:`, err);
+    }
   }
   return { quick, ai, closed };
 }
 
-async function handleComment(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, ev: IncomingComment) {
+async function handleComment(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, ev: NormalizedEvent) {
   // Already answered on the platform (by the owner or a Business Suite automation): no draft, no alert.
-  if (ev.pageReplies?.length) {
-    await markAnsweredOnPlatform(ws, channel, conv, ev.pageReplies);
+  if (ev.ownReplies?.length) {
+    await markAnsweredOnPlatform(ws, channel, conv, ev.ownReplies);
     return { status: "answered_on_platform" as const };
   }
-  return processConversation(ws, channel, { ...conv, last_inbound_at: ev.createdAt, decision_reason: null }, msg);
+  return processConversation(ws, channel, { ...conv, last_inbound_at: ev.occurredAt, decision_reason: null }, msg);
 }
 
 /**
@@ -269,23 +201,23 @@ export async function markAnsweredOnPlatform(ws: WorkspaceRow, channel: ChannelR
   });
 }
 
-async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, ev: IncomingMessage) {
-  if (ev.fromPage) {
+async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, ev: NormalizedEvent) {
+  if (ev.direction === "out") {
     // A reply we weren't sure about may be this very one.
-    if (await settleFromPlatform(ws, channel, conv.id, [{ id: ev.messageId, text: ev.text }])) return { status: "echo" as const };
+    if (await settleFromPlatform(ws, channel, conv.id, [{ id: ev.externalId, text: ev.content }])) return { status: "echo" as const };
     // The owner answered from Facebook or Instagram directly: nothing left to do here.
     await dropPendingDraft(conv.id);
-    await updateConversation(conv.id, { last_message_at: ev.createdAt, last_message_text: ev.text, status: "replied" });
+    await updateConversation(conv.id, { last_message_at: ev.occurredAt, last_message_text: ev.content, status: "replied" });
     return { status: "echo" as const };
   }
   if (!conv.contact_name) {
-    const name = await platformOf(channel).senderName(channel, ev.contactId);
+    const name = await platformOf(channel).senderName(channel, ev.threadKey);
     if (name) {
       await updateConversation(conv.id, { contact_name: name });
       conv.contact_name = name;
     }
   }
-  return processConversation(ws, channel, { ...conv, last_inbound_at: ev.createdAt, decision_reason: null }, msg);
+  return processConversation(ws, channel, { ...conv, last_inbound_at: ev.occurredAt, decision_reason: null }, msg);
 }
 
 /**
@@ -555,6 +487,7 @@ export async function retryFailed(ws: WorkspaceRow) {
       if (!(await claimStatus(conv.id, "error", { status: "new", decision_reason: null }))) continue;
       const channel = await getChannel(conv.channel_id);
       const r = await processConversation(ws, channel, conv, msg);
+      if (r.status !== "in_progress") await settleMessageEvent(msg.id, r.status);
       results.push({ id: conv.id, status: r.status });
     } catch (err) {
       results.push({ id: conv.id, status: `error: ${(err as Error).message}` });

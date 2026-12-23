@@ -1,10 +1,10 @@
 import { REASON } from "@/modules/conversations/rules";
+import { enqueue, handleEvent, resumeEvents, seenComments } from "@/modules/events/engine";
 import { platformOf } from "@/modules/integrations";
 import { PlatformError } from "@/shared/errors";
 import type { ChannelRow, IncomingComment, SyncGap, WorkspaceRow } from "@/shared/types";
-import { handleEvent, markAnsweredOnPlatform, processBacklog, queueComment, releaseWaiting } from "./agent";
-import { brandOf, matchesAutomation } from "./brand";
-import { knownMessageIds, listAllWorkspaces, listChannels, listOpenComments, saveSync, updateConversation } from "./db";
+import { markAnsweredOnPlatform, processBacklog, releaseWaiting } from "./agent";
+import { listAllWorkspaces, listChannels, listOpenComments, saveSync, updateChannel, updateConversation } from "./db";
 import { recoverSends } from "./outbound";
 
 /**
@@ -45,6 +45,8 @@ export interface SyncResult {
   closed?: number;
   /** Old imported comments worked through this run. */
   backlog?: { quick: number; ai: number; closed: number };
+  /** Events an earlier run had written down but not finished. */
+  events?: { resumed: number; interrupted: number };
   error?: string;
 }
 
@@ -88,13 +90,12 @@ export function nextCursor(prev: string, storedAt: string[], now: number, missin
 
 /** Stores comments in the queue without working on them. Returns how many could not be stored. */
 async function storeQuietly(ws: WorkspaceRow, ch: ChannelRow, events: IncomingComment[], deadline = Infinity): Promise<number> {
-  const keywords = brandOf(ws).skip.keywords;
-  const known = await knownMessageIds(ws.id, events.map((ev) => ev.externalId));
+  const known = await seenComments(ch, events.map((ev) => ev.externalId));
   const todo = events.filter((ev) => !known.has(ev.externalId));
   let missing = todo.length;
   for (let i = 0; i < todo.length && Date.now() < deadline; i += 8) {
     const res = await Promise.allSettled(
-      todo.slice(i, i + 8).map((ev) => queueComment(ws, ch, ev, matchesAutomation(ev.text, keywords) ? REASON.waitingAutomation : REASON.backlog)),
+      todo.slice(i, i + 8).map((ev) => enqueue(ev, "sync", { ws, channel: ch })),
     );
     for (const r of res) {
       if (r.status === "fulfilled") missing--;
@@ -149,7 +150,7 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   const readFrom = new Date(new Date(since).getTime() - OVERLAP_MS).toISOString();
   const { comments: found, gaps: newGaps } = await platformOf(ch).newComments(ch, readFrom, share(0.35));
   const ids = found.map((ev) => ev.externalId);
-  const known = await knownMessageIds(ws.id, ids);
+  const known = await seenComments(ch, ids);
   const fresh = found.filter((ev) => !known.has(ev.externalId));
   const batch = fresh.slice(0, MAX_PER_RUN);
   const rest = fresh.length > BURST ? fresh.slice(MAX_PER_RUN) : [];
@@ -159,7 +160,7 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   // Progress is what the database holds now, not what this run believes it did.
   let stored = known;
   const save = async () => {
-    stored = await knownMessageIds(ws.id, ids);
+    stored = await seenComments(ch, ids);
     const at = (isStored: boolean) => found.filter((ev) => stored.has(ev.externalId) === isStored).map((ev) => ev.createdAt);
     const synced_at = nextCursor(since, at(true), now, at(false));
     if (synced_at === ch.synced_at && JSON.stringify(gaps) === JSON.stringify(ch.sync_gaps ?? [])) return true;
@@ -172,16 +173,16 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   for (const ev of batch) {
     if (Date.now() > deadline) break;
     try {
-      const r = (await handleEvent(ev)) as { status?: string } | undefined;
+      const r = await handleEvent(ev, "sync");
       // Space out replies sent without a person, so Meta doesn't read them as spam.
-      if (r?.status === "auto_replied") await new Promise((res) => setTimeout(res, 1500));
+      if (r.status === "auto_replied") await new Promise((res) => setTimeout(res, 1500));
     } catch (err) {
       console.error(`[sync] ${ws.slug}/${label} comment ${ev.externalId} failed:`, err);
     }
     handled++;
   }
   if (mine && handled) await save();
-  else stored = await knownMessageIds(ws.id, ids);
+  else stored = await seenComments(ch, ids);
   const failed = [...batch.slice(0, handled), ...rest].filter((ev) => !stored.has(ev.externalId)).length;
   return { found: found.length, handled: handled + rest.length, ...(failed ? { failed } : {}), ...(gaps.length ? { gaps: gaps.length } : {}) };
 }
@@ -195,18 +196,23 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
       return undefined;
     });
   await step("send recovery", recoverSends(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
+  const events = await step("event recovery", resumeEvents(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
   let error: string | undefined;
+  let lostAccess: string | null = null;
   const read = await readComments(ws, ch, deadline).catch((err) => {
+    if (err instanceof PlatformError && err.permission) lostAccess = err.message.slice(0, 500);
     error = err instanceof Error ? err.message : String(err);
     console.error(`[sync] ${ws.slug}/${label} failed:`, error);
     return { found: 0, handled: 0 };
   });
+  // The channel stays on (Meta may give the access back), but Settings says it must be connected again.
+  if (lostAccess !== (ch.error ?? null) && (lostAccess || !error)) await step("channel note", updateChannel(ch.id, { error: lostAccess }));
   const closed = (await step("answered-check", closeAnsweredElsewhere(ws, ch))) ?? 0;
   await step("release", releaseWaiting(ws, ch));
   // Also works the queue with whatever time is left. A dedicated run
   // (/api/cron/sync?only=backlog) adds throughput; claims keep runs from overlapping.
   const backlog = await step("backlog", processBacklog(ws, ch, deadline));
-  return { channel: label, ...read, closed, backlog, ...(error ? { error } : {}) };
+  return { channel: label, ...read, closed, backlog, ...(events?.resumed || events?.interrupted ? { events } : {}), ...(error ? { error } : {}) };
 }
 
 export async function syncWorkspace(ws: WorkspaceRow, deadline = Date.now() + 45_000): Promise<SyncResult[]> {

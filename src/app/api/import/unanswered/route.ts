@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { queueComment } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
-import { countBacklog, knownMessageIds, listChannels } from "@/lib/db";
+import { countBacklog, listChannels } from "@/lib/db";
+import { REASON } from "@/modules/conversations/rules";
+import { enqueue, seenComments } from "@/modules/events/engine";
 import { platformOf } from "@/modules/integrations";
 
 export const runtime = "nodejs";
@@ -26,13 +27,13 @@ export async function POST(req: NextRequest) {
       if (ch.status !== "active") continue;
       const res = await platformOf(ch).unansweredComments(ch, { posts, deadline });
       found += res.comments.length;
-      const known = await knownMessageIds(ws.id, res.comments.map((c) => c.externalId));
+      const known = await seenComments(ch, res.comments.map((c) => c.externalId));
       for (const ev of res.comments.filter((c) => !known.has(c.externalId))) {
         if (Date.now() > deadline + 10_000) {
           complete = false;
           break;
         }
-        if (await queueComment(ws, ch, ev)) added++;
+        if (await enqueue(ev, "import", { ws, channel: ch }, REASON.backlog)) added++;
       }
       if (!res.done) complete = false;
     }

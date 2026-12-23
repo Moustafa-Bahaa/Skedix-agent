@@ -43,7 +43,11 @@ export default function Channels({ channels, canEdit }: { channels: Ch[]; canEdi
             <div key={c.id} className="row" style={{ padding: "12px 14px", border: "1px solid var(--line)", borderRadius: 12 }}>
               <span className={`tag ${c.platform === "facebook" ? "fb" : "ig"}`}>{c.platform === "facebook" ? "فيسبوك" : "إنستجرام"}</span>
               <span style={{ fontWeight: 500 }}>{c.platform === "instagram" && c.username ? `@${c.username}` : c.name}</span>
-              {c.status === "error" && <span className="tag error">{c.error ?? "محتاج يتربط تاني"}</span>}
+              {(c.status === "error" || (c.status === "active" && c.error)) && (
+                <span className="tag error" title={c.error ?? undefined}>
+                  محتاج يتربط تاني
+                </span>
+              )}
               {canEdit && (
                 <button className="btn small quiet spacer" disabled={busy === c.id} onClick={() => disconnect(c.id)}>
                   افصل

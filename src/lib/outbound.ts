@@ -1,0 +1,321 @@
+import { createHash } from "node:crypto";
+import {
+  claimAction,
+  findAction,
+  getConversation,
+  insertMessage,
+  listActions,
+  logAction,
+  messageTime,
+  moveAction,
+  openAction,
+  settleConversation,
+  updateConversation,
+  updateDraft,
+  usedExternalIds,
+  type ActionKind,
+  type ActionRow,
+  type ChannelRow,
+  type ConversationRow,
+  type MessageRow,
+  type WorkspaceRow,
+} from "./db";
+import { fetchPageReplies } from "./meta/comments";
+import { certainlyNotSent, fetchOwnMessages, replyToComment, sendPrivateMessage } from "./meta/graph";
+import { sendTelegram } from "./telegram";
+
+/**
+ * The only way a reply leaves Skedix.
+ *
+ * Meta has no idempotency key for replies, so "exactly once" can't be promised. What this
+ * does promise: the intent is stored first, one row per intent; only the caller that
+ * claimed the row calls Meta; and a send whose outcome is unknown is never repeated until
+ * it is found on the platform, or a person says what happened.
+ */
+
+/** decision_reason of a conversation whose last reply has an unknown outcome. */
+export const UNRESOLVED = "send: outcome unknown";
+
+/** Longer than any route may run (300s): after this, whoever was sending is gone. */
+export const SEND_LEASE_MS = 6 * 60_000;
+/** How long the sync keeps looking for a reply with an unknown outcome by itself. */
+const AUTO_RECONCILE_MS = 60 * 60_000;
+const DAY_MS = 86400_000;
+
+/** Meta lets a page answer a private message normally only within 24 hours of the person's last message. */
+export function canReplyPrivately(lastInboundAt: string | null, now = Date.now()): boolean {
+  return Boolean(lastInboundAt) && now - new Date(lastInboundAt as string).getTime() < DAY_MS;
+}
+
+/** The reply was not sent because another one is already sent, on its way, or unsettled. */
+export class SendConflictError extends Error {
+  status = 409;
+}
+export class UnknownSendError extends SendConflictError {
+  constructor() {
+    super("الاتصال بميتا اتقطع ومش عارفين الرد وصل ولا لأ. متبعتوش تاني، وافتح المحادثة وأكّد حصل إيه.");
+  }
+}
+
+export type SendOutcome =
+  | { status: "sent"; id: string }
+  | { status: "already_sent" } // this exact intent was carried out before
+  | { status: "superseded" } // no longer wanted when its turn came; nothing was sent
+  | { status: "busy" } // another reply in this conversation is on its way or unsettled
+  | { status: "unknown" };
+
+export const autoKey = (messageId: string) => `auto:${messageId}`;
+export const draftKey = (draftId: string) => `draft:${draftId}`;
+export const textKey = (conversationId: string, messageId: string | null, text: string) =>
+  `text:${messageId ?? conversationId}:${createHash("sha256").update(text).digest("hex").slice(0, 32)}`;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Repeats a database write that must not be lost because of one bad moment. */
+async function insist<T>(fn: () => Promise<T>): Promise<T> {
+  for (let i = 0; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= 2) throw err;
+      await sleep(150 * (i + 1));
+    }
+  }
+}
+
+/** Sends a reply where it belongs: under the comment, or in the private chat. */
+async function deliver(channel: ChannelRow, conv: ConversationRow, targetId: string, text: string) {
+  if (conv.kind === "message") {
+    if (!canReplyPrivately(conv.last_inbound_at)) {
+      throw new Error("مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.");
+    }
+    return sendPrivateMessage(channel, targetId, text);
+  }
+  return replyToComment(channel, targetId, text);
+}
+
+export interface SendRequest {
+  ws: WorkspaceRow;
+  channel: ChannelRow;
+  conv: ConversationRow;
+  /** The inbound message being answered. */
+  target: MessageRow | null;
+  kind: ActionKind;
+  key: string;
+  text: string;
+  draftId?: string | null;
+  actor?: string | null;
+  /** Checked after the claim and before Meta: false gives the claim back. */
+  stillWanted?: () => Promise<boolean>;
+}
+
+/**
+ * Claims the intent, then sends. Throws only when the reply certainly was not posted
+ * (and may be tried again); every other ending is in the returned status.
+ */
+export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
+  const { ws, channel, conv, target } = r;
+  // Instagram only accepts replies to the top comment; Facebook can answer the exact comment.
+  const targetId =
+    conv.kind === "message" || channel.platform === "instagram" ? conv.thread_key : (target?.external_id ?? conv.thread_key);
+
+  let action: ActionRow | null = null;
+  for (let i = 0; ; i++) {
+    action = await claimAction({
+      workspace_id: ws.id, channel_id: channel.id, conversation_id: conv.id, message_id: target?.id ?? null,
+      draft_id: r.draftId ?? null, kind: r.kind, idempotency_key: r.key, text: r.text, target_id: targetId, actor_user_id: r.actor ?? null,
+    });
+    if (action) break;
+    const same = await findAction(r.key);
+    if (same?.status === "sent") {
+      if (!same.finalized_at) await finalize(ws, channel, conv, same);
+      return { status: "already_sent" };
+    }
+    if (same && same.status !== "failed") return { status: "busy" };
+    // Another reply in the same thread is on its way. An automatic one waits its turn for a moment.
+    const open = await openAction(conv.id);
+    if (r.kind === "owner_reply" || open?.status === "unknown" || i >= 8) return { status: "busy" };
+    await sleep(400);
+  }
+
+  let id: string;
+  try {
+    if (r.stillWanted && !(await r.stillWanted())) {
+      await insist(() => moveAction(action.id, "sending", { status: "failed", error: "no longer wanted", finished_at: new Date().toISOString() }));
+      return { status: "superseded" };
+    }
+    ({ id } = await deliver(channel, conv, targetId, r.text));
+  } catch (err) {
+    const definite = certainlyNotSent(err);
+    const patch = { status: definite ? ("failed" as const) : ("unknown" as const), error: String(err), finished_at: new Date().toISOString() };
+    // If even this can't be saved the row stays "sending": still blocked, and settled later by recoverSends.
+    await insist(() => moveAction(action.id, "sending", patch)).catch((e) => console.error("[send] could not record the outcome:", e));
+    await audit(ws, definite ? "send_failed" : "send_unknown", action, r.actor ?? null, String(err));
+    if (definite) throw err;
+    await markUnresolved(conv.id).catch(() => {});
+    if (r.kind !== "owner_reply") await tellOwner(ws, conv, action); // a person sending sees it on screen
+    return { status: "unknown" };
+  }
+
+  // Meta has the reply. Nothing from here on may look like a failure to the caller.
+  try {
+    const sent = await insist(() => moveAction(action.id, "sending", { status: "sent", external_id: id, error: null, finished_at: new Date().toISOString() }));
+    if (sent) await finalize(ws, channel, conv, sent);
+  } catch (err) {
+    console.error(`[send] reply ${id} was posted but not fully saved; the next sync completes it:`, err);
+  }
+  return { status: "sent", id };
+}
+
+/** Puts the conversation in front of the owner until the outcome is settled. */
+export async function markUnresolved(conversationId: string) {
+  await updateConversation(conversationId, { status: "needs_owner", error: null, decision_reason: UNRESOLVED });
+}
+
+async function tellOwner(ws: WorkspaceRow, conv: ConversationRow, a: ActionRow) {
+  if (!ws.telegram_chat_id) return;
+  const text = `رد على ${conv.contact_name ?? "حد"} مش عارفين وصل ولا لأ، لأن الاتصال بميتا اتقطع.\nافتح المحادثة في Skedix وأكّد حصل إيه.\n\n${a.text.slice(0, 500)}`;
+  await sendTelegram(ws.telegram_chat_id, text).catch((e) => console.error("[telegram]", (e as Error).message));
+}
+
+async function audit(ws: WorkspaceRow, kind: string, a: ActionRow, actor: string | null, detail: string | null) {
+  await logAction(ws, kind, a.conversation_id, { action: a.id, attempt: a.attempts, kind: a.kind, actor, detail }).catch((e) => console.error("[audit]", e));
+}
+
+/**
+ * Brings the inbox in line with a sent reply: the message, the draft, the conversation
+ * and the log. Every step can be repeated, so an interrupted one is simply run again.
+ */
+async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, a: ActionRow) {
+  const at = a.finished_at ?? new Date().toISOString();
+  await insertMessage({
+    conversation_id: conv.id,
+    workspace_id: ws.id,
+    direction: "out",
+    sent_by: a.kind === "owner_reply" ? "owner" : "agent",
+    external_id: a.external_id ?? `manual:${a.id}`,
+    text: a.text,
+    author_name: null,
+    created_at: at,
+  });
+  if (a.draft_id) await updateDraft(a.draft_id, { status: "sent", final_text: a.text, sent_external_id: a.external_id, decided_at: at });
+  // Leaves the conversation alone if the person wrote again after this reply started. The
+  // message being answered never counts as "again", even if Meta's clock runs ahead of ours.
+  const answered = a.message_id ? await messageTime(a.message_id) : null;
+  const since = answered && Date.parse(answered) > Date.parse(a.started_at) ? answered : a.started_at;
+  await settleConversation(conv.id, since, {
+    status: a.kind === "owner_reply" ? "replied" : "auto_replied",
+    error: null,
+    last_message_at: at,
+    last_message_text: a.text,
+    ...(a.kind === "owner_reply" ? {} : { decision_reason: a.kind === "quick_reply" ? "auto: quick reply" : "auto: reply sent" }),
+  });
+  // The log row shares the action's id, so it is written once.
+  await logAction(ws, a.kind, conv.id, { platform: channel.platform, kind: conv.kind, text: a.text, actor: a.actor_user_id, draft: a.draft_id }, a.id);
+  await moveAction(a.id, "sent", { finalized_at: new Date().toISOString() });
+}
+
+const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
+
+/** Marks an unknown reply as sent once it is seen on the platform. */
+async function confirmSent(ws: WorkspaceRow, channel: ChannelRow, a: ActionRow, externalId: string | null, resolvedBy: string | null = null) {
+  const moved = await moveAction(a.id, "unknown", { status: "sent", external_id: externalId, error: null, resolved_by: resolvedBy });
+  if (!moved) return false;
+  await audit(ws, "send_confirmed", moved, resolvedBy, externalId ? "found on the platform" : "confirmed by a person");
+  await finalize(ws, channel, await getConversation(a.conversation_id), moved);
+  return true;
+}
+
+/**
+ * Looks for a reply with an unknown outcome on the platform. Finding it settles the
+ * matter. Not finding it proves nothing (Meta may lag or cut the list), so the reply
+ * stays blocked and the owner decides.
+ */
+export async function reconcile(ws: WorkspaceRow, channel: ChannelRow, a: ActionRow): Promise<boolean> {
+  const conv = await getConversation(a.conversation_id);
+  const seen =
+    conv.kind === "message"
+      ? await fetchOwnMessages(channel, conv.thread_key)
+      : [...(await fetchPageReplies(channel, [...new Set([conv.thread_key, a.target_id])])).replies.values()].flat();
+  const from = Date.parse(a.started_at) - 2 * 60_000; // Meta's clock and ours may differ a little
+  const matches = seen.filter((m) => same(m.text, a.text) && Date.parse(m.createdAt) >= from);
+  if (!matches.length) return false;
+  const used = await usedExternalIds(matches.map((m) => m.id));
+  const hit = matches.find((m) => !used.has(m.id));
+  return hit ? confirmSent(ws, channel, a, hit.id) : false;
+}
+
+/** The account's own reply reached us another way (an echo, or the sync): it may be the one we were unsure of. */
+export async function settleFromPlatform(ws: WorkspaceRow, channel: ChannelRow, conversationId: string, replies: { id: string; text: string }[]) {
+  const a = await openAction(conversationId);
+  if (a?.status !== "unknown") return false;
+  const hit = replies.find((r) => same(r.text, a.text));
+  return hit ? confirmSent(ws, channel, a, hit.id) : false;
+}
+
+/**
+ * Finishes what interrupted runs left behind on one channel: sends nobody is working on
+ * any more, replies that were sent but not fully saved, and unknown outcomes.
+ * Never sends anything.
+ */
+export async function recoverSends(ws: WorkspaceRow, channel: ChannelRow, deadline = Date.now() + 15_000, lookBackMs = AUTO_RECONCILE_MS) {
+  let settled = 0;
+  const stale = new Date(Date.now() - SEND_LEASE_MS).toISOString();
+  for (const a of await listActions(channel.id, "sending", { startedBefore: stale })) {
+    try {
+      const moved = await moveAction(a.id, "sending", { status: "unknown", error: "interrupted while sending", finished_at: new Date().toISOString() });
+      if (!moved) continue;
+      await markUnresolved(a.conversation_id);
+      await audit(ws, "send_unknown", moved, null, "interrupted while sending");
+      await tellOwner(ws, await getConversation(a.conversation_id), moved);
+    } catch (err) {
+      console.error(`[send] interrupted reply ${a.id} not marked:`, err);
+    }
+  }
+  for (const a of await listActions(channel.id, "sent", { notFinalized: true })) {
+    if (Date.now() > deadline) break;
+    if (Date.now() - Date.parse(a.finished_at ?? a.started_at) < 30_000) continue; // its own run may still be at it
+    try {
+      await finalize(ws, channel, await getConversation(a.conversation_id), a);
+      settled++;
+    } catch (err) {
+      console.error(`[send] reply ${a.id} still can't be completed:`, err); // the others must not wait for it
+    }
+  }
+  for (const a of await listActions(channel.id, "unknown", { finishedAfter: new Date(Date.now() - lookBackMs).toISOString() })) {
+    if (Date.now() > deadline) break;
+    if (await reconcile(ws, channel, a).catch((e) => (console.error("[send] reconcile failed:", e), false))) settled++;
+  }
+  return settled;
+}
+
+export type Resolution = "check" | "was_sent" | "not_sent";
+
+/** The owner settles an unknown outcome: look again, or say what they see on the platform. */
+export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, how: Resolution, actor: string | null) {
+  const a = await openAction(conv.id);
+  if (!a) return { settled: true };
+  if (a.status !== "unknown") throw new SendConflictError("فيه رد بيتبعت دلوقتي، استنى دقايق وجرّب تاني");
+  if (how === "check") return { settled: await reconcile(ws, channel, a) };
+  if (how === "was_sent") return { settled: await confirmSent(ws, channel, a, null, actor) };
+  const moved = await moveAction(a.id, "unknown", { status: "failed", resolved_by: actor, error: "a person confirmed it was not posted" });
+  if (moved) {
+    await audit(ws, "send_not_posted", moved, actor, null);
+    await updateConversation(conv.id, { status: "pending_approval", decision_reason: "owner: the reply was not posted" });
+  }
+  return { settled: Boolean(moved) };
+}
+
+/** For a conversation about to be processed: true when an earlier reply to it must be settled first. */
+export async function blockedByEarlierSend(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow): Promise<boolean> {
+  const mine = await findAction(autoKey(msg.id));
+  if (mine?.status === "sent" && !mine.finalized_at) {
+    await finalize(ws, channel, conv, mine);
+    return true;
+  }
+  if (mine?.status === "sending") return true; // on its way, or recoverSends will find it
+  const open = await openAction(conv.id);
+  if (open?.status !== "unknown") return false;
+  await markUnresolved(conv.id);
+  return true;
+}

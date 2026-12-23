@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { canReplyPrivately } from "@/lib/agent";
+import { canReplyPrivately, UNRESOLVED } from "@/lib/outbound";
 import { requirePage } from "@/lib/auth";
 import {
   getChannel,
@@ -10,6 +10,8 @@ import {
   countBacklog,
   countBuckets,
   inboxOverview,
+  isStuck,
+  openAction,
   listMessages,
   pendingDraft,
   WAITING,
@@ -61,9 +63,11 @@ function tagFor(c: ConversationRow): { cls: string; label: string } {
       return { cls: "error", label: "فيه مشكلة" };
     case "pending_approval":
     case "needs_owner":
+      if (r === UNRESOLVED) return { cls: "error", label: "الرد وصل؟" };
       if (r.startsWith("might be spam")) return { cls: "spam", label: "ممكن سبام" };
       return c.category ? { cls: c.category, label: CATEGORY[c.category] ?? c.category } : { cls: "", label: "محتاجة ردك" };
     case "new":
+      if (isStuck(c)) return { cls: "error", label: "اتقطعت" };
       if (r === "auto: waiting for business suite") return { cls: "auto", label: "مستني Meta" };
       if (r === "backlog" || r.startsWith("auto: working since")) return { cls: "auto", label: "في الطابور" };
       return { cls: "auto", label: "بيتقري" };
@@ -101,17 +105,19 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     channelName: string;
     messages: Awaited<ReturnType<typeof listMessages>>;
     draft: Awaited<ReturnType<typeof pendingDraft>>;
+    unknownSend: { text: string; at: string } | null;
   };
   if (sp.c) {
     try {
       const conv = await getConversation(sp.c);
       if (conv.workspace_id === ws.id) {
-        const [messages, draft, channel] = await Promise.all([
+        const [messages, draft, channel, action] = await Promise.all([
           listMessages(conv.id),
           pendingDraft(conv.id),
           getChannel(conv.channel_id),
+          openAction(conv.id),
         ]);
-        selected = { conv, messages, draft, channelName: channel.platform === "instagram" ? (channel.username ?? channel.name) : channel.name };
+        selected = { conv, messages, draft, unknownSend: action?.status === "unknown" ? { text: action.text, at: action.started_at } : null, channelName: channel.platform === "instagram" ? (channel.username ?? channel.name) : channel.name };
       }
     } catch {
       selected = null;
@@ -168,7 +174,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             id: c.id,
             href: href(sp, { c: c.id }),
             on: c.id === sp.c,
-            quiet: !WAITING.includes(c.status),
+            quiet: !WAITING.includes(c.status) && !isStuck(c),
             name: c.contact_name ?? "بدون اسم",
             initial: initialOf(c.contact_name),
             platform: c.platform,
@@ -219,7 +225,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
               decisionReason: selected.conv.decision_reason,
               channelName: selected.channelName,
               canSend: selected.conv.kind === "comment" || canReplyPrivately(selected.conv.last_inbound_at),
+              stuck: isStuck(selected.conv),
             }}
+            unknownSend={selected.unknownSend}
             messages={selected.messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name }))}
             draft={selected.draft ? { id: selected.draft.id, text: selected.draft.text, confidence: selected.draft.confidence } : null}
           />

@@ -29,6 +29,39 @@ export class GraphError extends Error {
   }
 }
 
+/** The request got no usable answer: Meta may or may not have acted on it. */
+export class GraphNetworkError extends Error {
+  constructor(
+    message: string,
+    public neverSent = false,
+  ) {
+    super(message);
+  }
+}
+
+/** Below every route's time limit, so a hanging call ends as an error we can record. */
+const TIMEOUT_MS = 20_000;
+const NEVER_CONNECTED = new Set(["ENOTFOUND", "ECONNREFUSED", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]);
+
+async function call(url: URL, init: RequestInit): Promise<Response> {
+  try {
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  } catch (err) {
+    const code = (err as { cause?: { code?: string } })?.cause?.code ?? "";
+    throw new GraphNetworkError(`Graph API: ${(err as Error).message}${code ? ` (${code})` : ""}`, NEVER_CONNECTED.has(code));
+  }
+}
+
+/**
+ * True when a failed send certainly posted nothing. Server errors, codes 1 and 2
+ * ("unknown error", "service unavailable") and dropped connections prove nothing.
+ */
+export function certainlyNotSent(err: unknown): boolean {
+  if (err instanceof GraphNetworkError) return err.neverSent;
+  if (err instanceof GraphError) return err.status < 500 && err.code !== 1 && err.code !== 2;
+  return true; // our own checks, before any request
+}
+
 function appSecretProof(token: string) {
   return createHmac("sha256", env().META_APP_SECRET).update(token).digest("hex");
 }
@@ -51,12 +84,12 @@ export async function graph<T>(
   let res: Response;
   if (method === "GET" || method === "DELETE") {
     for (const [k, v] of Object.entries({ ...(opts.params ?? {}), ...auth })) url.searchParams.set(k, v);
-    res = await fetch(url, { method });
+    res = await call(url, { method });
   } else if (opts.json) {
     for (const [k, v] of Object.entries(auth)) url.searchParams.set(k, v);
-    res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(opts.json) });
+    res = await call(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(opts.json) });
   } else {
-    res = await fetch(url, {
+    res = await call(url, {
       method,
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ ...(opts.params ?? {}), ...auth }),
@@ -172,7 +205,9 @@ export async function getSenderName(ch: ChannelRow, personId: string): Promise<s
 
 export async function replyToComment(ch: ChannelRow, commentId: string, message: string): Promise<{ id: string }> {
   const edge = ch.platform === "facebook" ? "comments" : "replies";
-  return graph<{ id: string }>(`${commentId}/${edge}`, channelToken(ch), { method: "POST", params: { message } });
+  const res = await graph<{ id: string }>(`${commentId}/${edge}`, channelToken(ch), { method: "POST", params: { message } });
+  if (!res.id) throw new GraphNetworkError("Graph API: the answer has no reply id");
+  return res;
 }
 
 /**
@@ -185,7 +220,24 @@ export async function sendPrivateMessage(ch: ChannelRow, recipientId: string, te
     // The same Page endpoint sends to Instagram when the recipient is an Instagram-scoped id.
     json: { recipient: { id: recipientId }, messaging_type: "RESPONSE", message: { text } },
   });
+  if (!res.message_id) throw new GraphNetworkError("Graph API: the answer has no message id");
   return { id: res.message_id };
+}
+
+/** The account's own latest messages to one person (Meta shows the details of about 20). */
+export async function fetchOwnMessages(ch: ChannelRow, personId: string): Promise<{ id: string; text: string; createdAt: string }[]> {
+  type Msg = { id: string; message?: string; created_time: string; from?: { id?: string } };
+  const res = await graph<{ data: { messages?: { data?: Msg[] } }[] }>(`${ch.page_id}/conversations`, channelToken(ch), {
+    params: {
+      platform: ch.platform === "instagram" ? "instagram" : "messenger",
+      user_id: personId,
+      fields: "messages.limit(20){id,message,created_time,from}",
+    },
+  });
+  return res.data
+    .flatMap((t) => t.messages?.data ?? [])
+    .filter((m) => m.message && m.from?.id && m.from.id !== personId)
+    .map((m) => ({ id: m.id, text: m.message as string, createdAt: new Date(m.created_time).toISOString() }));
 }
 
 /** Hides a comment from the public (spam). */

@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
+import { SendConflictError } from "./outbound";
 import { listMyWorkspaces, type Role, type WorkspaceRow } from "./db";
 import { authClient } from "./supabase/server";
 
@@ -63,7 +64,7 @@ export async function requireApi(opts: { admin?: boolean } = {}): Promise<Ctx> {
 
 /** Turns thrown errors into JSON responses with the right status. */
 export function apiError(err: unknown) {
-  if (err instanceof HttpError) return NextResponse.json({ error: err.message }, { status: err.status });
+  if (err instanceof HttpError || err instanceof SendConflictError) return NextResponse.json({ error: err.message }, { status: err.status });
   console.error("[api]", err);
   return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
 }

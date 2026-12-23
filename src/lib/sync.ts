@@ -1,6 +1,10 @@
-import { handleEvent, markAnsweredOnPlatform, processBacklog, releaseWaiting } from "./agent";
-import { listAllWorkspaces, listChannels, listOpenComments, updateChannel, updateConversation, type ChannelRow, type WorkspaceRow } from "./db";
-import { fetchNewComments, fetchPageReplies } from "./meta/comments";
+import { BACKLOG, handleEvent, markAnsweredOnPlatform, processBacklog, queueComment, releaseWaiting, WAITING_AUTOMATION } from "./agent";
+import { brandOf, matchesAutomation } from "./brand";
+import { knownMessageIds, listAllWorkspaces, listChannels, listOpenComments, saveSync, updateConversation, type ChannelRow, type SyncGap, type WorkspaceRow } from "./db";
+import { fetchCommentPage, fetchNewComments, fetchPageReplies } from "./meta/comments";
+import { GraphError } from "./meta/graph";
+import type { IncomingComment } from "./meta/webhook";
+import { recoverSends } from "./outbound";
 
 /**
  * Comment sync: reads new comments from the Graph API and runs each one through
@@ -15,10 +19,27 @@ export const FIRST_RUN_LOOKBACK_MS = 15 * 60_000;
 /** Comments handled per channel per run; the rest wait for the next run. */
 export const MAX_PER_RUN = 15;
 
+/**
+ * With more new comments than this, only the first ones are worked on at once. The rest are
+ * stored straight into the queue, so that none is lost while the page is busy. (Queued
+ * comments get quick replies as usual; anything the agent writes waits for approval.)
+ */
+export const BURST = 60;
+
+/**
+ * Each run reads this far behind the cursor again. Meta can show a comment a little after
+ * its own timestamp; what is already stored is skipped by id.
+ */
+export const OVERLAP_MS = 2 * 60_000;
+
 export interface SyncResult {
   channel: string;
   found: number;
   handled: number;
+  /** Comments that could not be stored this time. The cursor waits for them. */
+  failed?: number;
+  /** Stretches of older comments still to be read (see SyncGap). */
+  gaps?: number;
   /** Waiting threads closed because the account answered them outside Skedix. */
   closed?: number;
   /** Old imported comments worked through this run. */
@@ -51,53 +72,140 @@ export async function closeAnsweredElsewhere(ws: WorkspaceRow, ch: ChannelRow): 
   return closed;
 }
 
-/** Where the next read starts. Exported for tests. */
-export function nextCursor(prev: string, handledAt: string[], now: number): string {
-  if (!handledAt.length) return prev;
-  // One second back from the newest handled comment: Meta timestamps have second precision,
-  // so a later comment from the same second is still read (and duplicates are dropped by id).
-  const last = Math.max(...handledAt.map((t) => new Date(t).getTime()));
-  return new Date(Math.min(last - 1000, now)).toISOString();
+/**
+ * Where the next read starts: one second before the newest stored comment, but never past
+ * one that is not stored yet. Exported for tests.
+ */
+export function nextCursor(prev: string, storedAt: string[], now: number, missingAt: string[] = []): string {
+  if (!storedAt.length) return prev;
+  // One second back: Meta timestamps have second precision, so a later comment from the
+  // same second is still read (and duplicates are dropped by id).
+  const ms = (xs: string[]) => xs.map((t) => new Date(t).getTime());
+  const next = Math.min(Math.max(...ms(storedAt)) - 1000, now, ...ms(missingAt).map((t) => t - 1000));
+  return next > new Date(prev).getTime() ? new Date(next).toISOString() : prev;
+}
+
+/** Stores comments in the queue without working on them. Returns how many could not be stored. */
+async function storeQuietly(ws: WorkspaceRow, ch: ChannelRow, events: IncomingComment[], deadline = Infinity): Promise<number> {
+  const keywords = brandOf(ws).skip.keywords;
+  const known = await knownMessageIds(ws.id, events.map((ev) => ev.externalId));
+  const todo = events.filter((ev) => !known.has(ev.externalId));
+  let missing = todo.length;
+  for (let i = 0; i < todo.length && Date.now() < deadline; i += 8) {
+    const res = await Promise.allSettled(
+      todo.slice(i, i + 8).map((ev) => queueComment(ws, ch, ev, matchesAutomation(ev.text, keywords) ? WAITING_AUTOMATION : BACKLOG)),
+    );
+    for (const r of res) {
+      if (r.status === "fulfilled") missing--;
+      else console.error(`[sync] ${ws.slug}/${ch.name} comment not stored:`, r.reason);
+    }
+  }
+  return missing;
+}
+
+/** Reads on where earlier runs stopped. A page is left behind only once all of it is stored. */
+async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadline: number): Promise<SyncGap[]> {
+  const left: SyncGap[] = [];
+  for (const gap of gaps) {
+    let g = gap;
+    for (;;) {
+      if (Date.now() > deadline) {
+        left.push(g);
+        break;
+      }
+      let page: Awaited<ReturnType<typeof fetchCommentPage>>;
+      try {
+        page = await fetchCommentPage(ch, g.post, g.after, Date.parse(g.since));
+      } catch (err) {
+        const refused = err instanceof GraphError && err.code === 100; // bad page marker, or no such post
+        if (refused && g.after) {
+          g = { post: g.post, after: null, since: g.since }; // start over; what is stored is skipped
+          continue;
+        }
+        // Meta is busy, or the post is out of reach: next time. A post still refused after a week is gone.
+        if (!refused || Date.now() - Date.parse(g.since) < 7 * 86400_000) left.push(g);
+        break;
+      }
+      const missing = await storeQuietly(ws, ch, page.events);
+      if (missing && (g.one || missing === page.events.length)) {
+        left.push(g);
+        break;
+      }
+      if (missing) left.push({ ...g, one: true });
+      if (g.one || !page.next) break;
+      g = { ...g, after: page.next };
+    }
+  }
+  return left;
+}
+
+/** Reads and handles new comments. Progress is saved before the slow work, and again after it. */
+async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) {
+  const now = Date.now();
+  const share = (part: number) => now + (deadline - now) * part;
+  const since = ch.synced_at ?? new Date(now - FIRST_RUN_LOOKBACK_MS).toISOString();
+  const label = ch.username ?? ch.name;
+  const readFrom = new Date(new Date(since).getTime() - OVERLAP_MS).toISOString();
+  const { comments: found, gaps: newGaps } = await fetchNewComments(ch, readFrom, share(0.35));
+  const ids = found.map((ev) => ev.externalId);
+  const known = await knownMessageIds(ws.id, ids);
+  const fresh = found.filter((ev) => !known.has(ev.externalId));
+  const batch = fresh.slice(0, MAX_PER_RUN);
+  const rest = fresh.length > BURST ? fresh.slice(MAX_PER_RUN) : [];
+  if (rest.length) await storeQuietly(ws, ch, rest, share(0.55));
+  const gaps = await readGaps(ws, ch, [...(ch.sync_gaps ?? []), ...newGaps], share(0.7));
+
+  // Progress is what the database holds now, not what this run believes it did.
+  let stored = known;
+  const save = async () => {
+    stored = await knownMessageIds(ws.id, ids);
+    const at = (isStored: boolean) => found.filter((ev) => stored.has(ev.externalId) === isStored).map((ev) => ev.createdAt);
+    const synced_at = nextCursor(since, at(true), now, at(false));
+    if (synced_at === ch.synced_at && JSON.stringify(gaps) === JSON.stringify(ch.sync_gaps ?? [])) return true;
+    return saveSync(ch, { synced_at, sync_gaps: gaps });
+  };
+  // Another run saved first: its progress stands, and this one's work is found as stored next time.
+  const mine = await save();
+
+  let handled = 0;
+  for (const ev of batch) {
+    if (Date.now() > deadline) break;
+    try {
+      const r = (await handleEvent(ev)) as { status?: string } | undefined;
+      // Space out replies sent without a person, so Meta doesn't read them as spam.
+      if (r?.status === "auto_replied") await new Promise((res) => setTimeout(res, 1500));
+    } catch (err) {
+      console.error(`[sync] ${ws.slug}/${label} comment ${ev.externalId} failed:`, err);
+    }
+    handled++;
+  }
+  if (mine && handled) await save();
+  else stored = await knownMessageIds(ws.id, ids);
+  const failed = [...batch.slice(0, handled), ...rest].filter((ev) => !stored.has(ev.externalId)).length;
+  return { found: found.length, handled: handled + rest.length, ...(failed ? { failed } : {}), ...(gaps.length ? { gaps: gaps.length } : {}) };
 }
 
 export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: number): Promise<SyncResult> {
-  const now = Date.now();
-  const since = ch.synced_at ?? new Date(now - FIRST_RUN_LOOKBACK_MS).toISOString();
   const label = ch.username ?? ch.name;
-  try {
-    const found = await fetchNewComments(ch, since);
-    const batch = found.slice(0, MAX_PER_RUN);
-    const done: string[] = [];
-    for (const ev of batch) {
-      if (Date.now() > deadline) break;
-      try {
-        const r = (await handleEvent(ev)) as { status?: string } | undefined;
-        // Space out replies sent without a person, so Meta doesn't read them as spam.
-        if (r?.status === "auto_replied") await new Promise((res) => setTimeout(res, 1500));
-      } catch (err) {
-        console.error(`[sync] ${ws.slug}/${label} comment ${ev.externalId} failed:`, err);
-      }
-      done.push(ev.createdAt);
-    }
-    const cursor = nextCursor(since, done, now);
-    if (cursor !== ch.synced_at) await updateChannel(ch.id, { synced_at: cursor });
-    const closed = await closeAnsweredElsewhere(ws, ch).catch((err) => {
-      console.error(`[sync] ${ws.slug}/${label} answered-check failed:`, err);
-      return 0;
-    });
-    await releaseWaiting(ws, ch).catch((err) => console.error(`[sync] ${ws.slug}/${label} release failed:`, err));
-    // Also works the queue with whatever time is left. A dedicated run
-    // (/api/cron/sync?only=backlog) adds throughput; claims keep runs from overlapping.
-    const backlog = await processBacklog(ws, ch, deadline).catch((err) => {
-      console.error(`[sync] ${ws.slug}/${label} backlog failed:`, err);
+  // Each step stands alone: when Meta won't list comments, interrupted work is still recovered.
+  const step = <T>(name: string, run: Promise<T>) =>
+    run.catch((err) => {
+      console.error(`[sync] ${ws.slug}/${label} ${name} failed:`, err);
       return undefined;
     });
-    return { channel: label, found: found.length, handled: done.length, closed, backlog };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    console.error(`[sync] ${ws.slug}/${label} failed:`, message);
-    return { channel: label, found: 0, handled: 0, error: message };
-  }
+  await step("send recovery", recoverSends(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
+  let error: string | undefined;
+  const read = await readComments(ws, ch, deadline).catch((err) => {
+    error = err instanceof Error ? err.message : String(err);
+    console.error(`[sync] ${ws.slug}/${label} failed:`, error);
+    return { found: 0, handled: 0 };
+  });
+  const closed = (await step("answered-check", closeAnsweredElsewhere(ws, ch))) ?? 0;
+  await step("release", releaseWaiting(ws, ch));
+  // Also works the queue with whatever time is left. A dedicated run
+  // (/api/cron/sync?only=backlog) adds throughput; claims keep runs from overlapping.
+  const backlog = await step("backlog", processBacklog(ws, ch, deadline));
+  return { channel: label, ...read, closed, backlog, ...(error ? { error } : {}) };
 }
 
 export async function syncWorkspace(ws: WorkspaceRow, deadline = Date.now() + 45_000): Promise<SyncResult[]> {

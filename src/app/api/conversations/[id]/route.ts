@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { hideSpam, markSpam, redraft, reopenConversation, sendOwnerReply, setConversationDone } from "@/lib/agent";
+import { hideSpam, markSpam, redraft, reopenConversation, sendOwnerReply, setConversationDone, settleUnknownSend } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
 
 export const runtime = "nodejs";
@@ -13,16 +13,18 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("redraft") }),
   z.object({ action: z.literal("spam") }),
   z.object({ action: z.literal("reopen") }),
+  z.object({ action: z.literal("settle"), how: z.enum(["check", "was_sent", "not_sent"]) }),
 ]);
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const { ws } = await requireApi();
+    const { ws, user } = await requireApi();
     const { id } = await ctx.params;
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
     const b = parsed.data;
-    if (b.action === "reply") return NextResponse.json(await sendOwnerReply(ws, id, b.text, b.draftId));
+    if (b.action === "reply") return NextResponse.json(await sendOwnerReply(ws, id, b.text, b.draftId, user.id));
+    if (b.action === "settle") return NextResponse.json(await settleUnknownSend(ws, id, b.how, user.id));
     if (b.action === "done") await setConversationDone(ws, id);
     if (b.action === "hide") await hideSpam(ws, id);
     if (b.action === "redraft") return NextResponse.json(await redraft(ws, id));

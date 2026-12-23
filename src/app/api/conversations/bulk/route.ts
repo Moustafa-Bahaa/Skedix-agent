@@ -22,7 +22,7 @@ const Body = z.discriminatedUnion("action", [
 /** Replies to, or closes, several conversations at once. Each one is handled on its own; failures are reported. */
 export async function POST(req: NextRequest) {
   try {
-    const { ws } = await requireApi();
+    const { ws, user } = await requireApi();
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
     const b = parsed.data;
@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
         else {
           if (done.length || failed.length) await sleep(GAP_MS);
           const conv = await getConversation(id);
-          await sendOwnerReply(ws, id, personalize(b.text, conv.contact_name));
+          await sendOwnerReply(ws, id, personalize(b.text, conv.contact_name), undefined, user.id);
         }
         done.push(id);
       } catch (err) {

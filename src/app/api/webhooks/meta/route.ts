@@ -1,5 +1,5 @@
 import { after, NextResponse, type NextRequest } from "next/server";
-import { handleEvent } from "@/lib/agent";
+import { processEvent, storeEvent, type StoredEvent } from "@/lib/agent";
 import { env } from "@/lib/env";
 import { parseWebhook, verifySignature } from "@/lib/meta/webhook";
 
@@ -19,8 +19,9 @@ export async function GET(req: NextRequest) {
 
 /**
  * Comments and private messages for every connected account arrive here.
- * Meta gets its 200 at once; the slow part (classify, draft, save, maybe
- * auto-reply) runs right after, in the same function call.
+ * Each event is stored first; only then does Meta get its 200. If one can't be stored we
+ * answer 500, so Meta delivers it again (stored ones are skipped as duplicates). The slow
+ * part (classify, draft, maybe auto-reply) runs after the answer, in the same function call.
  */
 export async function POST(req: NextRequest) {
   const e = env();
@@ -37,20 +38,32 @@ export async function POST(req: NextRequest) {
   }
 
   const events = parseWebhook(payload);
-  if (events.length) {
+  const ready: { label: string; stored: StoredEvent }[] = [];
+  let lost = 0;
+  for (const ev of events) {
+    const label = `${ev.platform}-${ev.type === "comment" ? ev.externalId : ev.messageId}`;
+    try {
+      ready.push({ label, stored: await storeEvent(ev) });
+    } catch (err) {
+      lost++;
+      console.error(`[webhook] ${label} not stored:`, (err as Error).message);
+    }
+  }
+  if (ready.length) {
     after(async () => {
       // One at a time, to stay gentle with the free AI plan's rate limit.
       // A failure marks the conversation "error"; the daily cron tries it again.
-      for (const ev of events) {
-        const id = ev.type === "comment" ? ev.externalId : ev.messageId;
+      for (const { label, stored } of ready) {
         try {
-          const r = await handleEvent(ev);
-          console.log(`[${ev.type}] ${ev.platform}-${id}`, r);
+          console.log(`[webhook] ${label}`, summary(await processEvent(stored)));
         } catch (err) {
-          console.error(`[${ev.type}] ${ev.platform}-${id} failed:`, (err as Error).message);
+          console.error(`[webhook] ${label} failed:`, (err as Error).message);
         }
       }
     });
   }
+  if (lost) return NextResponse.json({ received: ready.length, failed: lost }, { status: 500 });
   return NextResponse.json({ received: events.length });
 }
+
+const summary = (r: object) => ("status" in r ? r.status : "skipped" in r ? r.skipped : "done");

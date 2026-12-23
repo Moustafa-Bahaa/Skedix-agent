@@ -1,0 +1,219 @@
+import { randomUUID } from "node:crypto";
+
+/**
+ * A small in-memory stand-in for Supabase's REST API, used by the reliability tests.
+ * It answers the real supabase-js client over a stubbed fetch, so the code under test is
+ * unchanged. Every request waits a random moment and then runs as one atomic statement:
+ * the same guarantee a single UPDATE or INSERT has in Postgres. The same tests also run
+ * against a real Postgres + PostgREST (see tests/helpers/world.ts).
+ */
+type Row = Record<string, unknown>;
+
+const now = () => new Date().toISOString();
+
+const DEFAULTS: Record<string, () => Row> = {
+  workspaces: () => ({ brand: {}, auto_reply_enabled: false, telegram_chat_id: null, telegram_link_code: null }),
+  channels: () => ({ username: null, access_token: null, status: "active", error: null, synced_at: null, sync_gaps: [], sync_rev: 0 }),
+  conversations: () => ({
+    contact_id: null, contact_name: null, post_id: null, post_text: null, status: "new", category: null,
+    classification: null, decision_reason: null, error: null, last_message_at: now(), last_inbound_at: null, last_message_text: null,
+  }),
+  messages: () => ({ external_id: null, author_name: null, sent_by: "contact", processing_until: null, processing_attempts: 0 }),
+  drafts: () => ({ message_id: null, final_text: null, model: null, confidence: null, status: "pending", sent_external_id: null, error: null, decided_at: null }),
+  action_log: () => ({ ref_id: null, detail: {}, workspace_id: null }),
+  outbound_actions: () => ({
+    message_id: null, draft_id: null, status: "sending", attempts: 1, actor_user_id: null, resolved_by: null, external_id: null,
+    error: null, started_at: now(), finished_at: null, finalized_at: null,
+  }),
+};
+
+const has = (...cols: string[]) => (r: Row) => cols.every((c) => r[c] !== null && r[c] !== undefined);
+const UNIQUE: { table: string; cols: string[]; where?: (r: Row) => boolean }[] = [
+  { table: "conversations", cols: ["channel_id", "kind", "thread_key"] },
+  { table: "messages", cols: ["conversation_id", "external_id"], where: has("external_id") },
+  { table: "action_log", cols: ["id"] },
+  { table: "outbound_actions", cols: ["idempotency_key"] },
+  { table: "outbound_actions", cols: ["conversation_id"], where: (r) => r.status === "sending" || r.status === "unknown" },
+];
+
+class PgError extends Error {
+  constructor(public code: string, message: string) {
+    super(message);
+  }
+}
+
+const isTime = (s: string) => /^\d{4}-\d\d-\d\dT/.test(s);
+function compare(a: unknown, b: string): number {
+  if (typeof a === "string" && isTime(a) && isTime(b)) return Date.parse(a) - Date.parse(b);
+  if (typeof a === "number") return a - Number(b);
+  return String(a) < b ? -1 : String(a) > b ? 1 : 0;
+}
+
+/** Splits "a,b(c,d),e" on commas outside brackets and quotes. */
+function split(s: string): string[] {
+  const out: string[] = [];
+  let depth = 0;
+  let quoted = false;
+  let cur = "";
+  for (const ch of s) {
+    if (ch === '"') quoted = !quoted;
+    if (!quoted && ch === "(") depth++;
+    if (!quoted && ch === ")") depth--;
+    if (ch === "," && !depth && !quoted) {
+      out.push(cur);
+      cur = "";
+    } else cur += ch;
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+const unquote = (s: string) => (s.startsWith('"') && s.endsWith('"') ? s.slice(1, -1) : s);
+
+function test(value: unknown, expr: string): boolean {
+  if (expr.startsWith("not.")) {
+    const e = expr.slice(4);
+    return e === "is.null" ? value != null : value != null && !test(value, e);
+  }
+  const dot = expr.indexOf(".");
+  const op = expr.slice(0, dot);
+  const arg = expr.slice(dot + 1);
+  if (op === "is") return arg === "null" ? value == null : String(value) === arg;
+  if (value == null) return false; // SQL: NULL never matches
+  if (op === "eq") return isTime(arg) ? compare(value, arg) === 0 : String(value) === unquote(arg);
+  if (op === "neq") return String(value) !== unquote(arg);
+  if (op === "in") return split(arg.slice(1, -1)).map(unquote).includes(String(value));
+  if (op === "lt") return compare(value, arg) < 0;
+  if (op === "lte") return compare(value, arg) <= 0;
+  if (op === "gt") return compare(value, arg) > 0;
+  if (op === "gte") return compare(value, arg) >= 0;
+  if (op === "like" || op === "ilike") {
+    const re = arg.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/[%*]/g, "[\\s\\S]*");
+    return new RegExp(`^${re}$`, op === "ilike" ? "i" : "").test(String(value));
+  }
+  throw new PgError("PGRST100", `fake: operator ${op}`);
+}
+
+function logic(row: Row, body: string, mode: "or" | "and"): boolean {
+  const parts = split(body).map((p) => {
+    const m = p.match(/^(or|and)\(([\s\S]*)\)$/);
+    if (m) return logic(row, m[2], m[1] as "or" | "and");
+    const dot = p.indexOf(".");
+    return test(row[p.slice(0, dot)], p.slice(dot + 1));
+  });
+  return mode === "or" ? parts.some(Boolean) : parts.every(Boolean);
+}
+
+export class FakePostgrest {
+  tables: Record<string, Row[]> = {};
+  t(name: string) {
+    return (this.tables[name] ??= []);
+  }
+
+  private guard(table: string, next: Row, self?: Row) {
+    for (const u of UNIQUE) {
+      if (u.table !== table || (u.where && !u.where(next))) continue;
+      const clash = this.t(table).find((r) => r !== self && (!u.where || u.where(r)) && u.cols.every((c) => r[c] === next[c]));
+      if (clash) throw new PgError("23505", `duplicate key value violates unique constraint on ${table}(${u.cols})`);
+    }
+  }
+
+  insert(table: string, row: Row): Row {
+    const full = { id: randomUUID(), created_at: now(), ...(DEFAULTS[table]?.() ?? {}), ...row };
+    this.guard(table, full);
+    this.t(table).push(full);
+    return full;
+  }
+
+  private rpc(name: string, a: Row): unknown {
+    if (name !== "record_inbound_message") throw new PgError("PGRST202", `fake: function ${name}`);
+    const dup = this.t("messages").find((m) => m.conversation_id === a.p_conversation && m.external_id === a.p_external_id);
+    if (dup) return [];
+    const conv = this.t("conversations").find((c) => c.id === a.p_conversation)!;
+    const msg = this.insert("messages", {
+      conversation_id: a.p_conversation, workspace_id: conv.workspace_id, direction: "in", sent_by: "contact",
+      external_id: a.p_external_id, text: a.p_text, author_name: a.p_author, created_at: a.p_created_at,
+    });
+    const at = a.p_created_at as string;
+    if (!conv.last_inbound_at || compare(conv.last_inbound_at, at) <= 0) conv.last_message_text = a.p_text;
+    if (!conv.last_inbound_at || compare(conv.last_inbound_at, at) < 0) conv.last_inbound_at = at;
+    if (!conv.last_message_at || compare(conv.last_message_at, at) < 0) conv.last_message_at = at;
+    Object.assign(conv, { status: "new", error: null, decision_reason: a.p_reason ?? null });
+    return [msg];
+  }
+
+  /** Runs one request as one atomic statement. */
+  handle(method: string, url: URL, headers: Headers, body: unknown): Response {
+    // Postgres can store neither NUL nor half a surrogate pair.
+    if (/\\u0000|\\ud[89a-f][0-9a-f]{2}/i.test(JSON.stringify(body ?? null))) return Response.json({ code: "22P05", message: "unsupported Unicode escape sequence" }, { status: 400 });
+    const path = url.pathname.replace(/^.*\/rest\/v1\//, "");
+    try {
+      if (path.startsWith("rpc/")) return Response.json(this.rpc(path.slice(4), body as Row));
+      const table = path;
+      const p = url.searchParams;
+      const prefer = headers.get("prefer") ?? "";
+      const single = (headers.get("accept") ?? "").includes("vnd.pgrst.object");
+      const match = (r: Row) => {
+        for (const [k, v] of p) {
+          if (["select", "order", "limit", "offset", "columns", "on_conflict"].includes(k)) continue;
+          if (k === "or" || k === "and") {
+            if (!logic(r, v.slice(1, -1), k)) return false;
+          } else if (k.includes(".")) {
+            const [rel, col] = k.split(".");
+            const parent = this.t(rel).find((x) => x.id === r[`${rel.replace(/s$/, "")}_id`]);
+            if (!parent || !test(parent[col], v)) return false;
+          } else if (!test(r[k], v)) return false;
+        }
+        return true;
+      };
+
+      let rows: Row[];
+      if (method === "GET" || method === "HEAD") {
+        rows = this.t(table).filter(match);
+        const order = p.get("order");
+        if (order) {
+          const keys = order.split(",").map((o) => o.split("."));
+          rows = [...rows].sort((a, b) => {
+            for (const [c, dir] of keys) {
+              const d = a[c] == null ? 1 : b[c] == null ? -1 : compare(a[c], String(b[c]));
+              if (d) return dir === "desc" ? -d : d;
+            }
+            return 0;
+          });
+        }
+      } else if (method === "POST") {
+        rows = [];
+        for (const r of Array.isArray(body) ? body : [body]) {
+          try {
+            rows.push(this.insert(table, r as Row));
+          } catch (e) {
+            if (!(prefer.includes("resolution=ignore-duplicates") && (e as PgError).code === "23505")) throw e;
+          }
+        }
+      } else if (method === "PATCH") {
+        // Real PostgREST applies an or() filter again to the updated row, so a returning update can't be trusted with one.
+        if (p.has("or") && prefer.includes("return=representation")) throw new PgError("PGRST100", "fake: or() in a returning update");
+        rows = this.t(table).filter(match);
+        for (const r of rows) {
+          this.guard(table, { ...r, ...(body as Row) }, r);
+          Object.assign(r, body);
+        }
+      } else throw new PgError("PGRST000", `fake: ${method}`);
+
+      const total = rows.length;
+      const limit = p.get("limit");
+      if (limit && method === "GET") rows = rows.slice(0, Number(limit));
+      const h = { "content-type": "application/json", "content-range": `0-${Math.max(0, rows.length - 1)}/${total}` };
+      if (method === "HEAD") return new Response(null, { status: 200, headers: h });
+      if (method !== "GET" && !prefer.includes("return=representation")) return new Response(null, { status: method === "POST" ? 201 : 204 });
+      const copy = structuredClone(rows);
+      if (single) {
+        if (copy.length !== 1) return Response.json({ code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned", details: `Results contain ${copy.length} rows` }, { status: 406 });
+        return new Response(JSON.stringify(copy[0]), { status: 200, headers: h });
+      }
+      return new Response(JSON.stringify(copy), { status: 200, headers: h });
+    } catch (e) {
+      const code = (e as PgError).code ?? "XX000";
+      return Response.json({ code, message: (e as Error).message }, { status: code === "23505" ? 409 : 400 });
+    }
+  }
+}

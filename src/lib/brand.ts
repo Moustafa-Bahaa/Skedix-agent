@@ -73,6 +73,9 @@ export const QuickReplySchema = z.object({
 });
 export type QuickReply = z.infer<typeof QuickReplySchema>;
 
+/** Plain thanks: they state nothing about the business. */
+const DEFAULT_PRAISE_REPLIES = ["شكرًا جدًا على كلامك ❤️", "ده من ذوقك والله ❤️", "ربنا يكرمك 🙏", "كلامك فرّحنا، شكرًا ❤️"];
+
 export const BrandProfileSchema = z.object({
   id: z.string(),
   name: z.string(),
@@ -83,6 +86,9 @@ export const BrandProfileSchema = z.object({
   sampleCaptions: z.array(z.string()).default([]),
   faqs: z.array(FaqSchema).default([]),
   bannedWords: z.array(z.string()).default([]),
+  // What an automatic reply to praise may say. One is picked at random; {name} becomes the
+  // person's name. Empty: praise waits for approval.
+  praiseReplies: z.array(z.string()).default(DEFAULT_PRAISE_REPLIES),
   defaultHashtags: z.array(z.string()).default([]),
   emojiPolicy: z.string().default("At most one or two emojis, only when natural."),
   skip: SkipRulesSchema.default({ noWords: true, keywords: [], waitMinutes: 10 }),

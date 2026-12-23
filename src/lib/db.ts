@@ -19,6 +19,9 @@ function check<T>(res: { data: T; error: { message: string; code?: string } | nu
   return res.data;
 }
 
+/** Text from outside without what Postgres can't store: NUL, and halves of a cut-off emoji. */
+const storable = (t: string) => t.replace(/\u0000/g, "").replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
+
 export type Platform = "facebook" | "instagram";
 
 // ---------- Workspaces ----------
@@ -104,7 +107,31 @@ export interface ChannelRow {
   error: string | null;
   /** How far new comments have been read by the sync (see sync.ts). Null until the first run. */
   synced_at?: string | null;
+  /** Older stretches of comments the sync still has to read (see sync.ts). */
+  sync_gaps?: SyncGap[];
+  /** Goes up with every saved sync, so overlapping runs can't overwrite each other's progress. */
+  sync_rev?: number;
   created_at: string;
+}
+
+/** Comments on one post, newer than `since`, that have not been read from page `after` (null: the newest) down. */
+export interface SyncGap {
+  post: string;
+  after: string | null;
+  since: string;
+  /** Only this one page: something on it could not be stored. */
+  one?: true;
+}
+
+/** Saves how far a channel was read. False, and nothing changes, when another run saved first. */
+export async function saveSync(ch: ChannelRow, p: { synced_at: string; sync_gaps: SyncGap[] }): Promise<boolean> {
+  const rev = ch.sync_rev ?? 0;
+  const rows = check(
+    await db().from("channels").update({ ...p, sync_rev: rev + 1 }).eq("id", ch.id).eq("sync_rev", rev).select("id"),
+  ) as { id: string }[];
+  if (!rows.length) return false;
+  Object.assign(ch, p, { sync_rev: rev + 1 });
+  return true;
 }
 
 export async function listChannels(workspaceId: string): Promise<ChannelRow[]> {
@@ -214,7 +241,7 @@ export async function getOrCreateConversation(c: {
   if (found) return found;
   const res = await db()
     .from("conversations")
-    .upsert(c, { onConflict: "channel_id,kind,thread_key", ignoreDuplicates: true })
+    .upsert({ ...c, contact_name: c.contact_name && storable(c.contact_name) }, { onConflict: "channel_id,kind,thread_key", ignoreDuplicates: true })
     .select("*");
   const rows = check(res) as ConversationRow[];
   if (rows.length) return rows[0];
@@ -282,20 +309,69 @@ export async function knownMessageIds(workspaceId: string, ids: string[]): Promi
   return known;
 }
 
-/** Comments still "new" with no decision since before `beforeIso` go to `to` (the queue). */
+/** After this many runs were cut off in a row, a message goes to the owner instead of another try. */
+const MAX_INTERRUPTED = 3;
+
+/**
+ * Conversations still "new" with no decision since before `beforeIso` go to `to` (the queue):
+ * the run that was handling them was cut off. One being handled right now is left alone.
+ */
 export async function requeueUndecided(channelId: string, to: string, beforeIso: string): Promise<number> {
-  const rows = check(
+  const found = check(
     await db()
       .from("conversations")
-      .update({ decision_reason: to })
+      .select("id")
       .eq("channel_id", channelId)
-      .eq("kind", "comment")
       .eq("status", "new")
       .is("decision_reason", null)
       .lt("last_inbound_at", beforeIso)
-      .select("id"),
+      .order("last_inbound_at", { ascending: false })
+      .limit(100),
   ) as { id: string }[];
-  return rows.length;
+  if (!found.length) return 0;
+  const leases = check(
+    await db()
+      .from("messages")
+      .select("conversation_id, processing_until, processing_attempts")
+      .in("conversation_id", found.map((c) => c.id))
+      .gt("processing_attempts", 0),
+  ) as { conversation_id: string; processing_until: string | null; processing_attempts: number }[];
+  const busy = new Set(leases.filter((l) => l.processing_until && Date.parse(l.processing_until) > Date.now()).map((l) => l.conversation_id));
+  const worn = new Set(leases.filter((l) => l.processing_attempts >= MAX_INTERRUPTED).map((l) => l.conversation_id));
+  const move = async (ids: string[], patch: object) => {
+    if (!ids.length) return 0;
+    const rows = check(
+      await db().from("conversations").update(patch).in("id", ids).eq("status", "new").is("decision_reason", null).select("id"),
+    ) as { id: string }[];
+    return rows.length;
+  };
+  const free = found.map((c) => c.id).filter((id) => !busy.has(id));
+  await move(free.filter((id) => worn.has(id)), { status: "needs_owner", decision_reason: INTERRUPTED });
+  return move(free.filter((id) => !worn.has(id)), { decision_reason: to });
+}
+
+/** decision_reason of a message whose processing was cut off again and again. */
+export const INTERRUPTED = "processing was interrupted several times";
+
+/** When a stored message was written, by the platform's clock. */
+export async function messageTime(id: string): Promise<string | null> {
+  const row = check(await db().from("messages").select("created_at").eq("id", id).maybeSingle()) as { created_at: string } | null;
+  return row?.created_at ?? null;
+}
+
+/** Atomically moves a conversation from one status to another. False if it is no longer in `from`. */
+export async function claimStatus(id: string, from: ConversationStatus, patch: Partial<Pick<ConversationRow, "status" | "decision_reason">>): Promise<boolean> {
+  const rows = check(await db().from("conversations").update(patch).eq("id", id).eq("status", from).select("id")) as { id: string }[];
+  return rows.length === 1;
+}
+
+/** Updates a conversation unless the person wrote again after `since`. */
+export async function settleConversation(
+  id: string,
+  since: string,
+  patch: Partial<Pick<ConversationRow, "status" | "error" | "decision_reason" | "last_message_at" | "last_message_text">>,
+) {
+  check(await db().from("conversations").update(patch).eq("id", id).or(`last_inbound_at.is.null,last_inbound_at.lte.${since}`));
 }
 
 /** Conversations whose decision_reason starts with `prefix` (claims in progress). */
@@ -328,13 +404,14 @@ export async function releaseWaitingConversations(channelId: string, from: strin
   return rows.length;
 }
 
-/** Old comments queued by the importer, newest first. */
-export async function listBacklog(channelId: string, limit = 40): Promise<ConversationRow[]> {
+/** Queued conversations of one kind (old comments, interrupted messages), newest first. */
+export async function listBacklog(channelId: string, limit = 40, kind: "comment" | "message" = "comment"): Promise<ConversationRow[]> {
   return check(
     await db()
       .from("conversations")
       .select("*")
       .eq("channel_id", channelId)
+      .eq("kind", kind)
       .eq("status", "new")
       .eq("decision_reason", "backlog")
       .order("last_inbound_at", { ascending: false })
@@ -371,6 +448,22 @@ export async function listAutoClosedComments(workspaceId: string, sinceIso: stri
 
 export const WAITING: ConversationStatus[] = ["pending_approval", "needs_owner", "error"];
 
+/** A message, or a comment nobody decided on, still "new" after this long was cut off: it needs attention. */
+export const STUCK_MS = 10 * 60_000;
+
+export function isStuck(c: Pick<ConversationRow, "status" | "kind" | "decision_reason" | "last_inbound_at">, now = Date.now()): boolean {
+  return c.status === "new" && (c.kind === "message" || !c.decision_reason) && Boolean(c.last_inbound_at) && now - Date.parse(c.last_inbound_at!) > STUCK_MS;
+}
+
+/** The same rule as isStuck, as database filters: waiting for the owner includes stuck; "auto" leaves it out. */
+function stuckFilters() {
+  const t = new Date(Date.now() - STUCK_MS).toISOString();
+  return {
+    waiting: `status.in.(${WAITING.join(",")}),and(status.eq.new,kind.eq.message,last_inbound_at.lt.${t}),and(status.eq.new,decision_reason.is.null,last_inbound_at.lt.${t})`,
+    notStuck: `last_inbound_at.is.null,last_inbound_at.gte.${t},and(kind.eq.comment,decision_reason.not.is.null)`,
+  };
+}
+
 /** The inbox's top-level split, by who has the conversation now. */
 export const BUCKETS = {
   wait: WAITING, // waiting for the owner
@@ -397,7 +490,9 @@ export async function listConversations(workspaceId: string, f: InboxFilter = {}
     .limit(f.limit ?? 80);
   if (f.platform) q = q.eq("platform", f.platform);
   if (f.kind) q = q.eq("kind", f.kind);
-  if (f.bucket && f.bucket !== "all") q = q.in("status", BUCKETS[f.bucket]);
+  if (f.bucket === "wait") q = q.or(stuckFilters().waiting);
+  else if (f.bucket && f.bucket !== "all") q = q.in("status", BUCKETS[f.bucket]);
+  if (f.bucket === "auto") q = q.or(stuckFilters().notStuck);
   if (f.search) {
     const s = f.search.replace(/[%,()]/g, " ").trim();
     if (s) q = q.or(`contact_name.ilike.%${s}%,last_message_text.ilike.%${s}%`);
@@ -407,18 +502,19 @@ export async function listConversations(workspaceId: string, f: InboxFilter = {}
 
 /** How many conversations sit in each bucket, for the inbox tabs. */
 export async function countBuckets(workspaceId: string, f: Pick<InboxFilter, "platform" | "kind"> = {}) {
-  const count = async (statuses: ConversationStatus[] | null) => {
+  const count = async (statuses: ConversationStatus[] | null, or?: string) => {
     let q = db().from("conversations").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId);
     if (f.platform) q = q.eq("platform", f.platform);
     if (f.kind) q = q.eq("kind", f.kind);
     if (statuses) q = q.in("status", statuses);
+    if (or) q = q.or(or);
     const res = await q;
     if (res.error) throw new Error(`[db] ${res.error.message}`);
     return res.count ?? 0;
   };
   const [wait, auto, answered, closed, all] = await Promise.all([
-    count(BUCKETS.wait),
-    count(BUCKETS.auto),
+    count(null, stuckFilters().waiting),
+    count(BUCKETS.auto, stuckFilters().notStuck),
     count(BUCKETS.answered),
     count(BUCKETS.closed),
     count(null),
@@ -428,7 +524,7 @@ export async function countBuckets(workspaceId: string, f: Pick<InboxFilter, "pl
 
 export async function countWaiting(workspaceId: string) {
   const rows = check(
-    await db().from("conversations").select("platform").eq("workspace_id", workspaceId).in("status", WAITING),
+    await db().from("conversations").select("platform").eq("workspace_id", workspaceId).or(stuckFilters().waiting),
   ) as { platform: Platform }[];
   return {
     all: rows.length,
@@ -459,11 +555,11 @@ export async function inboxOverview(workspaceId: string, now = new Date()): Prom
   const rows = check(
     await db()
       .from("conversations")
-      .select("status,category,decision_reason,created_at")
+      .select("status,kind,category,decision_reason,last_inbound_at,created_at")
       .eq("workspace_id", workspaceId)
       .gte("created_at", since)
       .limit(5000),
-  ) as { status: ConversationStatus; category: string | null; decision_reason: string | null; created_at: string }[];
+  ) as Pick<ConversationRow, "status" | "kind" | "category" | "decision_reason" | "last_inbound_at" | "created_at">[];
 
   const days: { day: string; count: number }[] = [];
   for (let i = 6; i >= 0; i--) days.push({ day: dayKey(new Date(now.getTime() - i * 86400_000)), count: 0 });
@@ -479,7 +575,7 @@ export async function inboxOverview(workspaceId: string, now = new Date()): Prom
     const auto = r.decision_reason?.startsWith("auto:");
     if (r.status === "auto_replied" || r.status === "ignored" || (r.status === "done" && auto)) handledForYou++;
     else if (r.status === "replied" || r.status === "done") youAnswered++;
-    else if (WAITING.includes(r.status)) waiting++;
+    else if (WAITING.includes(r.status) || isStuck(r, now.getTime())) waiting++;
   }
   return {
     days,
@@ -518,7 +614,54 @@ export interface MessageRow {
   external_id: string | null;
   text: string;
   author_name: string | null;
+  /** While the agent works on it (see claimMessage). Past and not cleared: the run was cut off. */
+  processing_until?: string | null;
+  processing_attempts?: number;
   created_at: string;
+}
+
+/**
+ * Stores an inbound message and marks its conversation as new, in one transaction
+ * (SQL function in migration 0005). Returns null when it was stored before.
+ */
+export async function recordInbound(
+  conversationId: string,
+  m: { external_id: string; text: string; author_name: string | null; created_at: string },
+  reason: string | null = null,
+): Promise<MessageRow | null> {
+  const rows = check(
+    await db().rpc("record_inbound_message", {
+      p_conversation: conversationId,
+      p_external_id: m.external_id,
+      p_text: storable(m.text),
+      p_author: m.author_name && storable(m.author_name),
+      p_created_at: m.created_at,
+      p_reason: reason,
+    }),
+  ) as MessageRow[];
+  return rows[0] ?? null;
+}
+
+/**
+ * Takes the lease on an inbound message. False while another run holds it, or when the
+ * row changed since `m` was read. (No or() here: PostgREST applies it again to the updated
+ * row and answers "nothing changed" when it did.)
+ */
+export async function claimMessage(m: MessageRow, leaseMs: number): Promise<boolean> {
+  const now = new Date();
+  const attempts = m.processing_attempts ?? 0;
+  let q = db()
+    .from("messages")
+    .update({ processing_until: new Date(now.getTime() + leaseMs).toISOString(), processing_attempts: attempts + 1 })
+    .eq("id", m.id)
+    .eq("processing_attempts", attempts);
+  q = m.processing_until ? q.lt("processing_until", now.toISOString()) : q.is("processing_until", null);
+  return (check(await q.select("id")) as { id: string }[]).length === 1;
+}
+
+/** Ends the lease after a run finished, whatever it decided. */
+export async function releaseMessage(id: string) {
+  check(await db().from("messages").update({ processing_until: null, processing_attempts: 0 }).eq("id", id));
 }
 
 /** Stores a message once. Returns null when Meta delivered it before (webhook retry). */
@@ -536,7 +679,7 @@ export async function insertMessage(
     );
     if (dup) return null;
   }
-  const res = await db().from("messages").insert(m).select("*").single();
+  const res = await db().from("messages").insert({ ...m, text: storable(m.text) }).select("*").single();
   if (res.error?.code === "23505") return null; // unique index: a parallel retry won
   return check(res) as MessageRow;
 }
@@ -634,12 +777,127 @@ export async function listEditedReplies(workspaceId: string, limit = 8) {
   return rows.filter((r) => r.final_text.trim() !== r.text.trim()).slice(0, limit);
 }
 
+// ---------- Outbound actions (see outbound.ts) ----------
+
+export type ActionKind = "auto_reply" | "quick_reply" | "owner_reply";
+export type ActionStatus = "sending" | "sent" | "failed" | "unknown";
+
+export interface ActionRow {
+  id: string;
+  workspace_id: string;
+  channel_id: string;
+  conversation_id: string;
+  message_id: string | null;
+  draft_id: string | null;
+  kind: ActionKind;
+  idempotency_key: string;
+  text: string;
+  target_id: string;
+  status: ActionStatus;
+  attempts: number;
+  actor_user_id: string | null;
+  resolved_by: string | null;
+  external_id: string | null;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  finalized_at: string | null;
+  created_at: string;
+}
+
+type NewAction = Pick<
+  ActionRow,
+  "workspace_id" | "channel_id" | "conversation_id" | "message_id" | "draft_id" | "kind" | "idempotency_key" | "text" | "target_id" | "actor_user_id"
+>;
+
+/**
+ * Claims the right to send one reply. The unique indexes let exactly one caller through:
+ * null means the intent was claimed before (and did not certainly fail), or another reply
+ * in the conversation is unsettled.
+ */
+export async function claimAction(a: NewAction): Promise<ActionRow | null> {
+  const started_at = new Date().toISOString();
+  const res = await db().from("outbound_actions").insert({ ...a, status: "sending", started_at }).select("*").single();
+  if (!res.error) return res.data as ActionRow;
+  if (res.error.code !== "23505") throw new Error(`[db] ${res.error.message}`);
+  // Known intent: it may be claimed again only from "failed".
+  const before = await findAction(a.idempotency_key);
+  if (before?.status !== "failed") return null;
+  const again = await db()
+    .from("outbound_actions")
+    .update({
+      status: "sending", attempts: before.attempts + 1, text: a.text, draft_id: a.draft_id, kind: a.kind, actor_user_id: a.actor_user_id,
+      resolved_by: null, error: null, started_at, finished_at: null,
+    })
+    .eq("id", before.id)
+    .eq("status", "failed")
+    .select("*");
+  if (again.error?.code === "23505") return null;
+  return (check(again) as ActionRow[])[0] ?? null;
+}
+
+/** Moves an action on, only if it is still in `from`. Null when someone else moved it first. */
+export async function moveAction(
+  id: string,
+  from: ActionStatus,
+  patch: Partial<Pick<ActionRow, "status" | "external_id" | "error" | "finished_at" | "finalized_at" | "resolved_by">>,
+): Promise<ActionRow | null> {
+  return (check(await db().from("outbound_actions").update(patch).eq("id", id).eq("status", from).select("*")) as ActionRow[])[0] ?? null;
+}
+
+export async function findAction(key: string): Promise<ActionRow | null> {
+  return check(await db().from("outbound_actions").select("*").eq("idempotency_key", key).maybeSingle()) as ActionRow | null;
+}
+
+/** The reply in this conversation that is on its way or unsettled. There is at most one. */
+export async function openAction(conversationId: string): Promise<ActionRow | null> {
+  return check(
+    await db().from("outbound_actions").select("*").eq("conversation_id", conversationId).in("status", ["sending", "unknown"]).maybeSingle(),
+  ) as ActionRow | null;
+}
+
+/** Whether a person's reply went out in this conversation since a moment. */
+export async function ownerRepliedSince(conversationId: string, sinceIso: string): Promise<boolean> {
+  const rows = check(
+    await db()
+      .from("outbound_actions")
+      .select("id")
+      .eq("conversation_id", conversationId)
+      .eq("kind", "owner_reply")
+      .eq("status", "sent")
+      .gte("finished_at", sinceIso)
+      .limit(1),
+  ) as { id: string }[];
+  return rows.length > 0;
+}
+
+export async function listActions(
+  channelId: string,
+  status: ActionStatus,
+  f: { startedBefore?: string; finishedAfter?: string; notFinalized?: boolean } = {},
+): Promise<ActionRow[]> {
+  let q = db().from("outbound_actions").select("*").eq("channel_id", channelId).eq("status", status).order("started_at").limit(20);
+  if (f.startedBefore) q = q.lt("started_at", f.startedBefore);
+  if (f.finishedAfter) q = q.gte("finished_at", f.finishedAfter);
+  if (f.notFinalized) q = q.is("finalized_at", null);
+  return check(await q) as ActionRow[];
+}
+
+/** Which of these platform reply ids already belong to a reply of ours. */
+export async function usedExternalIds(ids: string[]): Promise<Set<string>> {
+  const rows = check(await db().from("outbound_actions").select("external_id").in("external_id", ids)) as { external_id: string }[];
+  return new Set(rows.map((r) => r.external_id));
+}
+
 // ---------- Log, stats, reports, captions ----------
 
-export async function logAction(ws: WorkspaceRow, kind: string, refId: string | null, detail: object) {
-  check(
-    await db().from("action_log").insert({ brand_id: ws.slug, workspace_id: ws.id, kind, ref_id: refId, detail }),
-  );
+/** With `id`, the row is written once however often this is called. */
+export async function logAction(ws: WorkspaceRow, kind: string, refId: string | null, detail: object, id?: string) {
+  const res = await db()
+    .from("action_log")
+    .insert({ ...(id ? { id } : {}), brand_id: ws.slug, workspace_id: ws.id, kind, ref_id: refId, detail });
+  if (id && res.error?.code === "23505") return;
+  check(res);
 }
 
 export async function countAutoRepliesSince(workspaceId: string, sinceIso: string, kind = "auto_reply"): Promise<number> {

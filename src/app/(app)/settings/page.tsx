@@ -106,6 +106,7 @@ export default async function SettingsPage({
               voice: brand.voice,
               sampleCaptions: brand.sampleCaptions,
               bannedWords: brand.bannedWords,
+              praiseReplies: brand.praiseReplies,
               defaultHashtags: brand.defaultHashtags,
               emojiPolicy: brand.emojiPolicy,
               faqs: brand.faqs,

@@ -17,6 +17,7 @@ interface Brand {
   voice: string[];
   sampleCaptions: string[];
   bannedWords: string[];
+  praiseReplies: string[];
   defaultHashtags: string[];
   emojiPolicy: string;
   faqs: Faq[];
@@ -35,6 +36,7 @@ export default function BrandForm({ brand, canEdit }: { brand: Brand; canEdit: b
     voice: brand.voice.join("\n"),
     sampleCaptions: brand.sampleCaptions.join("\n---\n"),
     bannedWords: brand.bannedWords.join("\n"),
+    praiseReplies: brand.praiseReplies.join("\n"),
     defaultHashtags: brand.defaultHashtags.join(" "),
     emojiPolicy: brand.emojiPolicy,
   });
@@ -70,6 +72,7 @@ export default function BrandForm({ brand, canEdit }: { brand: Brand; canEdit: b
         voice: toLines(b.voice),
         sampleCaptions: b.sampleCaptions.split(CAPTION_SPLIT).map((x) => x.trim()).filter(Boolean),
         bannedWords: toLines(b.bannedWords),
+        praiseReplies: toLines(b.praiseReplies),
         defaultHashtags: b.defaultHashtags.split(/\s+/).filter(Boolean),
         emojiPolicy: b.emojiPolicy,
         faqs: faqs
@@ -119,6 +122,11 @@ export default function BrandForm({ brand, canEdit }: { brand: Brand; canEdit: b
           </label>
         </div>
         <label className="field">
+          <span>ردود المدح الجاهزة</span>
+          <textarea className="input" value={b.praiseReplies} onChange={set("praiseReplies")} disabled={!canEdit} />
+          <small>كل رد في سطر. الرد التلقائي على المدح بيختار واحد منهم زي ما هو، و{"{name}"} بتتبدل باسم الشخص. لو سبتها فاضية، المدح هيستنى موافقتك.</small>
+        </label>
+        <label className="field">
           <span>هاشتاجات ثابتة</span>
           <input className="input ltr" value={b.defaultHashtags} onChange={set("defaultHashtags")} disabled={!canEdit} />
         </label>
@@ -141,7 +149,7 @@ export default function BrandForm({ brand, canEdit }: { brand: Brand; canEdit: b
               </button>
             )}
           </div>
-          <p className="muted">لما حد يسأل سؤال من دول، المساعد بيرد بالإجابة اللي كتبتها، بصياغة مناسبة للشخص.</p>
+          <p className="muted">لما حد يسأل سؤال من دول، الرد التلقائي بيبعت الإجابة زي ما كتبتها بالحرف. ولو الرد مستني موافقتك، المساعد بيقترح صياغة مناسبة للشخص.</p>
           {faqs.map((f, i) => (
             <fieldset key={f.id} className="stack" style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 14, margin: 0 }}>
               <legend className="sr">سؤال {i + 1}</legend>

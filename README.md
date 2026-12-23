@@ -25,6 +25,7 @@
 ### خطوات التشغيل
 
 1. **قاعدة البيانات:** في Supabase افتح SQL Editor، وشغّل `supabase/migrations/0002_workspaces_inbox.sql`. ده بيضيف جداول جديدة بس، ومش بيلمس القديمة.
+   - وبعده `0003` و`0004` بالترتيب. و`0005_send_safety.sql` لازم يتشغّل **قبل** رفع الكود اللي بيستخدمه: من غيره الردود مش هتتبعت خالص.
 2. **الدخول في Supabase:**
    1. من Authentication ← URL Configuration، خلي Site URL هو رابط الموقع، وضيف `https://<الموقع>/auth/callback` في Redirect URLs.
    2. من Authentication ← Sign In / Providers، فعّل Google وحط بيانات OAuth من Google Cloud.
@@ -147,6 +148,8 @@ cp .env.example .env.local
 ```bash
 npm run dev      # الواجهة على localhost:3000
 npm test         # الـ tests
+# نفس اختبارات الأمان على Postgres حقيقي فاضي قدامه PostgREST (بيتمسح بين الاختبارات):
+TEST_POSTGREST_URL=http://127.0.0.1:3999 npm test
 ```
 
 الواجهة بتطلب اسم مستخدم وباسورد: `DASHBOARD_USER` و `DASHBOARD_PASSWORD`.

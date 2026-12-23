@@ -26,7 +26,7 @@ export default function AutoReplyToggle({ enabled, canEdit }: { enabled: boolean
     <section className="section setting-row" aria-labelledby="auto-title">
       <div>
         <h2 id="auto-title">رد المساعد لوحده</h2>
-        <p className="muted">لما يكون شغال، المساعد بيرد لوحده على المدح والأسئلة المتكررة بس، ولما يكون متأكد. أي حاجة تانية بتستنى موافقتك.</p>
+        <p className="muted">لما يكون شغال، المساعد بيرد لوحده على المدح والأسئلة المتكررة بس، ولما يكون متأكد. الكلام اللي بيتبعت هو إجاباتك وردود المدح اللي كتبتها، مش كلام من عنده. أي حاجة تانية بتستنى موافقتك.</p>
       </div>
       <label className="switch">
         <input type="checkbox" role="switch" checked={on} disabled={!canEdit || busy} onChange={(e) => toggle(e.target.checked)} />

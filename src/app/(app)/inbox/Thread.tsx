@@ -19,6 +19,8 @@ interface Props {
     decisionReason: string | null;
     channelName: string;
     canSend: boolean;
+    /** The run that was preparing a reply was cut off. */
+    stuck: boolean;
   };
   messages: {
     id: string;
@@ -29,6 +31,8 @@ interface Props {
     author: string | null;
   }[];
   draft: { id: string; text: string; confidence: number | null } | null;
+  /** A reply that may or may not have reached the platform. Nothing else is sent until it is settled. */
+  unknownSend: { text: string; at: string } | null;
 }
 
 const PLATFORM = { facebook: "فيسبوك", instagram: "إنستجرام" };
@@ -37,12 +41,13 @@ function confColor(c: number) {
   return c >= 0.8 ? "var(--ok)" : c >= 0.7 ? "#9a6a00" : "var(--bad)";
 }
 
-export default function Thread({ backHref, conv, messages, draft }: Props) {
+export default function Thread({ backHref, conv, messages, draft, unknownSend }: Props) {
   const router = useRouter();
   const [text, setText] = useState(draft?.text ?? "");
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sentNote, setSentNote] = useState(false);
+  const [notFound, setNotFound] = useState(false);
 
   async function act(body: object, label: string) {
     setBusy(label);
@@ -54,7 +59,11 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
         body: JSON.stringify(body),
       });
       const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.error ?? "حصل خطأ");
+      if (!res.ok) {
+        router.refresh(); // someone else may have answered, or the outcome is now unknown
+        throw new Error(json.error ?? "حصل خطأ");
+      }
+      if (label === "check") setNotFound(json.settled === false);
       if (label === "send") {
         setText("");
         setSentNote(true);
@@ -188,7 +197,40 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
 
       <div className="composer">
         {closedNote && <div className="notice ok">{closedNote}</div>}
-        {needsOwner && (
+        {unknownSend && (
+          <div className="notice bad" role="alert" style={{ flexDirection: "column", alignItems: "stretch" }}>
+            <p>
+              الاتصال بميتا اتقطع وإحنا بنبعت الرد ده، ومش عارفين وصل ولا لأ: «{unknownSend.text.slice(0, 200)}» ({clockTime(unknownSend.at)}).
+              افتح {PLATFORM[conv.platform]} وشوف، وقولنا. مش هنبعت حاجة تانية هنا قبلها.
+            </p>
+            {notFound && <p>دوّرنا على {PLATFORM[conv.platform]} وملقيناش الرد، بس ده مش دليل أكيد. بص بنفسك قبل ما تختار «ماوصلش».</p>}
+            <div className="row">
+              <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "settle", how: "check" }, "check")}>
+                {busy === "check" ? "بيدور..." : "دوّر عليه"}
+              </button>
+              <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "settle", how: "was_sent" }, "settle")}>
+                الرد وصل
+              </button>
+              <button className="btn small danger" disabled={busy !== null} onClick={() => act({ action: "settle", how: "not_sent" }, "settle")}>
+                ماوصلش
+              </button>
+            </div>
+          </div>
+        )}
+        {conv.stuck && !unknownSend && (
+          <div className="notice warn">
+            تجهيز الرد على دي اتقطع في النص. هنرجعلها لوحدنا مع أول تحديث، أو دوس «اكتب رد تاني»، أو رد بنفسك.
+          </div>
+        )}
+        {reason.startsWith("held: quick reply has a restricted link") && (
+          <div className="notice warn">
+            الرد السريع فيه لينك تواصل أو لينك مختصر، فمستني موافقتك. لو عايزه يتبعت لوحده، ضيف اللينك في «اللينكات المسموحة» في إعدادات السبام.
+          </div>
+        )}
+        {needsOwner && !unknownSend && reason === "processing was interrupted several times" && (
+          <div className="notice warn">تجهيز الرد اتقطع كذا مرة، فمحتاج ردك إنت.</div>
+        )}
+        {needsOwner && !unknownSend && (conv.category === "job_request" || conv.category === "complaint" || reason.startsWith("complaint")) && (
           <div className="notice warn">
             {conv.category === "job_request" ? "طلب شغل" : "شكوى"}، فالمساعد
             مكتبش رد. ده محتاجك إنت.
@@ -241,14 +283,14 @@ export default function Thread({ backHref, conv, messages, draft }: Props) {
         <div className="row">
           <button
             className="btn primary"
-            disabled={busy !== null || !text.trim() || !conv.canSend}
+            disabled={busy !== null || !text.trim() || !conv.canSend || Boolean(unknownSend)}
             onClick={() =>
               act({ action: "reply", text, draftId: draft?.id }, "send")
             }
           >
             {busy === "send" ? "بيتبعت..." : "ابعت الرد"}
           </button>
-          {!needsOwner && (
+          {!needsOwner && !unknownSend && (
             <button
               className="btn"
               disabled={busy !== null}

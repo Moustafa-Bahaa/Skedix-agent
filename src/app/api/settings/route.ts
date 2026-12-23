@@ -19,6 +19,7 @@ const Body = z.object({
       voice: lines,
       sampleCaptions: z.array(z.string().max(2200)).max(10),
       bannedWords: lines,
+      praiseReplies: lines,
       defaultHashtags: lines,
       emojiPolicy: z.string().max(300),
       faqs: z.array(FaqSchema).max(50),
@@ -50,6 +51,7 @@ export async function POST(req: NextRequest) {
           ...b.brand,
           voice: clean(b.brand.voice) ?? ws.brand.voice,
           bannedWords: clean(b.brand.bannedWords) ?? ws.brand.bannedWords,
+          praiseReplies: clean(b.brand.praiseReplies) ?? ws.brand.praiseReplies,
           defaultHashtags: clean(b.brand.defaultHashtags) ?? ws.brand.defaultHashtags,
           ...(b.brand.spam
             ? {

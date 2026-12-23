@@ -1,4 +1,4 @@
-import type { ChannelRow } from "../db";
+import type { ChannelRow, SyncGap } from "../db";
 import { channelToken, graph } from "./graph";
 import type { IncomingComment, PageReply } from "./webhook";
 
@@ -12,7 +12,8 @@ import type { IncomingComment, PageReply } from "./webhook";
  */
 
 const RECENT_POSTS = 8; // posts checked on each run, newest first
-const PAGES_PER_POST = 3; // pages of comments read per post before stopping
+/** Pages of one post read in one go (2,000 comments); the rest becomes a gap. */
+const PAGES_PER_POST = 40;
 
 interface IgComment {
   id: string;
@@ -112,65 +113,72 @@ export function fbToEvents(ch: Pick<ChannelRow, "external_id">, postId: string, 
   return out;
 }
 
-async function instagramComments(ch: ChannelRow, since: number): Promise<IncomingComment[]> {
+/** One page of a post's comments, newest first. `next` is null once everything newer than `since` was read. */
+export async function fetchCommentPage(ch: ChannelRow, postId: string, after: string | null, since: number): Promise<{ events: IncomingComment[]; next: string | null }> {
   const token = channelToken(ch);
-  const media = await graph<Page<{ id: string; comments_count?: number }>>(`${ch.external_id}/media`, token, {
-    params: { limit: String(RECENT_POSTS), fields: "id,comments_count" },
-  });
-  const out: IncomingComment[] = [];
-  for (const m of media.data) {
-    if (!m.comments_count) continue;
-    let after: string | undefined;
-    for (let page = 0; page < PAGES_PER_POST; page++) {
-      const res = await graph<Page<IgComment>>(`${m.id}/comments`, token, {
-        params: {
-          limit: "50",
-          fields: "id,text,timestamp,username,from{id,username},replies{id,text,timestamp,username,from{id,username}}",
-          ...(after ? { after } : {}),
-        },
-      });
-      out.push(...igToEvents(ch, m.id, res.data, since));
-      // Newest first: once a page reaches older comments, the rest are older too.
-      const oldest = res.data.at(-1);
-      after = res.paging?.next ? res.paging.cursors?.after : undefined;
-      if (!after || !oldest || !newer(oldest.timestamp, since)) break;
-    }
+  const more = <T>(res: Page<T>, at: (c: T) => string) => {
+    const oldest = res.data.at(-1);
+    // Once a page reaches older comments, the rest are older too.
+    return oldest && newer(at(oldest), since) && res.paging?.next ? (res.paging.cursors?.after ?? null) : null;
+  };
+  if (ch.platform === "instagram") {
+    const res = await graph<Page<IgComment>>(`${postId}/comments`, token, {
+      params: {
+        limit: "50",
+        fields: "id,text,timestamp,username,from{id,username},replies{id,text,timestamp,username,from{id,username}}",
+        ...(after ? { after } : {}),
+      },
+    });
+    return { events: igToEvents(ch, postId, res.data, since), next: more(res, (c) => c.timestamp) };
   }
-  return out;
+  const res = await graph<Page<FbComment>>(`${postId}/comments`, token, {
+    params: {
+      limit: "50",
+      filter: "stream", // replies too, not only top comments
+      order: "reverse_chronological",
+      fields: "id,message,created_time,from{id,name},parent{id}",
+      ...(after ? { after } : {}),
+    },
+  });
+  return { events: fbToEvents(ch, postId, res.data, since), next: more(res, (c) => c.created_time) };
 }
 
-async function facebookComments(ch: ChannelRow, since: number): Promise<IncomingComment[]> {
-  const token = channelToken(ch);
-  const posts = await graph<Page<{ id: string }>>(`${ch.external_id}/posts`, token, {
-    params: { limit: String(RECENT_POSTS), fields: "id" },
+/** Posts checked for new comments, newest first. */
+async function recentPosts(ch: ChannelRow): Promise<string[]> {
+  const ig = ch.platform === "instagram";
+  const res = await graph<Page<{ id: string; comments_count?: number }>>(`${ch.external_id}/${ig ? "media" : "posts"}`, channelToken(ch), {
+    params: { limit: String(RECENT_POSTS), fields: ig ? "id,comments_count" : "id" },
   });
-  const out: IncomingComment[] = [];
-  for (const p of posts.data) {
-    let after: string | undefined;
-    for (let page = 0; page < PAGES_PER_POST; page++) {
-      const res = await graph<Page<FbComment>>(`${p.id}/comments`, token, {
-        params: {
-          limit: "50",
-          filter: "stream", // replies too, not only top comments
-          order: "reverse_chronological",
-          fields: "id,message,created_time,from{id,name},parent{id}",
-          ...(after ? { after } : {}),
-        },
-      });
-      out.push(...fbToEvents(ch, p.id, res.data, since));
-      const oldest = res.data.at(-1);
-      after = res.paging?.next ? res.paging.cursors?.after : undefined;
-      if (!after || !oldest || !newer(oldest.created_time, since)) break;
-    }
-  }
-  return out;
+  return res.data.filter((p) => !ig || p.comments_count).map((p) => p.id);
 }
 
-/** New comments on a channel's recent posts since `sinceIso`, oldest first. */
-export async function fetchNewComments(ch: ChannelRow, sinceIso: string): Promise<IncomingComment[]> {
+/**
+ * New comments on a channel's recent posts since `sinceIso`, oldest first. What didn't fit
+ * in the time or page limit comes back as gaps, to be read later: nothing is left out silently.
+ */
+export async function fetchNewComments(
+  ch: ChannelRow,
+  sinceIso: string,
+  deadline = Date.now() + 30_000,
+): Promise<{ comments: IncomingComment[]; gaps: SyncGap[] }> {
   const since = new Date(sinceIso).getTime();
-  const rows = ch.platform === "instagram" ? await instagramComments(ch, since) : await facebookComments(ch, since);
-  return rows.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  const comments: IncomingComment[] = [];
+  const gaps: SyncGap[] = [];
+  for (const post of await recentPosts(ch)) {
+    let after: string | null = null;
+    for (let page = 0; ; page++) {
+      if (page >= PAGES_PER_POST || Date.now() > deadline) {
+        gaps.push({ post, after, since: sinceIso });
+        break;
+      }
+      const res = await fetchCommentPage(ch, post, after, since);
+      comments.push(...res.events);
+      if (!res.next) break;
+      after = res.next;
+    }
+  }
+  comments.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  return { comments, gaps };
 }
 
 /**

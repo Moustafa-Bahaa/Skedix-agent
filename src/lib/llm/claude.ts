@@ -2,22 +2,22 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
-import { env } from "../env";
-import { AiRefusalError, type StructuredArgs, type StructuredResult } from "./types";
+import { llmConfig } from "@/config";
+import { AiRefusalError, type LlmProvider, type StructuredArgs, type StructuredResult } from "./types";
 
 let client: Anthropic | null = null;
 
 function claude(): Anthropic {
-  if (!client) client = new Anthropic({ apiKey: env().ANTHROPIC_API_KEY });
+  if (!client) client = new Anthropic({ apiKey: llmConfig().claude.apiKey });
   return client;
 }
 
 /** Writer model (Sonnet): structured outputs with server-side fallback on refusals. */
-export async function claudeWrite<S extends z.ZodType>(
+async function claudeWrite<S extends z.ZodType>(
   args: StructuredArgs<S>,
 ): Promise<StructuredResult<z.infer<S>>> {
   const res = await claude().beta.messages.parse({
-    model: env().CLAUDE_WRITER_MODEL,
+    model: llmConfig().claude.writerModel,
     max_tokens: args.maxTokens ?? 8000,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
@@ -32,11 +32,11 @@ export async function claudeWrite<S extends z.ZodType>(
 }
 
 /** Fast model (Haiku): no server-side fallback, so a refusal is surfaced to the caller. */
-export async function claudeFast<S extends z.ZodType>(
+async function claudeFast<S extends z.ZodType>(
   args: StructuredArgs<S>,
 ): Promise<StructuredResult<z.infer<S>>> {
   const res = await claude().messages.parse({
-    model: env().CLAUDE_FAST_MODEL,
+    model: llmConfig().claude.fastModel,
     max_tokens: args.maxTokens ?? 2000,
     cache_control: { type: "ephemeral" },
     system: args.system,
@@ -47,3 +47,5 @@ export async function claudeFast<S extends z.ZodType>(
   if (!res.parsed_output) throw new Error(`No structured output (stop_reason: ${res.stop_reason})`);
   return { data: res.parsed_output as z.infer<S>, model: res.model, usage: res.usage };
 }
+
+export const claudeProvider: LlmProvider = { write: claudeWrite, fast: claudeFast };

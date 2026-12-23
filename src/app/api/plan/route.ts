@@ -4,7 +4,7 @@ import { draftWeeklyPlan } from "@/lib/ai/weekly-plan";
 import { apiError, requireApi } from "@/lib/auth";
 import { brandOf } from "@/lib/brand";
 import { listChannels, saveWeeklyPlan } from "@/lib/db";
-import { getRecentPosts } from "@/lib/meta/graph";
+import { getRecentPosts } from "@/modules/integrations";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;

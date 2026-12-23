@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BrandProfileSchema } from "../src/lib/brand";
-import type { Classification } from "../src/lib/ai/comments";
+import type { Classification } from "../src/modules/conversations/classification";
 import { decide, violatesBrand } from "../src/lib/policy";
 
 const brand = BrandProfileSchema.parse({

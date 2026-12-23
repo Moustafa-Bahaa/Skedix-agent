@@ -1,5 +1,6 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { publicSupabase } from "@/config/public";
 
 /**
  * Paths anyone can open without signing in:
@@ -49,9 +50,8 @@ export async function proxy(req: NextRequest) {
   if (isPublicPath(req.nextUrl.pathname)) return NextResponse.next();
   if (!hasAuthCookie(req)) return deny(req);
 
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL ?? "";
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-  if (!url || !key) return new NextResponse("Supabase public settings are missing", { status: 500 });
+  const { url, key, ready } = publicSupabase();
+  if (!ready) return new NextResponse("Supabase public settings are missing", { status: 500 });
 
   let res = NextResponse.next({ request: req });
   const sb = createServerClient(url, key, {

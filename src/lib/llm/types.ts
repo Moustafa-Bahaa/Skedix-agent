@@ -1,12 +1,15 @@
 import type { z } from "zod";
+import { AppError } from "@/shared/errors";
+
+export type ProviderName = "claude" | "gemini";
 
 /** Raised when the model declines or the provider blocks the request. */
-export class AiRefusalError extends Error {
+export class AiRefusalError extends AppError {
   constructor(
-    public provider: "claude" | "gemini",
+    public provider: ProviderName,
     public category: string | null | undefined,
   ) {
-    super(`${provider} declined the request (category: ${category ?? "unknown"})`);
+    super(502, `${provider} declined the request (category: ${category ?? "unknown"})`);
   }
 }
 
@@ -27,4 +30,12 @@ export interface StructuredArgs<S extends z.ZodType> {
   schema: S;
   maxTokens?: number;
   effort?: "low" | "medium" | "high";
+}
+
+/** What a model provider must do. Both calls return data that already fits the schema, or throw. */
+export interface LlmProvider {
+  /** Writer model: captions, weekly plan, technical replies, reports. */
+  write<S extends z.ZodType>(args: StructuredArgs<S>): Promise<StructuredResult<z.infer<S>>>;
+  /** Fast model: high-volume comment classification and short replies. */
+  fast<S extends z.ZodType>(args: StructuredArgs<S>): Promise<StructuredResult<z.infer<S>>>;
 }

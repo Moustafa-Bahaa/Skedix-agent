@@ -1,10 +1,11 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { tokenEncryptionKey } from "@/config";
 import { requireApi } from "@/lib/auth";
 import { encryptSecret } from "@/lib/crypto";
 import { upsertChannel } from "@/lib/db";
-import { env } from "@/lib/env";
 import { subscribePage } from "@/lib/meta/graph";
 import { exchangeCode, listManagedPages, OAUTH_COOKIE } from "@/lib/meta/oauth";
+import { publicError } from "@/shared/errors";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest) {
     const pages = await listManagedPages(userToken);
     if (!pages.length) return back({ error: "مفيش صفحات اختارتها، أو الصلاحيات ناقصة" });
 
-    const key = env().TOKEN_ENCRYPTION_KEY;
+    const key = tokenEncryptionKey();
     let connected = 0;
     const problems: string[] = [];
     for (const page of pages) {
@@ -65,11 +66,11 @@ export async function GET(req: NextRequest) {
           connected++;
         }
       } catch (err) {
-        problems.push(`${page.name}: ${(err as Error).message}`);
+        problems.push(`${page.name}: ${publicError(err, "connect").message}`);
       }
     }
     return back(problems.length ? { connected: String(connected), error: problems.join(" | ").slice(0, 400) } : { connected: String(connected) });
   } catch (err) {
-    return back({ error: (err as Error).message.slice(0, 300) });
+    return back({ error: publicError(err, "connect").message.slice(0, 300) });
   }
 }

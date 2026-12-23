@@ -1,26 +1,19 @@
 import type { z } from "zod";
-import { env } from "../env";
-import { claudeFast, claudeWrite } from "./claude";
-import { geminiFast, geminiWrite } from "./gemini";
-import type { StructuredArgs, StructuredResult } from "./types";
+import { llmConfig } from "@/config";
+import { claudeProvider } from "./claude";
+import { geminiProvider } from "./gemini";
+import type { LlmProvider, ProviderName, StructuredArgs } from "./types";
 
 export { AiRefusalError, type StructuredResult } from "./types";
 
 /**
  * One switch for the AI provider: AI_PROVIDER=gemini (default, free tier for testing)
- * or AI_PROVIDER=claude. Callers never import a provider directly.
+ * or AI_PROVIDER=claude. Callers never import a provider directly. A new provider is a
+ * file with an LlmProvider, a line here, and its section in config.
  */
+const providers: Record<ProviderName, LlmProvider> = { claude: claudeProvider, gemini: geminiProvider };
 
-/** Writer model: captions, weekly plan, technical replies, reports. */
-export function writeStructured<S extends z.ZodType>(
-  args: StructuredArgs<S>,
-): Promise<StructuredResult<z.infer<S>>> {
-  return env().AI_PROVIDER === "claude" ? claudeWrite(args) : geminiWrite(args);
-}
+const provider = () => providers[llmConfig().provider];
 
-/** Fast model: high-volume comment classification and short replies. */
-export function fastStructured<S extends z.ZodType>(
-  args: StructuredArgs<S>,
-): Promise<StructuredResult<z.infer<S>>> {
-  return env().AI_PROVIDER === "claude" ? claudeFast(args) : geminiFast(args);
-}
+export const writeStructured = <S extends z.ZodType>(args: StructuredArgs<S>) => provider().write(args);
+export const fastStructured = <S extends z.ZodType>(args: StructuredArgs<S>) => provider().fast(args);

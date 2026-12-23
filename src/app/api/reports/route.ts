@@ -1,6 +1,6 @@
 import { after, NextResponse } from "next/server";
-import { generateWeeklyReport } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
+import { generateWeeklyReport } from "@/modules/analytics/weekly-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

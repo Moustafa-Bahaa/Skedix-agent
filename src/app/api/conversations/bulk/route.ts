@@ -1,9 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
-import { CommentGoneError, markSpam, sendOwnerReply, setConversationDone } from "@/lib/agent";
 import { apiError, requireApi } from "@/lib/auth";
-import { getConversation } from "@/lib/db";
-import { personalize } from "@/app/(app)/inbox/labels";
+import { findConversation } from "@/lib/db";
+import { CommentGoneError, markSpam, sendOwnerReply, setConversationDone } from "@/modules/approvals/owner-actions";
+import { personalizeReply } from "@/modules/conversations/rules";
+import { publicError } from "@/shared/errors";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -42,8 +43,8 @@ export async function POST(req: NextRequest) {
         else if (b.action === "spam") await markSpam(ws, id);
         else {
           if (done.length || failed.length) await sleep(GAP_MS);
-          const conv = await getConversation(id);
-          await sendOwnerReply(ws, id, personalize(b.text, conv.contact_name), undefined, user.id);
+          const conv = await findConversation(ws.id, id);
+          await sendOwnerReply(ws, id, personalizeReply(b.text, conv?.contact_name ?? null), undefined, user.id);
         }
         done.push(id);
       } catch (err) {
@@ -51,7 +52,7 @@ export async function POST(req: NextRequest) {
           gone.push(id);
           continue;
         }
-        failed.push({ id, error: err instanceof Error ? err.message : String(err) });
+        failed.push({ id, error: publicError(err, "bulk").message });
       }
     }
     return NextResponse.json({ done, failed, left, gone });

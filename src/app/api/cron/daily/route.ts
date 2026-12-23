@@ -1,8 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { recoverInterrupted, retryFailed, runWeeklyReportIfDue } from "@/lib/agent";
+import { scheduleConfig } from "@/config";
+import { recoverInterrupted, retryFailed } from "@/lib/agent";
 import { isCronAuthorized } from "@/lib/cron-auth";
 import { listAllWorkspaces } from "@/lib/db";
-import { env } from "@/lib/env";
+import { runWeeklyReportIfDue } from "@/modules/analytics/weekly-report";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -15,7 +16,7 @@ export const maxDuration = 300;
  * 3. writes the weekly report when it is due (Saturday 10:00 Cairo by default).
  */
 export async function GET(req: NextRequest) {
-  if (!isCronAuthorized(req.headers.get("authorization"), env().CRON_SECRET)) {
+  if (!isCronAuthorized(req.headers.get("authorization"), scheduleConfig().cronSecret)) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
   const out: Record<string, unknown> = {};

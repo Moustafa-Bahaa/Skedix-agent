@@ -1,24 +1,20 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { canReplyPrivately, UNRESOLVED } from "@/lib/outbound";
 import { requirePage } from "@/lib/auth";
 import {
   getChannel,
-  getConversation,
+  findConversation,
   listChannels,
   listConversations,
   countBacklog,
   countBuckets,
-  inboxOverview,
-  isStuck,
   openAction,
   listMessages,
   pendingDraft,
-  WAITING,
-  type Bucket,
-  type ConversationRow,
-  type Platform,
 } from "@/lib/db";
+import { inboxOverview } from "@/modules/analytics/overview";
+import { canReplyPrivately, isStuck, REASON, WAITING, type Bucket } from "@/modules/conversations/rules";
+import type { ConversationRow, Platform } from "@/shared/types";
 import AutoRefresh from "./AutoRefresh";
 import ConversationList, { type ListItem } from "./ConversationList";
 import Overview from "./Overview";
@@ -63,20 +59,20 @@ function tagFor(c: ConversationRow): { cls: string; label: string } {
       return { cls: "error", label: "فيه مشكلة" };
     case "pending_approval":
     case "needs_owner":
-      if (r === UNRESOLVED) return { cls: "error", label: "الرد وصل؟" };
+      if (r === REASON.sendUnknown) return { cls: "error", label: "الرد وصل؟" };
       if (r.startsWith("might be spam")) return { cls: "spam", label: "ممكن سبام" };
       return c.category ? { cls: c.category, label: CATEGORY[c.category] ?? c.category } : { cls: "", label: "محتاجة ردك" };
     case "new":
       if (isStuck(c)) return { cls: "error", label: "اتقطعت" };
-      if (r === "auto: waiting for business suite") return { cls: "auto", label: "مستني Meta" };
-      if (r === "backlog" || r.startsWith("auto: working since")) return { cls: "auto", label: "في الطابور" };
+      if (r === REASON.waitingAutomation) return { cls: "auto", label: "مستني Meta" };
+      if (r === REASON.backlog || r.startsWith(REASON.working)) return { cls: "auto", label: "في الطابور" };
       return { cls: "auto", label: "بيتقري" };
     case "auto_replied":
-      return { cls: "done", label: r.startsWith("auto: quick reply") ? "رد سريع" : "رد المساعد" };
+      return { cls: "done", label: r.startsWith(REASON.quickReply) ? "رد سريع" : "رد المساعد" };
     case "replied":
       return { cls: "done", label: r === "answered on the platform" ? "اترد من المنصة" : "ردك" };
     case "done":
-      return { cls: "closed", label: r === "auto: no words to answer" ? "من غير كلام" : "خلصت" };
+      return { cls: "closed", label: r === REASON.noWords ? "من غير كلام" : "خلصت" };
     case "ignored":
       if (r.startsWith("spam") || r === "hidden as spam by owner") return { cls: "closed", label: "سبام" };
       if (r === "comment deleted on the platform") return { cls: "closed", label: "اتمسح" };
@@ -109,8 +105,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   };
   if (sp.c) {
     try {
-      const conv = await getConversation(sp.c);
-      if (conv.workspace_id === ws.id) {
+      const conv = await findConversation(ws.id, sp.c);
+      if (conv) {
         const [messages, draft, channel, action] = await Promise.all([
           listMessages(conv.id),
           pendingDraft(conv.id),

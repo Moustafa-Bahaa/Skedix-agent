@@ -1,41 +1,34 @@
 import { createHmac } from "node:crypto";
+import { metaConfig, tokenEncryptionKey } from "@/config";
+import { PlatformError } from "@/shared/errors";
+import type { ChannelRow, PostMetrics } from "@/shared/types";
 import { decryptSecret } from "../crypto";
-import type { ChannelRow, Platform } from "../db";
-import { env } from "../env";
 
 /**
  * Graph API client. Every call runs with the Page token of one channel
  * (an Instagram account uses the token of the Facebook Page it is linked to).
  */
 
-export interface PostMetrics {
-  id: string;
-  platform: Platform;
-  text: string;
-  createdAt: string;
-  likes: number;
-  comments: number;
-  shares: number | null;
-  permalink: string | null;
-}
-
-export class GraphError extends Error {
+/** Meta answered with an error. */
+export class GraphError extends PlatformError {
   constructor(
     message: string,
-    public status: number,
+    public httpStatus: number,
     public code?: number,
   ) {
-    super(message);
+    super(message, {
+      // Server errors and codes 1 and 2 ("unknown error", "service unavailable") prove nothing.
+      certainlyNotSent: httpStatus < 500 && code !== 1 && code !== 2,
+      gone: /does not exist|cannot be loaded/i.test(message),
+      refused: code === 100,
+    });
   }
 }
 
 /** The request got no usable answer: Meta may or may not have acted on it. */
-export class GraphNetworkError extends Error {
-  constructor(
-    message: string,
-    public neverSent = false,
-  ) {
-    super(message);
+export class GraphNetworkError extends PlatformError {
+  constructor(message: string, neverSent = false) {
+    super(message, { certainlyNotSent: neverSent });
   }
 }
 
@@ -52,23 +45,13 @@ async function call(url: URL, init: RequestInit): Promise<Response> {
   }
 }
 
-/**
- * True when a failed send certainly posted nothing. Server errors, codes 1 and 2
- * ("unknown error", "service unavailable") and dropped connections prove nothing.
- */
-export function certainlyNotSent(err: unknown): boolean {
-  if (err instanceof GraphNetworkError) return err.neverSent;
-  if (err instanceof GraphError) return err.status < 500 && err.code !== 1 && err.code !== 2;
-  return true; // our own checks, before any request
-}
-
 function appSecretProof(token: string) {
-  return createHmac("sha256", env().META_APP_SECRET).update(token).digest("hex");
+  return createHmac("sha256", metaConfig().appSecret).update(token).digest("hex");
 }
 
 export function channelToken(ch: Pick<ChannelRow, "access_token" | "name">): string {
-  if (!ch.access_token) throw new Error(`${ch.name} has no access token: connect it again in Settings`);
-  return decryptSecret(ch.access_token, env().TOKEN_ENCRYPTION_KEY);
+  if (!ch.access_token) throw new PlatformError(`${ch.name} محتاجة تتربط تاني من الإعدادات`);
+  return decryptSecret(ch.access_token, tokenEncryptionKey());
 }
 
 export async function graph<T>(
@@ -76,8 +59,7 @@ export async function graph<T>(
   token: string,
   opts: { method?: "GET" | "POST" | "DELETE"; params?: Record<string, string>; json?: object } = {},
 ): Promise<T> {
-  const e = env();
-  const url = new URL(`https://graph.facebook.com/${e.META_GRAPH_VERSION}/${path.replace(/^\//, "")}`);
+  const url = new URL(`https://graph.facebook.com/${metaConfig().graphVersion}/${path.replace(/^\//, "")}`);
   const auth = { access_token: token, appsecret_proof: appSecretProof(token) };
   const method = opts.method ?? "GET";
 
@@ -165,19 +147,9 @@ async function instagramMedia(ch: ChannelRow, sinceDays: number): Promise<PostMe
     }));
 }
 
-/** Recent posts on all of a workspace's channels. A channel that fails is skipped and logged. */
-export async function getRecentPosts(channels: ChannelRow[], sinceDays = 7): Promise<PostMetrics[]> {
-  const active = channels.filter((c) => c.status === "active");
-  const results = await Promise.allSettled(
-    active.map((c) => (c.platform === "facebook" ? facebookPosts(c, sinceDays) : instagramMedia(c, sinceDays))),
-  );
-  const out: PostMetrics[] = [];
-  results.forEach((r, i) => {
-    if (r.status === "fulfilled") out.push(...r.value);
-    else console.error(`[graph] posts for ${active[i].name} failed:`, r.reason);
-  });
-  return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-}
+/** The channel's own posts from the last `sinceDays` days, with their numbers. */
+export const channelPosts = (ch: ChannelRow, sinceDays: number) =>
+  ch.platform === "facebook" ? facebookPosts(ch, sinceDays) : instagramMedia(ch, sinceDays);
 
 /** Text of the post a comment belongs to, for context. Best effort. */
 export async function getPostText(ch: ChannelRow, postId: string): Promise<string | null> {
@@ -212,7 +184,7 @@ export async function replyToComment(ch: ChannelRow, commentId: string, message:
 
 /**
  * Sends a private message. Meta allows a normal reply only within 24 hours of
- * the person's last message; callers check that window first (see inbox.ts).
+ * the person's last message; outbound.ts checks that window first.
  */
 export async function sendPrivateMessage(ch: ChannelRow, recipientId: string, text: string): Promise<{ id: string }> {
   const res = await graph<{ message_id: string }>(`${ch.page_id}/messages`, channelToken(ch), {

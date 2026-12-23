@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { metaConfig } from "@/config";
 import { apiError, requireApi } from "@/lib/auth";
 import { randomCode } from "@/lib/crypto";
-import { env } from "@/lib/env";
 import { loginUrl, OAUTH_COOKIE } from "@/lib/meta/oauth";
 
 export const runtime = "nodejs";
@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export async function GET(req: NextRequest) {
   try {
     const { ws } = await requireApi({ admin: true });
-    if (!env().META_APP_ID) return NextResponse.json({ error: "META_APP_ID is not set" }, { status: 500 });
+    if (!metaConfig().appId) return NextResponse.json({ error: "META_APP_ID is not set" }, { status: 500 });
     const state = randomCode();
     const redirectUri = `${req.nextUrl.origin}/api/channels/callback`;
     const res = NextResponse.redirect(loginUrl(redirectUri, state));

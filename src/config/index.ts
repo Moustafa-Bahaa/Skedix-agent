@@ -5,6 +5,8 @@ import { z } from "zod";
  * Values are validated lazily so that `next build` works without secrets.
  * Page tokens and brand settings no longer live here: each workspace keeps
  * its own in the database.
+ *
+ * Each part of the app reads only its own section below; the full list stays private here.
  */
 const EnvSchema = z.object({
   // AI provider: "gemini" (free tier, for testing) or "claude"
@@ -64,11 +66,11 @@ const EnvSchema = z.object({
   }
 });
 
-export type Env = z.infer<typeof EnvSchema>;
+type Env = z.infer<typeof EnvSchema>;
 
 let cached: Env | null = null;
 
-export function env(): Env {
+function env(): Env {
   if (cached) return cached;
   const parsed = EnvSchema.safeParse(process.env);
   if (!parsed.success) {
@@ -79,9 +81,41 @@ export function env(): Env {
   return cached;
 }
 
-/** Public values the browser and the auth proxy need. Never secrets. */
-export function publicSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL ?? process.env.SUPABASE_URL ?? "";
-  const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
-  return { url, key, ready: Boolean(url && key) };
+export function databaseConfig() {
+  const e = env();
+  return { url: e.SUPABASE_URL, serviceRoleKey: e.SUPABASE_SERVICE_ROLE_KEY };
 }
+
+export function llmConfig() {
+  const e = env();
+  return {
+    provider: e.AI_PROVIDER,
+    gemini: { apiKey: e.GEMINI_API_KEY, writerModel: e.GEMINI_WRITER_MODEL, fastModel: e.GEMINI_FAST_MODEL },
+    claude: { apiKey: e.ANTHROPIC_API_KEY, writerModel: e.CLAUDE_WRITER_MODEL, fastModel: e.CLAUDE_FAST_MODEL },
+  };
+}
+
+export function metaConfig() {
+  const e = env();
+  return {
+    appId: e.META_APP_ID,
+    appSecret: e.META_APP_SECRET,
+    webhookVerifyToken: e.META_WEBHOOK_VERIFY_TOKEN,
+    graphVersion: e.META_GRAPH_VERSION,
+    loginConfigId: e.META_LOGIN_CONFIG_ID,
+    loginScopes: e.META_LOGIN_SCOPES,
+  };
+}
+
+export function telegramConfig() {
+  const e = env();
+  return { botToken: e.TELEGRAM_BOT_TOKEN, botUsername: e.TELEGRAM_BOT_USERNAME, webhookSecret: e.TELEGRAM_WEBHOOK_SECRET };
+}
+
+export function scheduleConfig() {
+  const e = env();
+  return { cronSecret: e.CRON_SECRET, reportCron: e.REPORT_CRON, reportTimezone: e.REPORT_TIMEZONE };
+}
+
+/** Encrypts and decrypts the page tokens in the database (see lib/crypto.ts). */
+export const tokenEncryptionKey = () => env().TOKEN_ENCRYPTION_KEY;

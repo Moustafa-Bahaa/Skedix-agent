@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ATTACHMENT_TEXT, parseWebhook, verifySignature, type IncomingComment, type IncomingMessage } from "../src/lib/meta/webhook";
+import { ATTACHMENT_TEXT, parseWebhook, verifySignature } from "../src/lib/meta/webhook";
+import type { IncomingComment, IncomingMessage } from "../src/shared/types";
 
 describe("verifySignature", () => {
   const body = '{"a":1}';

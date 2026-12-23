@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { REASON } from "@/modules/conversations/rules";
 import { CATEGORY, clockTime, initialOf } from "./labels";
 
 interface Props {
@@ -93,11 +94,11 @@ export default function Thread({ backHref, conv, messages, draft, unknownSend }:
         ? `اترد عليه من ${PLATFORM[conv.platform]} نفسه، فاتقفل هنا لوحده.`
         : reason === "comment deleted on the platform"
           ? "صاحب الكومنت مسحه، فاتقفل."
-          : reason === "auto: waiting for business suite"
+          : reason === REASON.waitingAutomation
             ? "الكومنت فيه كلمة من كلمات أوتوميشن Business Suite، فبنستنى رده. لو مردش في خلال دقايق، Skedix هيرد."
-            : reason.startsWith("auto: no words")
+            : reason === REASON.noWords
               ? "اتقفل لوحده: الكومنت مفيهوش كلام يترد عليه."
-              : reason.startsWith("auto: handled")
+              : reason === REASON.otherAutomation
                 ? "اتقفل لوحده: الأوتوميشن التاني بيرد على الكلمة دي."
                 : conv.status === "ignored"
                   ? "المساعد اعتبره سبام ومش محتاج رد."

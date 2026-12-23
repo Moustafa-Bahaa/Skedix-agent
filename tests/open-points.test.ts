@@ -4,8 +4,9 @@ import { minutesAgo, newWorld, world } from "./helpers/world";
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
 import { handleEvent, recoverInterrupted } from "../src/lib/agent";
-import { claimAction, countBuckets, inboxOverview } from "../src/lib/db";
-import type { IncomingComment } from "../src/lib/meta/webhook";
+import { claimAction, countBuckets } from "../src/lib/db";
+import { inboxOverview } from "../src/modules/analytics/overview";
+import type { IncomingComment } from "../src/shared/types";
 
 const comment = (id: string, o: Partial<IncomingComment> = {}): IncomingComment => ({
   type: "comment", platform: "instagram", accountId: "ACC", externalId: id, postId: "POST1", parentId: null, authorId: "U1", authorName: "ali", text: "جامد", createdAt: new Date().toISOString(), ...o,

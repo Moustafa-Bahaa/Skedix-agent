@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { Platform } from "../db";
+import type { IncomingEvent, Platform } from "@/shared/types";
 
 /** Verifies X-Hub-Signature-256 against the raw request body. */
 export function verifySignature(rawBody: string, header: string | null, appSecret: string): boolean {
@@ -9,45 +9,6 @@ export function verifySignature(rawBody: string, header: string | null, appSecre
   if (given.length !== expected.length) return false;
   return timingSafeEqual(Buffer.from(given, "hex"), Buffer.from(expected, "hex"));
 }
-
-export interface IncomingComment {
-  type: "comment";
-  platform: Platform;
-  accountId: string; // the Page id or Instagram account id that received it
-  externalId: string; // comment id
-  postId: string;
-  parentId: string | null; // the top comment this one answers, if any
-  authorId: string | null;
-  authorName: string | null;
-  text: string;
-  createdAt: string;
-  /**
-   * Replies the account itself already wrote in this thread after this comment
-   * (from the Meta apps or a Business Suite automation). Filled by the sync only.
-   */
-  pageReplies?: PageReply[];
-}
-
-export interface PageReply {
-  id: string;
-  text: string;
-  createdAt: string;
-}
-
-export interface IncomingMessage {
-  type: "message";
-  platform: Platform;
-  accountId: string;
-  /** The other person (sender of an inbound message, recipient of an echo). */
-  contactId: string;
-  messageId: string;
-  text: string;
-  /** True when the Page itself sent it (from Skedix, or from the Meta apps). */
-  fromPage: boolean;
-  createdAt: string;
-}
-
-export type IncomingEvent = IncomingComment | IncomingMessage;
 
 interface Change {
   field?: string;

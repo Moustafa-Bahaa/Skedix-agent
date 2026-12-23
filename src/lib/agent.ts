@@ -1,13 +1,15 @@
+import type { Classification } from "@/modules/conversations/classification";
+import { CATEGORY_LABEL, personalizeReply, REASON, settledByOwner } from "@/modules/conversations/rules";
+import { platformOf } from "@/modules/integrations";
+import { isGone } from "@/shared/errors";
+import type { ChannelRow, ConversationRow, IncomingComment, IncomingEvent, IncomingMessage, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
+import { classifyComment, draftReply, type CommentInput } from "./ai/comments";
 import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
-import { classifyComment, draftReply, type Classification, type CommentInput } from "./ai/comments";
-import { writeWeeklyReport } from "./ai/report";
 import {
-  conversationStatsSince,
   countAutoRepliesSince,
   findChannel,
   getChannel,
   getConversation,
-  getDraft,
   getOrCreateConversation,
   getWorkspace,
   insertDraft,
@@ -19,61 +21,25 @@ import {
   claimConversation,
   claimMessage,
   claimStatus,
+  dropPendingDraft,
   listClaimed,
   requeueUndecided,
   listChannels,
   listEditedReplies,
   listErroredConversationsSince,
   listMessages,
-  listReports,
-  logAction,
   ownerRepliedSince,
-  pendingDraft,
   recordInbound,
   releaseMessage,
-  saveReport,
   updateConversation,
   updateDraft,
-  type ChannelRow,
-  type ConversationRow,
-  type MessageRow,
-  type WorkspaceRow,
 } from "./db";
-import { env } from "./env";
 import { findLinks, restrictedLink } from "./links";
-import { getPostText, getRecentPosts, getSenderName, hideComment } from "./meta/graph";
-import type { IncomingComment, IncomingEvent, IncomingMessage, PageReply } from "./meta/webhook";
-import {
-  autoKey,
-  blockedByEarlierSend,
-  draftKey,
-  recoverSends,
-  resolveUnknown,
-  SEND_LEASE_MS,
-  SendConflictError,
-  sendOnce,
-  settleFromPlatform,
-  textKey,
-  UnknownSendError,
-  type Resolution,
-} from "./outbound";
+import { autoKey, blockedByEarlierSend, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
 import { decide, verifiedAnswer, violatesBrand } from "./policy";
-import { isReportDue } from "./schedule";
 import { sendTelegram } from "./telegram";
 
 const DAY_MS = 86400_000;
-
-export { canReplyPrivately } from "./outbound";
-
-const CATEGORY_AR: Record<string, string> = {
-  complaint: "شكوى",
-  job_request: "طلب شغل",
-  question: "سؤال",
-  faq: "سؤال متكرر",
-  praise: "مدح",
-  spam: "سبام",
-  other: "حاجة تانية",
-};
 
 /** An event that is safely in the database, ready to be worked on. */
 export type StoredEvent =
@@ -135,30 +101,22 @@ export async function handleEvent(ev: IncomingEvent) {
   return processEvent(await storeEvent(ev));
 }
 
-/** Marks a conversation that waits in the backlog queue (old comments imported in bulk). */
-export const BACKLOG = "backlog";
-/** Prefix of a queued comment a run is answering right now; the claim time follows it. */
-export const WORKING = "auto: working since ";
-
 /**
  * Puts back in the queue comments a crashed run claimed more than 5 minutes ago, and
  * comments and messages left "new" with no decision (the run was cut off) for 5 minutes.
  */
 export async function recoverClaims(channelId: string) {
-  await requeueUndecided(channelId, BACKLOG, new Date(Date.now() - 5 * 60_000).toISOString());
-  const stuck = await listClaimed(channelId, WORKING);
+  await requeueUndecided(channelId, REASON.backlog, new Date(Date.now() - 5 * 60_000).toISOString());
+  const stuck = await listClaimed(channelId, REASON.working);
   const old = Date.now() - 5 * 60_000;
   let n = 0;
   for (const c of stuck) {
-    const at = Date.parse((c.decision_reason ?? "").slice(WORKING.length));
+    const at = Date.parse((c.decision_reason ?? "").slice(REASON.working.length));
     if (!Number.isNaN(at) && at > old) continue;
-    if (await claimConversation(c.id, c.decision_reason ?? "", BACKLOG)) n++;
+    if (await claimConversation(c.id, c.decision_reason ?? "", REASON.backlog)) n++;
   }
   return n;
 }
-
-/** Marks a comment waiting for a Business Suite automation to answer it. */
-export const WAITING_AUTOMATION = "auto: waiting for business suite";
 
 /** Quick replies, then the no-words rule. Returns null when the agent should handle it. */
 async function handleFixedRules(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, brand: BrandProfile) {
@@ -170,7 +128,7 @@ async function handleFixedRules(ws: WorkspaceRow, channel: ChannelRow, conv: Con
   const rule = matchQuickReply(msg.text, brand.quickReplies);
   if (rule) return sendQuickReply(ws, channel, conv, msg, rule, brand);
   if (isWordless(msg.text, brand.skip)) {
-    await updateConversation(conv.id, { status: "done", decision_reason: "auto: no words to answer" });
+    await updateConversation(conv.id, { status: "done", decision_reason: REASON.noWords });
     return { status: "skipped" as const, reason: "no words to answer" };
   }
   return null;
@@ -183,7 +141,7 @@ async function handleFixedRules(ws: WorkspaceRow, channel: ChannelRow, conv: Con
  */
 export async function releaseWaiting(ws: WorkspaceRow, channel: ChannelRow) {
   const minutes = brandOf(ws).skip.waitMinutes;
-  return releaseWaitingConversations(channel.id, WAITING_AUTOMATION, BACKLOG, new Date(Date.now() - minutes * 60_000).toISOString());
+  return releaseWaitingConversations(channel.id, REASON.waitingAutomation, REASON.backlog, new Date(Date.now() - minutes * 60_000).toISOString());
 }
 
 /**
@@ -191,7 +149,7 @@ export async function releaseWaiting(ws: WorkspaceRow, channel: ChannelRow) {
  * through these a few at a time (processBacklog), so hundreds of comments don't
  * turn into hundreds of AI calls or replies in one go. Returns false if it was known.
  */
-export async function queueComment(ws: WorkspaceRow, channel: ChannelRow, ev: IncomingComment, reason: string = BACKLOG): Promise<boolean> {
+export async function queueComment(ws: WorkspaceRow, channel: ChannelRow, ev: IncomingComment, reason: string = REASON.backlog): Promise<boolean> {
   const conv = await getOrCreateConversation({
     workspace_id: ws.id,
     channel_id: channel.id,
@@ -245,8 +203,8 @@ export async function processBacklog(
     if (rule && quickLeft <= 0) continue; // waits for next hour's allowance
     if (!rule && !wordless && ai >= maxAi) continue;
     // Claim it, so two overlapping runs never answer the same comment twice.
-    if (!(await claimConversation(conv.id, BACKLOG, `${WORKING}${new Date().toISOString()}`))) continue;
-    conv.decision_reason = BACKLOG;
+    if (!(await claimConversation(conv.id, REASON.backlog, `${REASON.working}${new Date().toISOString()}`))) continue;
+    conv.decision_reason = REASON.backlog;
     if (rule) {
       const r = await sendQuickReply(ws, channel, conv, msg, rule, brand);
       if (r.status === "auto_replied") {
@@ -257,7 +215,7 @@ export async function processBacklog(
       continue;
     }
     if (wordless) {
-      await updateConversation(conv.id, { status: "done", decision_reason: "auto: no words to answer" });
+      await updateConversation(conv.id, { status: "done", decision_reason: REASON.noWords });
       closed++;
       continue;
     }
@@ -300,13 +258,12 @@ export async function markAnsweredOnPlatform(ws: WorkspaceRow, channel: ChannelR
     });
   }
   await settleFromPlatform(ws, channel, conv.id, sorted);
-  const draft = await pendingDraft(conv.id);
-  if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
+  await dropPendingDraft(conv.id);
   const last = sorted.at(-1)!;
   await updateConversation(conv.id, {
     status: "replied",
     error: null,
-    decision_reason: "answered on the platform",
+    decision_reason: REASON.answeredOnPlatform,
     last_message_at: last.createdAt,
     last_message_text: last.text,
   });
@@ -317,13 +274,12 @@ async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: Conver
     // A reply we weren't sure about may be this very one.
     if (await settleFromPlatform(ws, channel, conv.id, [{ id: ev.messageId, text: ev.text }])) return { status: "echo" as const };
     // The owner answered from Facebook or Instagram directly: nothing left to do here.
-    const draft = await pendingDraft(conv.id);
-    if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
+    await dropPendingDraft(conv.id);
     await updateConversation(conv.id, { last_message_at: ev.createdAt, last_message_text: ev.text, status: "replied" });
     return { status: "echo" as const };
   }
   if (!conv.contact_name) {
-    const name = await getSenderName(channel, ev.contactId);
+    const name = await platformOf(channel).senderName(channel, ev.contactId);
     if (name) {
       await updateConversation(conv.id, { contact_name: name });
       conv.contact_name = name;
@@ -357,9 +313,6 @@ export async function processConversation(
   }
 }
 
-const CLOSED_BY_OWNER = ["handled by owner", "spam by owner", "hidden as spam by owner"];
-const settledByOwner = (c: ConversationRow) => c.status === "replied" || CLOSED_BY_OWNER.includes(c.decision_reason ?? "");
-
 /** Tells whether the owner answered (here or in the Meta apps) or closed the conversation since this call. */
 function ownerWatch(start: ConversationRow): () => Promise<boolean> {
   const since = new Date().toISOString();
@@ -391,8 +344,8 @@ async function runAgent(
   const brand = brandOf(ws);
   if (conv.kind === "comment" && !draftOnly) {
     // A Business Suite automation answers these: give it time first (see releaseWaiting).
-    if (conv.decision_reason !== BACKLOG && matchesAutomation(msg.text, brand.skip.keywords)) {
-      await updateConversation(conv.id, { status: "new", decision_reason: WAITING_AUTOMATION });
+    if (conv.decision_reason !== REASON.backlog && matchesAutomation(msg.text, brand.skip.keywords)) {
+      await updateConversation(conv.id, { status: "new", decision_reason: REASON.waitingAutomation });
       return { status: "waiting_automation" as const };
     }
     const handled = await handleFixedRules(ws, channel, conv, msg, brand);
@@ -401,7 +354,7 @@ async function runAgent(
   try {
     let postText = conv.post_text;
     if (conv.kind === "comment" && !postText && conv.post_id) {
-      postText = await getPostText(channel, conv.post_id);
+      postText = await platformOf(channel).postText(channel, conv.post_id);
       if (postText) await updateConversation(conv.id, { post_text: postText });
     }
     const history =
@@ -496,7 +449,7 @@ async function alertOwner(ws: WorkspaceRow, channel: ChannelRow, conv: Conversat
   if (!ws.telegram_chat_id) return;
   const where = conv.kind === "message" ? `رسالة خاصة على ${channel.name}` : `كومنت على ${channel.name}`;
   const text = [
-    `${CATEGORY_AR[category] ?? "محتاج ردك"} من ${conv.contact_name ?? "حد"}`,
+    `${CATEGORY_LABEL[category] ?? "محتاج ردك"} من ${conv.contact_name ?? "حد"}`,
     where,
     "",
     msg.text.slice(0, 700),
@@ -536,7 +489,7 @@ async function sendQuickReply(
   const sentLastHour = await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString(), "quick_reply");
   if (sentLastHour >= brand.quickReplyMaxPerHour) {
     // Over the hourly limit: queue it; the sync sends it when the allowance frees up.
-    await updateConversation(conv.id, { status: "new", decision_reason: BACKLOG });
+    await updateConversation(conv.id, { status: "new", decision_reason: REASON.backlog });
     return { status: "queued" as const, reason: "quick reply limit" };
   }
   try {
@@ -549,8 +502,8 @@ async function sendQuickReply(
     await updateConversation(conv.id, { status: "pending_approval", error: null, decision_reason: `held: ${out.status === "busy" ? "another reply is unsettled" : "already answered automatically"}` });
     return { status: "pending_approval" as const, rule: rule.id };
   } catch (err) {
-    if (isGoneError(err)) {
-      await updateConversation(conv.id, { status: "ignored", decision_reason: "comment deleted on the platform" });
+    if (isGone(err)) {
+      await updateConversation(conv.id, { status: "ignored", decision_reason: REASON.deletedOnPlatform });
       return { status: "ignored" as const };
     }
     await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
@@ -585,118 +538,6 @@ export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadlin
   }
   const left = Math.max(0, convs.length - checked);
   return { sent, left };
-}
-
-/** "{name}" becomes the person's name (or nothing), so repeated replies differ. */
-export function personalizeReply(text: string, name: string | null) {
-  return text.replace(/\{name\}/g, name ?? "").replace(/[ \t]{2,}/g, " ").replace(/\s+([،,.!؟?])/g, "$1").trim();
-}
-
-// ---------- Owner actions (called from the inbox) ----------
-
-/** The comment was deleted (or hidden) on the platform, so it can't be answered any more. */
-export class CommentGoneError extends Error {
-  constructor() {
-    super("الكومنت ده اتمسح من على المنصة، فاتقفل هنا");
-  }
-}
-
-export function isGoneError(err: unknown) {
-  const m = err instanceof Error ? err.message : String(err);
-  return /does not exist|cannot be loaded due to missing permissions/i.test(m);
-}
-
-/** Sends the owner's reply (an approved draft, edited or not, or their own text). */
-export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, text: string, draftId?: string, actor: string | null = null) {
-  const conv = await getConversation(conversationId);
-  if (conv.workspace_id !== ws.id) throw new Error("Not found");
-  const body = text.trim();
-  if (!body) throw new Error("الرد فاضي");
-  const channel = await getChannel(conv.channel_id);
-  const draft = draftId ? await getDraft(draftId) : null;
-  if (draft && (draft.conversation_id !== conv.id || draft.status !== "pending")) throw new Error("المسودة دي اتعاملت خلاص");
-
-  const target = await lastInboundMessage(conv.id);
-  try {
-    // Two people (or two clicks) approving at once: the database lets one through.
-    const out = await sendOnce({
-      ws, channel, conv, target, kind: "owner_reply", text: body, draftId: draft?.id, actor,
-      key: draft ? draftKey(draft.id) : textKey(conv.id, target?.id ?? null, body),
-      stillWanted: draft ? async () => (await getDraft(draft.id)).status === "pending" : undefined,
-    });
-    if (out.status === "unknown") throw new UnknownSendError();
-    if (out.status === "superseded") throw new SendConflictError("المسودة دي اتغيرت أو اتقفلت. حدّث الصفحة وشوف آخر نسخة.");
-    if (out.status === "already_sent") throw new SendConflictError("الرد ده اتبعت قبل كده");
-    if (out.status === "busy") throw new SendConflictError("فيه رد تاني في المحادثة دي بيتبعت أو لسه مش متأكدين منه. افتحها وشوف حصل إيه.");
-    return { ok: true as const, id: out.id };
-  } catch (err) {
-    if (err instanceof SendConflictError) throw err;
-    if (conv.kind === "comment" && isGoneError(err)) {
-      if (draft) await updateDraft(draft.id, { status: "rejected", error: String(err), decided_at: new Date().toISOString() });
-      await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: "comment deleted on the platform" });
-      throw new CommentGoneError();
-    }
-    if (draft) await updateDraft(draft.id, { status: "failed", error: String(err) });
-    throw err;
-  }
-}
-
-/** The owner settles a reply whose outcome is unknown (see outbound.ts). */
-export async function settleUnknownSend(ws: WorkspaceRow, conversationId: string, how: Resolution, actor: string | null) {
-  const conv = await getConversation(conversationId);
-  if (conv.workspace_id !== ws.id) throw new Error("Not found");
-  return resolveUnknown(ws, await getChannel(conv.channel_id), conv, how, actor);
-}
-
-export async function setConversationDone(ws: WorkspaceRow, conversationId: string) {
-  const conv = await getConversation(conversationId);
-  if (conv.workspace_id !== ws.id) throw new Error("Not found");
-  const draft = await pendingDraft(conv.id);
-  if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
-  await updateConversation(conv.id, { status: "done", decision_reason: "handled by owner" });
-}
-
-/**
- * Opens a closed conversation again: it goes back to the queue and gets a fresh draft
- * (never an automatic reply). Used for "not spam" and for anything closed by mistake.
- */
-export async function reopenConversation(ws: WorkspaceRow, conversationId: string) {
-  const conv = await getConversation(conversationId);
-  if (conv.workspace_id !== ws.id) throw new Error("Not found");
-  await updateConversation(conv.id, { status: "new", category: null, error: null, decision_reason: BACKLOG });
-  await logAction(ws, "reopen", conv.id, {});
-}
-
-/** Closes a conversation as spam in Skedix only (the comment stays on the platform). */
-export async function markSpam(ws: WorkspaceRow, conversationId: string) {
-  const conv = await getConversation(conversationId);
-  if (conv.workspace_id !== ws.id) throw new Error("Not found");
-  const draft = await pendingDraft(conv.id);
-  if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
-  await updateConversation(conv.id, { status: "ignored", category: "spam", decision_reason: "spam by owner" });
-  await logAction(ws, "mark_spam", conv.id, {});
-}
-
-/** Hides a spam comment on the platform and drops it from the inbox. */
-export async function hideSpam(ws: WorkspaceRow, conversationId: string) {
-  const conv = await getConversation(conversationId);
-  if (conv.workspace_id !== ws.id || conv.kind !== "comment") throw new Error("Only comments can be hidden");
-  const channel = await getChannel(conv.channel_id);
-  const last = await lastInboundMessage(conv.id);
-  await hideComment(channel, last?.external_id ?? conv.thread_key);
-  await setConversationDone(ws, conv.id);
-  await updateConversation(conv.id, { status: "ignored", decision_reason: "hidden as spam by owner" });
-  await logAction(ws, "hide_comment", conv.id, { platform: channel.platform });
-}
-
-/** Writes a fresh draft for a conversation (the "write another reply" button). */
-export async function redraft(ws: WorkspaceRow, conversationId: string) {
-  const conv = await getConversation(conversationId);
-  if (conv.workspace_id !== ws.id) throw new Error("Not found");
-  const msg = await lastInboundMessage(conv.id);
-  if (!msg) throw new Error("مفيش رسالة نرد عليها");
-  const channel = await getChannel(conv.channel_id);
-  return processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg, { draftOnly: true });
 }
 
 // ---------- Daily jobs ----------
@@ -735,37 +576,4 @@ export async function recoverInterrupted(ws: WorkspaceRow, deadline: number) {
     messages += (await processBacklog(ws, ch, deadline, 10, "message")).ai;
   }
   return { settled, messages };
-}
-
-/**
- * Writes the weekly report if its scheduled time (REPORT_CRON in REPORT_TIMEZONE)
- * passed within the last 2 days and no report was written since. Safe to call more than once.
- */
-export async function runWeeklyReportIfDue(ws: WorkspaceRow, now = new Date()) {
-  const e = env();
-  const [latest] = await listReports(ws.id, 1);
-  const due = isReportDue({
-    pattern: e.REPORT_CRON,
-    tz: e.REPORT_TIMEZONE,
-    now,
-    lastReportAt: latest ? new Date(latest.created_at) : null,
-  });
-  if (!due.due) return { written: false as const, scheduledAt: due.scheduledAt.toISOString() };
-  const report = await generateWeeklyReport(ws);
-  return { written: true as const, scheduledAt: due.scheduledAt.toISOString(), reportId: report.id };
-}
-
-export async function generateWeeklyReport(ws: WorkspaceRow) {
-  const end = new Date();
-  const start = new Date(end.getTime() - 7 * DAY_MS);
-  const posts = await getRecentPosts(await listChannels(ws.id), 7);
-  const stats = await conversationStatsSince(ws.id, start.toISOString());
-  const { data, model } = await writeWeeklyReport(brandOf(ws), posts, stats);
-  return saveReport(ws, {
-    period_start: start.toISOString(),
-    period_end: end.toISOString(),
-    data: { commentStats: stats, postCount: posts.length, posts },
-    report: data,
-    model,
-  });
 }

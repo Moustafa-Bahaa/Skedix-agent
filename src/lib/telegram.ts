@@ -1,4 +1,4 @@
-import { env } from "./env";
+import { telegramConfig } from "@/config";
 
 /**
  * Free alerts through a Telegram bot. The owner opens
@@ -6,16 +6,16 @@ import { env } from "./env";
  */
 
 export function telegramReady() {
-  const e = env();
-  return Boolean(e.TELEGRAM_BOT_TOKEN && e.TELEGRAM_BOT_USERNAME);
+  const c = telegramConfig();
+  return Boolean(c.botToken && c.botUsername);
 }
 
 export function telegramConnectLink(code: string) {
-  return `https://t.me/${env().TELEGRAM_BOT_USERNAME}?start=${encodeURIComponent(code)}`;
+  return `https://t.me/${telegramConfig().botUsername}?start=${encodeURIComponent(code)}`;
 }
 
 export async function telegramApi<T = unknown>(method: string, body: object): Promise<T> {
-  const res = await fetch(`https://api.telegram.org/bot${env().TELEGRAM_BOT_TOKEN}/${method}`, {
+  const res = await fetch(`https://api.telegram.org/bot${telegramConfig().botToken}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),

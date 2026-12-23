@@ -1,12 +1,4 @@
-export const CATEGORY: Record<string, string> = {
-  praise: "مدح",
-  faq: "سؤال متكرر",
-  question: "سؤال",
-  complaint: "شكوى",
-  job_request: "طلب شغل",
-  spam: "سبام",
-  other: "حاجة تانية",
-};
+export { CATEGORY_LABEL as CATEGORY } from "@/modules/conversations/rules";
 
 export function initialOf(name: string | null): string {
   const letter = (name ?? "").replace(/[^\p{L}]/gu, "").charAt(0);
@@ -25,12 +17,4 @@ export function timeAgo(iso: string, now = Date.now()): string {
 
 export function clockTime(iso: string): string {
   return new Date(iso).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit", timeZone: "Africa/Cairo" });
-}
-
-/** "{name}" in a bulk reply becomes each person's name, so the replies aren't all identical. */
-export function personalize(text: string, name: string | null) {
-  return text
-    .replace(/\{name\}/g, name ?? "")
-    .replace(/[ \t]{2,}/g, " ")
-    .trim();
 }

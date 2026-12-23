@@ -1,8 +1,9 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
-import { SendConflictError } from "./outbound";
-import { listMyWorkspaces, type Role, type WorkspaceRow } from "./db";
+import { AppError, publicError } from "@/shared/errors";
+import type { Role, WorkspaceRow } from "@/shared/types";
+import { listMyWorkspaces } from "./db";
 import { authClient } from "./supabase/server";
 
 export const WORKSPACE_COOKIE = "skx_ws";
@@ -43,28 +44,18 @@ export async function requirePage(): Promise<Ctx> {
   return ctx;
 }
 
-export class HttpError extends Error {
-  constructor(
-    public status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
 /** For API routes: 401 without a session, 403 without a workspace or the needed role. */
 export async function requireApi(opts: { admin?: boolean } = {}): Promise<Ctx> {
   const user = await currentUser();
-  if (!user) throw new HttpError(401, "Sign in first");
+  if (!user) throw new AppError(401, "Sign in first");
   const ctx = await resolve(user);
-  if (!ctx) throw new HttpError(403, "No workspace");
-  if (opts.admin && ctx.role === "member") throw new HttpError(403, "Only the owner or an admin can do this");
+  if (!ctx) throw new AppError(403, "No workspace");
+  if (opts.admin && ctx.role === "member") throw new AppError(403, "Only the owner or an admin can do this");
   return ctx;
 }
 
 /** Turns thrown errors into JSON responses with the right status. */
 export function apiError(err: unknown) {
-  if (err instanceof HttpError || err instanceof SendConflictError) return NextResponse.json({ error: err.message }, { status: err.status });
-  console.error("[api]", err);
-  return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+  const { status, message } = publicError(err, "api");
+  return NextResponse.json({ error: message }, { status });
 }

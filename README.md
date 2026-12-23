@@ -179,9 +179,13 @@ src/
   lib/llm/             الاتصال بـ Gemini أو Claude، حسب `AI_PROVIDER`
   lib/meta/            Graph API والتحقق من الـ webhook
   lib/policy.ts        القرار: يرد لوحده ولا يستنى موافقتك
-  lib/agent.ts         خطوات التعامل مع الكومنت والتقرير
+  lib/agent.ts         خطوات التعامل مع الكومنت
+  lib/outbound.ts      المكان الوحيد اللي بيبعت ردود
+  modules/             قواعد المحادثات، قرارات صاحب الصفحة، التقارير، وواجهة المنصات
+  shared/ و config/    الأنواع والأخطاء المشتركة، والإعدادات
   app/api/cron/daily/  المهمة اليومية: إعادة الكومنتات اللي فشلت، والتقرير الأسبوعي
   lib/schedule.ts      حساب ميعاد التقرير
+docs/ARCHITECTURE.md       حدود كل جزء ومين يعتمد على مين
 config/brand.bbcode.json   أسلوب BBCode
 supabase/migrations/       جداول قاعدة البيانات
 tests/                     الـ tests

@@ -1,12 +1,12 @@
 import { GoogleGenAI, ThinkingLevel, type GenerateContentResponse } from "@google/genai";
 import { z } from "zod";
-import { env } from "../env";
-import { AiRefusalError, type StructuredArgs, type StructuredResult } from "./types";
+import { llmConfig } from "@/config";
+import { AiRefusalError, type LlmProvider, type StructuredArgs, type StructuredResult } from "./types";
 
 let client: GoogleGenAI | null = null;
 
 function gemini(): GoogleGenAI {
-  if (!client) client = new GoogleGenAI({ apiKey: env().GEMINI_API_KEY });
+  if (!client) client = new GoogleGenAI({ apiKey: llmConfig().gemini.apiKey });
   return client;
 }
 
@@ -90,10 +90,12 @@ async function generate<S extends z.ZodType>(
   };
 }
 
-export function geminiWrite<S extends z.ZodType>(args: StructuredArgs<S>) {
-  return generate(env().GEMINI_WRITER_MODEL, args, { maxTokens: 8000, effort: "medium" });
+function geminiWrite<S extends z.ZodType>(args: StructuredArgs<S>) {
+  return generate(llmConfig().gemini.writerModel, args, { maxTokens: 8000, effort: "medium" });
 }
 
-export function geminiFast<S extends z.ZodType>(args: StructuredArgs<S>) {
-  return generate(env().GEMINI_FAST_MODEL, args, { maxTokens: 2000, effort: "low" });
+function geminiFast<S extends z.ZodType>(args: StructuredArgs<S>) {
+  return generate(llmConfig().gemini.fastModel, args, { maxTokens: 2000, effort: "low" });
 }
+
+export const geminiProvider: LlmProvider = { write: geminiWrite, fast: geminiFast };

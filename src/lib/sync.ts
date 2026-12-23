@@ -1,9 +1,10 @@
-import { BACKLOG, handleEvent, markAnsweredOnPlatform, processBacklog, queueComment, releaseWaiting, WAITING_AUTOMATION } from "./agent";
+import { REASON } from "@/modules/conversations/rules";
+import { platformOf } from "@/modules/integrations";
+import { PlatformError } from "@/shared/errors";
+import type { ChannelRow, IncomingComment, SyncGap, WorkspaceRow } from "@/shared/types";
+import { handleEvent, markAnsweredOnPlatform, processBacklog, queueComment, releaseWaiting } from "./agent";
 import { brandOf, matchesAutomation } from "./brand";
-import { knownMessageIds, listAllWorkspaces, listChannels, listOpenComments, saveSync, updateConversation, type ChannelRow, type SyncGap, type WorkspaceRow } from "./db";
-import { fetchCommentPage, fetchNewComments, fetchPageReplies } from "./meta/comments";
-import { GraphError } from "./meta/graph";
-import type { IncomingComment } from "./meta/webhook";
+import { knownMessageIds, listAllWorkspaces, listChannels, listOpenComments, saveSync, updateConversation } from "./db";
 import { recoverSends } from "./outbound";
 
 /**
@@ -54,12 +55,12 @@ const OPEN_WINDOW_MS = 7 * 86400_000;
 export async function closeAnsweredElsewhere(ws: WorkspaceRow, ch: ChannelRow): Promise<number> {
   const open = await listOpenComments(ch.id, new Date(Date.now() - OPEN_WINDOW_MS).toISOString());
   if (!open.length) return 0;
-  const { replies, gone } = await fetchPageReplies(ch, open.map((c) => c.thread_key));
+  const { replies, gone } = await platformOf(ch).ownReplies(ch, open.map((c) => c.thread_key));
   let closed = 0;
   for (const conv of open) {
     if (gone.includes(conv.thread_key)) {
       // Deleted by its author (or removed by Meta): nothing left to answer.
-      await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: "comment deleted on the platform" });
+      await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: REASON.deletedOnPlatform });
       closed++;
       continue;
     }
@@ -93,7 +94,7 @@ async function storeQuietly(ws: WorkspaceRow, ch: ChannelRow, events: IncomingCo
   let missing = todo.length;
   for (let i = 0; i < todo.length && Date.now() < deadline; i += 8) {
     const res = await Promise.allSettled(
-      todo.slice(i, i + 8).map((ev) => queueComment(ws, ch, ev, matchesAutomation(ev.text, keywords) ? WAITING_AUTOMATION : BACKLOG)),
+      todo.slice(i, i + 8).map((ev) => queueComment(ws, ch, ev, matchesAutomation(ev.text, keywords) ? REASON.waitingAutomation : REASON.backlog)),
     );
     for (const r of res) {
       if (r.status === "fulfilled") missing--;
@@ -113,11 +114,11 @@ async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadl
         left.push(g);
         break;
       }
-      let page: Awaited<ReturnType<typeof fetchCommentPage>>;
+      let page: { events: IncomingComment[]; next: string | null };
       try {
-        page = await fetchCommentPage(ch, g.post, g.after, Date.parse(g.since));
+        page = await platformOf(ch).commentPage(ch, g.post, g.after, Date.parse(g.since));
       } catch (err) {
-        const refused = err instanceof GraphError && err.code === 100; // bad page marker, or no such post
+        const refused = err instanceof PlatformError && err.refused; // bad page marker, or no such post
         if (refused && g.after) {
           g = { post: g.post, after: null, since: g.since }; // start over; what is stored is skipped
           continue;
@@ -146,7 +147,7 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   const since = ch.synced_at ?? new Date(now - FIRST_RUN_LOOKBACK_MS).toISOString();
   const label = ch.username ?? ch.name;
   const readFrom = new Date(new Date(since).getTime() - OVERLAP_MS).toISOString();
-  const { comments: found, gaps: newGaps } = await fetchNewComments(ch, readFrom, share(0.35));
+  const { comments: found, gaps: newGaps } = await platformOf(ch).newComments(ch, readFrom, share(0.35));
   const ids = found.map((ev) => ev.externalId);
   const known = await knownMessageIds(ws.id, ids);
   const fresh = found.filter((ev) => !known.has(ev.externalId));

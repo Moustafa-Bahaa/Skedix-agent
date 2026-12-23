@@ -6,10 +6,11 @@ vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock)
 const pending: Promise<unknown>[] = [];
 vi.mock("next/server", async (orig) => ({ ...(await orig<object>()), after: (fn: () => Promise<unknown>) => void pending.push(fn()) }));
 
-import { retryFailed, sendOwnerReply, handleEvent } from "../src/lib/agent";
+import { retryFailed, handleEvent } from "../src/lib/agent";
+import { sendOwnerReply } from "../src/modules/approvals/owner-actions";
 import { BrandProfileSchema } from "../src/lib/brand";
 import { countBuckets, countWaiting, getChannel, listConversations } from "../src/lib/db";
-import type { IncomingComment } from "../src/lib/meta/webhook";
+import type { IncomingComment } from "../src/shared/types";
 import { decide, violatesBrand } from "../src/lib/policy";
 import { syncChannel } from "../src/lib/sync";
 import { NextRequest } from "next/server";

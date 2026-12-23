@@ -3,10 +3,11 @@ import { minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
-import { handleEvent, redraft, reopenConversation, retryFailed, sendOwnerReply, setConversationDone } from "../src/lib/agent";
+import { handleEvent, retryFailed } from "../src/lib/agent";
+import { redraft, reopenConversation, sendOwnerReply, setConversationDone } from "../src/modules/approvals/owner-actions";
 import { claimAction, getChannel } from "../src/lib/db";
 import { findLinks, restrictedLink } from "../src/lib/links";
-import type { IncomingComment, IncomingMessage } from "../src/lib/meta/webhook";
+import type { IncomingComment, IncomingMessage } from "../src/shared/types";
 import { recoverSends } from "../src/lib/outbound";
 import { syncChannel } from "../src/lib/sync";
 

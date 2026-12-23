@@ -1,5 +1,5 @@
 import Link from "next/link";
-import type { Overview as Data } from "@/lib/db";
+import type { Overview as Data } from "@/modules/analytics/overview";
 import { CATEGORY } from "./labels";
 
 const WEEKDAY = new Intl.DateTimeFormat("ar-EG", { weekday: "short", timeZone: "UTC" });

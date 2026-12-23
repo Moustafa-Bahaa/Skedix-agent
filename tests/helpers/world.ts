@@ -1,0 +1,210 @@
+import { vi } from "vitest";
+import { encryptSecret } from "../../src/lib/crypto";
+import type { ChannelRow, Platform, WorkspaceRow } from "../../src/lib/db";
+import { FakePostgrest } from "./fake-postgrest";
+
+/**
+ * A test world: the database behind supabase-js, a pretend Meta, and a scripted model.
+ * Default database: in memory. To run on a real Postgres through PostgREST:
+ *   TEST_POSTGREST_URL=http://127.0.0.1:3999 npm test
+ * (a throwaway database with every file in supabase/migrations applied, plus:
+ *  create function test_reset() returns void language sql as $$ truncate workspaces, waitlist, comments, action_log cascade $$;)
+ */
+const REAL = process.env.TEST_POSTGREST_URL ?? "";
+const DB_URL = "http://db.test";
+const KEY = "k".repeat(40);
+
+Object.assign(process.env, {
+  SUPABASE_URL: DB_URL, SUPABASE_SERVICE_ROLE_KEY: "service", TOKEN_ENCRYPTION_KEY: KEY, META_APP_SECRET: "secret",
+  META_WEBHOOK_VERIFY_TOKEN: "verify", GEMINI_API_KEY: "x", AI_PROVIDER: "gemini", CRON_SECRET: "cron", TELEGRAM_BOT_TOKEN: "t", TELEGRAM_BOT_USERNAME: "bot",
+});
+
+type Row = Record<string, unknown>;
+const realFetch = globalThis.fetch;
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** What Meta does with the next sends. */
+export type SendMode =
+  | "ok"
+  | "accept_then_drop" // Meta posts the reply, but the connection dies before we hear back
+  | "accept_then_500"
+  | "drop" // the connection dies and nothing was posted
+  | "reject"; // Meta says no
+
+export interface OwnReply { id: string; target: string; text: string; at: string }
+export interface MetaComment { id: string; text: string; at: string; name?: string }
+
+export class World {
+  fake = new FakePostgrest();
+  send: SendMode = "ok";
+  sent: OwnReply[] = [];
+  /** Whether Meta's read API shows the replies we posted. */
+  readable = true;
+  comments: MetaComment[] = [];
+  telegram: string[] = [];
+  /** Meta refuses to list posts and comments. */
+  listFault = false;
+  /** Return true to fail a database request before it runs. */
+  dbFault: ((r: { method: string; path: string; body: Row }) => boolean) | null = null;
+  /** Awaited while Meta handles a send, to widen race windows. */
+  sendDelay = 5;
+  cls: Row = { category: "praise", faqId: null, mentionsMoneyOrPromise: false, isHostile: false, confidence: 0.95, reason: "" };
+  reply: Row = { reply: "حبيبي ربنا يخليك", confidence: 0.95 };
+  /** Awaited inside every model call. */
+  onModel: (() => Promise<void>) | null = null;
+  modelCalls = 0;
+  private n = 0;
+
+  private meta(method: string, url: URL, init?: RequestInit): Promise<Response> | Response {
+    const parts = url.pathname.split("/").filter(Boolean).slice(1);
+    if (method === "POST") return this.metaSend(parts, init);
+    const from = { id: "ACC", username: "page" };
+    if (url.searchParams.has("ids")) {
+      const out: Row = {};
+      for (const id of url.searchParams.get("ids")!.split(",")) {
+        const own = this.readable ? this.sent.filter((s) => s.target === id) : [];
+        out[id] = {
+          id,
+          replies: { data: own.map((s) => ({ id: s.id, text: s.text, timestamp: s.at, username: "page", from })) },
+          comments: { data: own.map((s) => ({ id: s.id, message: s.text, created_time: s.at, from })) },
+        };
+      }
+      return Response.json(out);
+    }
+    const edge = parts[1];
+    if (this.listFault && ["media", "posts", "comments"].includes(edge)) return Response.json({ error: { message: "limit reached", code: 4 } }, { status: 400 });
+    if (url.searchParams.get("after") === "EXPIRED") return Response.json({ error: { message: "Invalid cursor", code: 100 } }, { status: 400 });
+    if (edge === "media" || edge === "posts") return Response.json({ data: [{ id: "POST1", comments_count: this.comments.length }] });
+    if (edge === "conversations") {
+      const own = this.readable ? this.sent.filter((s) => s.target === url.searchParams.get("user_id")) : [];
+      return Response.json({ data: [{ id: "T1", messages: { data: own.map((s) => ({ id: s.id, message: s.text, created_time: s.at, from })) } }] });
+    }
+    if (edge === "comments") {
+      const all = [...this.comments].sort((a, b) => b.at.localeCompare(a.at));
+      const start = Number(url.searchParams.get("after") ?? 0);
+      const page = all.slice(start, start + 50);
+      const more = start + 50 < all.length;
+      return Response.json({
+        data: page.map((c) => ({ id: c.id, text: c.text, message: c.text, timestamp: c.at, created_time: c.at, username: c.name ?? "ali", from: { id: "U1", name: c.name ?? "ali" } })),
+        paging: more ? { cursors: { after: String(start + 50) }, next: "x" } : {},
+      });
+    }
+    return Response.json({ id: parts[0], message: "نص البوست", caption: "نص البوست", name: "ali" });
+  }
+
+  private async metaSend(parts: string[], init?: RequestInit): Promise<Response> {
+    const mode = this.send;
+    await wait(this.sendDelay);
+    if (mode === "reject") return Response.json({ error: { message: "Invalid parameter", code: 100 } }, { status: 400 });
+    if (mode === "drop") throw new TypeError("fetch failed");
+    let target = parts[0];
+    let text: string;
+    if (parts[1] === "messages") {
+      const b = JSON.parse(String(init?.body));
+      target = b.recipient.id;
+      text = b.message.text;
+    } else text = new URLSearchParams(String(init?.body)).get("message") ?? "";
+    const id = `REPLY_${++this.n}`;
+    this.sent.push({ id, target, text, at: new Date().toISOString() });
+    if (mode === "accept_then_drop") throw new TypeError("fetch failed");
+    if (mode === "accept_then_500") return Response.json({ error: { message: "Please retry", code: 2 } }, { status: 500 });
+    return Response.json(parts[1] === "messages" ? { message_id: id } : { id });
+  }
+
+  async fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
+    const url = new URL(input instanceof Request ? input.url : String(input));
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (url.origin === DB_URL) {
+      const path = url.pathname.replace("/rest/v1/", "");
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      await wait(Math.random() * 4);
+      if (this.dbFault?.({ method, path, body })) return Response.json({ message: "database is down", code: "XX000" }, { status: 503 });
+      const headers = new Headers(init?.headers);
+      if (!REAL) return this.fake.handle(method, url, headers, body);
+      headers.delete("authorization");
+      headers.delete("apikey");
+      return realFetch(`${REAL}/${path}${url.search}`, { method, headers, body: init?.body });
+    }
+    if (url.hostname === "api.telegram.org") {
+      this.telegram.push(JSON.parse(String(init?.body)).text);
+      return Response.json({ ok: true, result: {} });
+    }
+    if (url.hostname === "graph.facebook.com") return this.meta(method, url, init);
+    throw new Error(`unexpected request to ${url.origin}`);
+  }
+
+  async rows(table: string): Promise<Row[]> {
+    if (!REAL) return structuredClone(this.fake.t(table));
+    return (await realFetch(`${REAL}/${table}?order=created_at`)).json();
+  }
+  /** Every row, past PostgREST's page size. */
+  async allRows(table: string): Promise<Row[]> {
+    if (!REAL) return this.rows(table);
+    const out: Row[] = [];
+    for (;;) {
+      const page: Row[] = await (await realFetch(`${REAL}/${table}?order=id&limit=1000&offset=${out.length}`)).json();
+      out.push(...page);
+      if (page.length < 1000) return out;
+    }
+  }
+  async insert(table: string, row: Row): Promise<Row> {
+    if (!REAL) return structuredClone(this.fake.insert(table, row));
+    const res = await realFetch(`${REAL}/${table}`, { method: "POST", headers: { "content-type": "application/json", prefer: "return=representation" }, body: JSON.stringify(row) });
+    const out = await res.json();
+    if (!res.ok) throw new Error(JSON.stringify(out));
+    return out[0];
+  }
+  async patch(table: string, id: unknown, patch: Row) {
+    if (!REAL) Object.assign(this.fake.t(table).find((r) => r.id === id)!, patch);
+    else {
+      const res = await realFetch(`${REAL}/${table}?id=eq.${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+      if (!res.ok) throw new Error(await res.text());
+    }
+  }
+
+  async setup(o: { platform?: Platform; auto?: boolean; brand?: Row } = {}) {
+    const platform = o.platform ?? "instagram";
+    const ws = (await this.insert("workspaces", { slug: "shop", name: "Shop", brand: o.brand ?? {}, auto_reply_enabled: o.auto ?? true })) as unknown as WorkspaceRow;
+    const ch = (await this.insert("channels", {
+      workspace_id: ws.id, platform, external_id: "ACC", page_id: "ACC", name: "page", username: "page", access_token: encryptSecret("tok", KEY),
+    })) as unknown as ChannelRow;
+    return { ws, ch };
+  }
+  /** A stored conversation with one inbound message. */
+  async conversation(ws: WorkspaceRow, ch: ChannelRow, o: { kind?: "comment" | "message"; text?: string; at?: string; key?: string; conv?: Row; draft?: string } = {}) {
+    const at = o.at ?? new Date().toISOString();
+    const key = o.key ?? "C1";
+    const conv = await this.insert("conversations", {
+      workspace_id: ws.id, channel_id: ch.id, platform: ch.platform, kind: o.kind ?? "comment", thread_key: key, contact_id: "U1",
+      contact_name: "ali", post_id: "POST1", status: "new", last_inbound_at: at, last_message_at: at, last_message_text: o.text ?? "جامد", ...o.conv,
+    });
+    const msg = await this.insert("messages", {
+      conversation_id: conv.id, workspace_id: ws.id, direction: "in", sent_by: "contact",
+      external_id: (o.kind ?? "comment") === "message" ? `mid_${key}` : key, text: o.text ?? "جامد", author_name: "ali", created_at: at,
+    });
+    const draft = o.draft ? await this.insert("drafts", { conversation_id: conv.id, message_id: msg.id, text: o.draft, model: "m", confidence: 0.9 }) : null;
+    return { conv: conv as Row & { id: string }, msg: msg as Row & { id: string }, draft: draft as (Row & { id: string }) | null };
+  }
+}
+
+export let world: World;
+
+export async function newWorld() {
+  world = new World();
+  vi.stubGlobal("fetch", (i: string | URL | Request, init?: RequestInit) => world.fetch(i, init));
+  if (REAL) {
+    const res = await realFetch(`${REAL}/rpc/test_reset`, { method: "POST" });
+    if (!res.ok) throw new Error(`test_reset: ${await res.text()}`);
+  }
+  return world;
+}
+
+/** Use as: vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock)) */
+async function model(args: { schema: { shape: Row } }) {
+  world.modelCalls++;
+  await world.onModel?.();
+  return { data: "category" in args.schema.shape ? world.cls : world.reply, model: "fake", usage: { input_tokens: 0, output_tokens: 0 } };
+}
+export const llmMock = { fastStructured: model, writeStructured: model };
+
+export const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();

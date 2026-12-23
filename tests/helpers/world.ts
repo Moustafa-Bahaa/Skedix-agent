@@ -1,6 +1,6 @@
 import { vi } from "vitest";
 import { encryptSecret } from "../../src/lib/crypto";
-import type { ChannelRow, Platform, WorkspaceRow } from "../../src/lib/db";
+import type { ChannelRow, Platform, WorkspaceRow } from "../../src/shared/types";
 import { FakePostgrest } from "./fake-postgrest";
 
 /**

@@ -46,7 +46,7 @@ describe("parseGeminiResponse", () => {
 
 describe("zod schemas convert to JSON Schema for Gemini", () => {
   it("keeps nullable fields and enums", async () => {
-    const { ClassificationSchema } = await import("../src/lib/ai/comments");
+    const { ClassificationSchema } = await import("../src/modules/conversations/classification");
     const js = z.toJSONSchema(ClassificationSchema) as { properties: Record<string, unknown> };
     expect(Object.keys(js.properties)).toContain("faqId");
     expect(JSON.stringify(js.properties.category)).toContain("job_request");

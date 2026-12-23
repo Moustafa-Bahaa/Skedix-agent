@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canReplyPrivately } from "../src/lib/agent";
+import { canReplyPrivately, personalizeReply } from "../src/modules/conversations/rules";
 import { decryptSecret, encryptSecret } from "../src/lib/crypto";
 import { parseStartCommand } from "../src/lib/telegram";
 import { initialOf, timeAgo } from "../src/app/(app)/inbox/labels";
@@ -65,7 +65,6 @@ describe("brand profile per workspace", () => {
   });
 });
 
-import { personalizeReply } from "../src/lib/agent";
 describe("personalizeReply", () => {
   it("puts the name in, or drops the placeholder cleanly", () => {
     expect(personalizeReply("ابعت لينك يا {name} 👌", "mona")).toBe("ابعت لينك يا mona 👌");

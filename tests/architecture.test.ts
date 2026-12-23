@@ -1,0 +1,110 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+
+/** The dependency rules in docs/ARCHITECTURE.md, checked on the real imports. */
+
+const SRC = path.join(process.cwd(), "src");
+const files = (readdirSync(SRC, { recursive: true }) as string[])
+  .map((f) => f.split(path.sep).join("/"))
+  .filter((f) => /\.tsx?$/.test(f));
+const text = new Map(files.map((f) => [f, readFileSync(path.join(SRC, f), "utf8")]));
+
+interface Import { from: string; to: string; typeOnly: boolean }
+
+/** "@/x" and "./x" become a file inside src; packages stay as they are. */
+function resolve(from: string, spec: string): string {
+  if (!spec.startsWith(".") && !spec.startsWith("@/")) return spec;
+  const base = spec.startsWith("@/") ? spec.slice(2) : path.posix.join(path.posix.dirname(from), spec);
+  return [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`].find((f) => text.has(f)) ?? base;
+}
+
+const imports: Import[] = files.flatMap((from) =>
+  [...text.get(from)!.matchAll(/^\s*(?:import|export)\s+(type\s)?(?:[^;"']*?\sfrom\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/gm)].map((m) => ({
+    from,
+    to: resolve(from, m[2] ?? m[3]),
+    typeOnly: Boolean(m[1]),
+  })),
+);
+
+/** Imports that break a rule, as "a -> b". */
+const broken = (bad: (i: Import) => boolean) => imports.filter(bad).map((i) => `${i.from} -> ${i.to}`);
+const inside = (f: string, ...dirs: string[]) => dirs.some((d) => f === d || f.startsWith(d.endsWith("/") ? d : `${d}/`));
+
+describe("dependency boundaries", () => {
+  it("reads the imports (so the rules below really check something)", () => {
+    expect(imports.length).toBeGreaterThan(150);
+    expect(broken((i) => i.from === "lib/outbound.ts" && i.to === "modules/integrations/index.ts")).toHaveLength(1);
+    expect(broken((i) => i.from === "lib/meta/index.ts" && i.to === "lib/meta/graph.ts")).toHaveLength(1);
+    expect(broken((i) => /^\.|^@\//.test(i.to))).toEqual([]);
+  });
+
+  it("shared/ depends on nothing in the project", () => {
+    expect(broken((i) => inside(i.from, "shared") && text.has(i.to))).toEqual([]);
+  });
+
+  it("the conversation rules stay pure: only shared/ and each other, and zod", () => {
+    expect(broken((i) => inside(i.from, "modules/conversations") && !inside(i.to, "shared", "modules/conversations") && i.to !== "zod")).toEqual([]);
+  });
+
+  it("the code under lib/, modules/, config/ and shared/ never imports a screen or a route", () => {
+    expect(broken((i) => !inside(i.from, "app") && inside(i.to, "app"))).toEqual([]);
+  });
+
+  it("an API route never imports a screen", () => {
+    expect(broken((i) => inside(i.from, "app/api") && inside(i.to, "app") && !inside(i.to, "app/api"))).toEqual([]);
+  });
+
+  it("only the adapters know the Graph API; login and webhook routes are Meta's own doors", () => {
+    const doors = ["lib/meta", "modules/integrations/index.ts", "app/api/channels", "app/api/webhooks/meta"];
+    expect(broken((i) => inside(i.to, "lib/meta") && !inside(i.from, ...doors))).toEqual([]);
+    expect(files.filter((f) => text.get(f)!.includes("graph.facebook.com") && !inside(f, "lib/meta"))).toEqual([]);
+  });
+
+  it("only the providers know the model SDKs, and nobody picks a provider by hand", () => {
+    expect(broken((i) => /^@(anthropic-ai|google)\//.test(i.to) && !inside(i.from, "lib/llm"))).toEqual([]);
+    expect(broken((i) => ["lib/llm/claude.ts", "lib/llm/gemini.ts"].includes(i.to) && !inside(i.from, "lib/llm"))).toEqual([]);
+  });
+
+  it("only lib/db.ts opens the database with the service key", () => {
+    expect(broken((i) => i.to === "@supabase/supabase-js")).toEqual(["lib/db.ts -> @supabase/supabase-js"]);
+    expect(files.filter((f) => /\bserviceRoleKey\b/.test(text.get(f)!))).toEqual(expect.arrayContaining(["config/index.ts", "lib/db.ts"]));
+    expect(files.filter((f) => /\bserviceRoleKey\b/.test(text.get(f)!))).toHaveLength(2);
+  });
+
+  it("API routes look things up inside the workspace, never by a bare id", () => {
+    const bare = files.filter((f) => inside(f, "app/api") && /\b(getConversation|getChannel|getDraft|getWorkspace)\b/.test(text.get(f)!));
+    expect(bare).toEqual([]);
+  });
+
+  it("a reply leaves only through lib/outbound.ts", () => {
+    const calls = files.filter((f) => /\b(replyToComment|sendPrivateMessage)\b/.test(text.get(f)!));
+    expect(calls.sort()).toEqual(["lib/meta/graph.ts", "lib/meta/index.ts", "lib/outbound.ts", "modules/integrations/platform.ts"]);
+  });
+
+  it("environment variables are read in config/ only", () => {
+    expect(files.filter((f) => text.get(f)!.includes("process.env") && !inside(f, "config"))).toEqual([]);
+  });
+
+  it("browser code takes nothing but types, pure rules and public values from the server side", () => {
+    const client = files.filter((f) => /^["']use client["']/.test(text.get(f)!.trimStart()));
+    const allowed = ["app", "modules/conversations/rules.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
+    expect(client.length).toBeGreaterThan(10);
+    expect(broken((i) => client.includes(i.from) && !i.typeOnly && text.has(i.to) && !inside(i.to, ...allowed))).toEqual([]);
+  });
+
+  it("there are no import cycles", () => {
+    const next = new Map<string, string[]>();
+    for (const i of imports) if (!i.typeOnly && text.has(i.to)) next.set(i.from, [...(next.get(i.from) ?? []), i.to]);
+    const done = new Set<string>();
+    const cycles: string[] = [];
+    const walk = (f: string, trail: string[]) => {
+      if (trail.includes(f)) return void cycles.push([...trail.slice(trail.indexOf(f)), f].join(" -> "));
+      if (done.has(f)) return;
+      for (const n of next.get(f) ?? []) walk(n, [...trail, f]);
+      done.add(f);
+    };
+    files.forEach((f) => walk(f, []));
+    expect(cycles).toEqual([]);
+  });
+});

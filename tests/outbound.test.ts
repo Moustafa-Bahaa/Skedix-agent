@@ -3,11 +3,13 @@ import { minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
-import { handleEvent, recoverInterrupted, reopenConversation, sendOwnerReply, settleUnknownSend } from "../src/lib/agent";
+import { handleEvent, recoverInterrupted } from "../src/lib/agent";
+import { reopenConversation, sendOwnerReply, settleUnknownSend } from "../src/modules/approvals/owner-actions";
 import { claimAction, getChannel, moveAction } from "../src/lib/db";
 import { findLinks, restrictedLink } from "../src/lib/links";
-import { certainlyNotSent, GraphError, GraphNetworkError } from "../src/lib/meta/graph";
-import type { IncomingComment, IncomingMessage } from "../src/lib/meta/webhook";
+import { GraphError, GraphNetworkError } from "../src/lib/meta/graph";
+import { certainlyNotSent } from "../src/shared/errors";
+import type { IncomingComment, IncomingMessage } from "../src/shared/types";
 import { recoverSends } from "../src/lib/outbound";
 import { asksForBusinessFact, unverifiedFact } from "../src/lib/policy";
 import { nextCursor, syncChannel } from "../src/lib/sync";

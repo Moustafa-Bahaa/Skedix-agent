@@ -21,6 +21,10 @@ const DEFAULTS: Record<string, () => Row> = {
   messages: () => ({ external_id: null, author_name: null, sent_by: "contact", processing_until: null, processing_attempts: 0 }),
   drafts: () => ({ message_id: null, final_text: null, model: null, confidence: null, status: "pending", sent_external_id: null, error: null, decided_at: null }),
   action_log: () => ({ ref_id: null, detail: {}, workspace_id: null }),
+  inbound_events: () => ({
+    status: "received", result: null, event: null, raw: null, conversation_id: null, message_id: null, attempts: 1, claimed_until: null,
+    next_attempt_at: now(), error: null, error_kind: null, retryable: true, occurred_at: null, processed_at: null,
+  }),
   outbound_actions: () => ({
     message_id: null, draft_id: null, status: "sending", attempts: 1, actor_user_id: null, resolved_by: null, external_id: null,
     error: null, started_at: now(), finished_at: null, finalized_at: null,
@@ -32,6 +36,7 @@ const UNIQUE: { table: string; cols: string[]; where?: (r: Row) => boolean }[] =
   { table: "conversations", cols: ["channel_id", "kind", "thread_key"] },
   { table: "messages", cols: ["conversation_id", "external_id"], where: has("external_id") },
   { table: "action_log", cols: ["id"] },
+  { table: "inbound_events", cols: ["channel_id", "type", "external_id"], where: has("external_id") },
   { table: "outbound_actions", cols: ["idempotency_key"] },
   { table: "outbound_actions", cols: ["conversation_id"], where: (r) => r.status === "sending" || r.status === "unknown" },
 ];
@@ -197,6 +202,9 @@ export class FakePostgrest {
           this.guard(table, { ...r, ...(body as Row) }, r);
           Object.assign(r, body);
         }
+      } else if (method === "DELETE") {
+        rows = this.t(table).filter(match);
+        this.tables[table] = this.t(table).filter((r) => !rows.includes(r));
       } else throw new PgError("PGRST000", `fake: ${method}`);
 
       const total = rows.length;

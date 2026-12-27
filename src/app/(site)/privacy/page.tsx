@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { BUSINESS } from "../../BusinessInfo";
+import { BUSINESS } from "@/config/business";
 import { Ar, CONTACT_EMAIL, En, LAST_UPDATED_AR, LAST_UPDATED_EN, LegalLinks } from "../../legal";
 
 export const metadata: Metadata = { title: "Privacy Policy · Skedix Agent" };

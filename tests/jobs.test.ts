@@ -159,6 +159,11 @@ describe("the worker", () => {
     const [a] = await enqueueJobs([agentJob(ws), agentJob(ws, 2)]);
     await world.patch("jobs", a.id, { type: "constructor" });
     expect(await runJobs(soon())).toMatchObject({ ran: 2, failed: 1, succeeded: 1 });
+    const [c] = await enqueueJobs([agentJob(ws, 3)]);
+    await world.patch("jobs", c.id, { payload: { conversationId: uid(3) } });
+    const run = vi.fn(async () => "ok");
+    expect(await runJobs(soon(), all(run))).toMatchObject({ failed: 1 }); // at once: it will never fit
+    expect(run).not.toHaveBeenCalled();
   });
 });
 
@@ -285,6 +290,18 @@ describe("the agent", () => {
     expect(await runJobs(soon())).toMatchObject({ succeeded: 1 });
     expect((await jobs())[0].result).toBe("dealt with already");
     expect(world.modelCalls).toBe(calls);
+  });
+
+  it("leaves an older message alone when a newer one failed too: that one has its own job", async () => {
+    const { ws } = await world.setup({ auto: false });
+    world.onModel = async () => { throw new Error("busy"); };
+    await handleEvent(comment("C1")).catch(() => {});
+    await world.insert("messages", { conversation_id: (await conv()).id, workspace_id: ws.id, direction: "in", sent_by: "contact", external_id: "C1b", text: "تاني", created_at: new Date(Date.now() + 1000).toISOString() });
+    world.onModel = null;
+    await forward();
+    await runJobs(soon());
+    expect((await jobs())[0].result).toBe("there is a newer message");
+    expect(await world.rows("drafts")).toHaveLength(0);
   });
 
   it("the job, the daily retry and a second worker together send one reply", async () => {

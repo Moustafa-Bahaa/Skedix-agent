@@ -31,7 +31,8 @@ interface Props {
     by: string;
     author: string | null;
   }[];
-  draft: { id: string; text: string; confidence: number | null } | null;
+  /** `failed`: the last attempt to send it was refused, so nothing was posted. */
+  draft: { id: string; text: string; confidence: number | null; failed: boolean } | null;
   /** A reply that may or may not have reached the platform. Nothing else is sent until it is settled. */
   unknownSend: { text: string; at: string } | null;
 }
@@ -62,7 +63,8 @@ export default function Thread({ backHref, conv, messages, draft, unknownSend }:
       const json = await res.json().catch(() => ({}));
       if (!res.ok) {
         router.refresh(); // someone else may have answered, or the outcome is now unknown
-        throw new Error(json.error ?? "حصل خطأ");
+        // 502: the platform's own words, often in English.
+        throw new Error(label === "send" && res.status === 502 && json.error ? `الرد ماتبعتش. السبب من ${PLATFORM[conv.platform]}: ${json.error}` : (json.error ?? "حصل خطأ"));
       }
       if (label === "check") setNotFound(json.settled === false);
       if (label === "send") {
@@ -248,7 +250,16 @@ export default function Thread({ backHref, conv, messages, draft, unknownSend }:
             هنا. رد عليه من {PLATFORM[conv.platform]} نفسه.
           </div>
         )}
-        {err && <div className="notice bad">{err}</div>}
+        {draft?.failed && !unknownSend && busy !== "send" && (
+          <div className="notice bad" role="alert">
+            آخر محاولة إرسال فشلت، والرد ماوصلش. كلامك لسه موجود: عدّله أو ابعته تاني. لو اتكررت، رد من {PLATFORM[conv.platform]} نفسه.
+          </div>
+        )}
+        {err && (
+          <div className="notice bad" role="alert">
+            {err}
+          </div>
+        )}
         {sentNote && !err && <div className="notice ok">الرد اتبعت.</div>}
 
         {draft && conf !== null && (

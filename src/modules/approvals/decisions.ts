@@ -1,4 +1,4 @@
-import { expireApprovals, failInterruptedApprovals, findApproval, insertApproval, listApprovalRows, moveApproval, pendingApprovalOf } from "@/lib/approval-store";
+import { expireApprovals, failInterruptedApprovals, findApproval, insertApproval, listApprovalRows, moveApproval, pendingApprovalOf, wasRejected } from "@/lib/approval-store";
 import { brandOf } from "@/lib/brand";
 import { findConversation, findOwnChannel, getConversation, getDraft, lastInboundMessage, updateConversation, updateDraft } from "@/lib/db";
 import type { SendOutcome } from "@/lib/outbound";
@@ -177,6 +177,8 @@ export async function decideInInbox(place: Place, draft: DraftRow, text: string,
     return async () => {};
   }
   if (open && !mayDecide(ws, by.role, open.risk)) throw forbidden();
+  // A "no" ends the request first and the draft a moment later: in between, the draft still looks open.
+  if (!open && text === draft.text && (await wasRejected(draft.id))) throw new ConflictError("المسودة دي اتعاملت خلاص");
 
   let row: ApprovalRow | null;
   if (open && open.fingerprint === fingerprintOf(place, tool, input) && Date.parse(open.expires_at) > Date.now()) {

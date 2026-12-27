@@ -8,6 +8,7 @@ import { FakePostgrest } from "./fake-postgrest";
  * Default database: in memory. To run on a real Postgres through PostgREST:
  *   TEST_POSTGREST_URL=http://127.0.0.1:3999 npm test
  * (a throwaway database with every file in supabase/migrations applied, plus:
+ *  alter table workspace_members drop constraint workspace_members_user_id_fkey;
  *  create function test_reset() returns void language sql as $$ truncate workspaces, waitlist, comments, action_log cascade $$;)
  */
 const REAL = process.env.TEST_POSTGREST_URL ?? "";

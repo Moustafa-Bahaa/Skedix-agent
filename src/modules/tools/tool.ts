@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { Usage } from "@/lib/llm";
 import type { FailureKind } from "@/modules/events/failures";
+import type { ActionType } from "@/modules/policy/settings";
 import type { ToolScope } from "./scope";
 
 /** What a tool is, and what calling one gives back. Types only; engine.ts gives them their meaning. */
@@ -14,22 +15,28 @@ export type Permission =
   | "memory:read"
   | "reply:draft"
   | "reply:send"
-  | "owner:notify";
+  | "owner:notify"
+  | "content:moderate";
 
 /**
  * low:    looks something up, or prepares something. May be dropped half way.
  * medium: changes our own inbox, or tells the owner.
- * high:   people outside see it. Needs a policy, and never runs without being on record first.
+ * high:   people outside see it. Always put to the policy engine, and never runs without being on record first.
  */
 export type Risk = "low" | "medium" | "high";
 
 /** ask: a person may still let this very action through. deny: not this way at all. */
-export type Verdict = { verdict: "allow" } | { verdict: "ask" | "deny"; reason: string };
+export type Verdict = { verdict: "allow"; reason?: string } | { verdict: "ask" | "deny"; reason: string };
+
+/** done: it happened. not_done: it certainly did not. unknown: nobody can tell yet. */
+export type Outcome = "done" | "not_done" | "unknown";
 
 export interface Done<O> {
   output: O;
   /** For the record. Short and safe: a status, a count. Never what people wrote, or the reply. */
   detail: string;
+  /** Set by high risk tools when it didn't simply happen. */
+  outcome?: Outcome;
   /** Set by tools that ask the model. */
   model?: string;
   usage?: Usage;
@@ -54,7 +61,16 @@ type Policy<I> = (scope: ToolScope, input: I) => Promise<Verdict>;
 export type Tool<N extends string = string, I = unknown, O = unknown> = Base<N, I, O> &
   (
     | { risk: "low" | "medium"; approval: "never" | "always"; policy?: Policy<I> }
-    | { risk: "high"; approval: "unless_policy_allows" | "always"; policy: Policy<I> }
+    | {
+        risk: "high";
+        approval: "unless_policy_allows" | "always";
+        /** What kind of action it is to the policy engine. */
+        action: ActionType;
+        /** The words others will see, for the policy engine. */
+        outgoing?: (input: I) => string;
+        /** What this tool asks for on top of the policy engine. */
+        policy?: Policy<I>;
+      }
   );
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a list of tools with different inputs
 export type AnyTool = Tool<string, any, any>;
@@ -89,8 +105,9 @@ export interface ToolError {
 }
 
 /** Every call gives back one of these, and never throws. */
-export type ToolResult<I = unknown, O = unknown> = { tool: string; ms: number } & (
-  | { ok: true; input: I; output: O; detail: string; model?: string; usage?: Usage }
+/** `approvalUsed`: this call, and no other, used up the approval it was given. */
+export type ToolResult<I = unknown, O = unknown> = { tool: string; ms: number; approvalUsed?: true } & (
+  | { ok: true; input: I; output: O; detail: string; outcome: Outcome; model?: string; usage?: Usage }
   | { ok: false; input?: I; error: ToolError }
 );
 

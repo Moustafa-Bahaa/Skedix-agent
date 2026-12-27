@@ -18,15 +18,15 @@ const Body = z.discriminatedUnion("action", [
 
 export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
   try {
-    const { ws, user } = await requireApi();
+    const { ws, user, role } = await requireApi();
     const { id } = await ctx.params;
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
     const b = parsed.data;
-    if (b.action === "reply") return NextResponse.json(await sendOwnerReply(ws, id, b.text, b.draftId, user.id));
+    if (b.action === "reply") return NextResponse.json(await sendOwnerReply(ws, id, b.text, b.draftId, user.id, role));
     if (b.action === "settle") return NextResponse.json(await settleUnknownSend(ws, id, b.how, user.id));
     if (b.action === "done") await setConversationDone(ws, id);
-    if (b.action === "hide") await hideSpam(ws, id);
+    if (b.action === "hide") await hideSpam(ws, id, user.id);
     if (b.action === "redraft") return NextResponse.json(await redraft(ws, id));
     if (b.action === "spam") await markSpam(ws, id);
     if (b.action === "reopen") await reopenConversation(ws, id);

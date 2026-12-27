@@ -24,7 +24,7 @@ const cls = (o: Partial<Classification>): Classification => ({
   ...o,
 });
 
-const on = { autoReplyEnabled: true, autoRepliesLastHour: 0, replyConfidence: 0.95 };
+const on = { autonomy: "semi_autonomous" as const, autoRepliesLastHour: 0, replyConfidence: 0.95 };
 
 describe("decide", () => {
   it("never closes spam on the AI's word unless the owner allows it", () => {
@@ -40,7 +40,7 @@ describe("decide", () => {
   it("holds anything about money or promises", () =>
     expect(decide(cls({ mentionsMoneyOrPromise: true }), brand, on).action).toBe("needs_approval"));
   it("holds everything when auto-reply is off", () =>
-    expect(decide(cls({}), brand, { ...on, autoReplyEnabled: false }).action).toBe("needs_approval"));
+    expect(decide(cls({}), brand, { ...on, autonomy: "suggest_only" }).action).toBe("needs_approval"));
   it("auto-replies to confident praise", () => expect(decide(cls({}), brand, on).action).toBe("auto_reply"));
   it("auto-replies to a matched faq only", () => {
     expect(decide(cls({ category: "faq", faqId: "f1" }), brand, on).action).toBe("auto_reply");

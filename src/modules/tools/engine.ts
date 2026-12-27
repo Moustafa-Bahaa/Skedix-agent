@@ -1,6 +1,8 @@
 import { closeToolCall, openToolCall, recordToolCall } from "@/lib/tool-log";
+import { claimApproval } from "@/modules/approvals/grants";
 import { classifyFailure } from "@/modules/events/failures";
 import { unlessAborted } from "@/shared/abort";
+import { authorize } from "./gate";
 import type { ToolRegistry } from "./registry";
 import { belongsTogether, type ToolScope } from "./scope";
 import type { AnyTool, CallStage, Done, Permission, ToolErrorCode, ToolResult } from "./tool";
@@ -13,6 +15,8 @@ export interface ToolCall {
   granted: ReadonlySet<Permission>;
   /** The agent run this is part of, and whether that run is on record. Null: called on its own. */
   run?: { id: string | null; onRecord: boolean } | null;
+  /** A person's approval of exactly this action. Checked and used up here; only modules/approvals passes one. */
+  approvalId?: string;
   /** Stops the call before it starts to act. Low risk work is also dropped half way. */
   signal?: AbortSignal;
 }
@@ -43,6 +47,7 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
   let tool: AnyTool | null = null;
   let input: unknown;
   let recordId: string | null = null;
+  let approval: ToolScope["approval"] = null;
   let result: ToolResult;
 
   try {
@@ -63,13 +68,16 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
 
     stage = "policy";
     if (tool.risk === "high" && call.run && !call.run.onRecord) throw new Halt("not_recorded", "this run could not be recorded, so nothing is sent by itself");
-    const v = tool.policy ? await tool.policy(scope, input) : { verdict: "allow" as const };
+    const v = await authorize(tool, scope, input);
     if (v.verdict === "deny") throw new Halt("policy_denied", v.reason);
 
-    // A person approves in the inbox (modules/approvals), which sends by itself: a caller can't claim to be approved.
     stage = "approval";
-    if (v.verdict === "ask") throw new Halt("approval_required", v.reason);
-    if (tool.approval === "always") throw new Halt("approval_required", "a person must approve this");
+    if (call.approvalId) {
+      const c = await claimApproval(call.approvalId, scope, tool.name, input);
+      if (!c.ok) throw new Halt("approval_required", c.reason);
+      approval = { id: c.approval.id, by: c.approval.decided_by, draftId: c.approval.draft_id };
+    } else if (v.verdict === "ask") throw new Halt("approval_required", v.reason);
+    else if (tool.approval === "always") throw new Halt("approval_required", "a person must approve this");
 
     stage = "execution";
     if (tool.risk !== "low") {
@@ -77,13 +85,15 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
       if (!recordId && tool.risk === "high") throw new Halt("not_recorded", "this could not be recorded, so it was not done");
     }
     if (signal.aborted) throw new Halt("cancelled", "stopped before it started");
-    const work = tool.run(scope, input, signal);
+    const work = tool.run({ ...scope, approval, runId: call.run?.id ?? null }, input, signal);
     const done: Done<unknown> = tool.risk === "low" ? await unlessAborted(work, signal) : await work; // acting is never abandoned: its outcome would be unknown
 
     stage = "result";
     const output = tool.output.safeParse(done.output);
     if (!output.success) throw new Halt("invalid_output", `unexpected result: ${output.error.issues.map((i) => i.path.join(".") || "output").join(", ")}`);
-    result = { tool: tool.name, ms: Date.now() - started, ok: true, input, output: output.data, detail: done.detail, model: done.model, usage: done.usage };
+    // Why it was allowed belongs on the record as much as why something was not.
+    const detail = tool.risk === "high" ? `${done.detail} (${approval ? `approval ${approval.id.slice(0, 8)}` : v.reason})` : done.detail;
+    result = { tool: tool.name, ms: Date.now() - started, ok: true, input, output: output.data, detail, outcome: done.outcome ?? "done", model: done.model, usage: done.usage };
   } catch (err) {
     const base = { tool: call.tool, ms: Date.now() - started, ok: false as const, input };
     const halt = err instanceof Halt ? err : signal.aborted && err === signal.reason ? new Halt("cancelled", "stopped before it finished") : null;
@@ -95,6 +105,7 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
       result = { ...base, error: { code: "execution_failed", stage, message: f.message, kind: f.kind, retryable: f.retryable, cause: err } };
     }
   }
+  if (approval) result.approvalUsed = true;
   await (recordId ? closeToolCall(recordId, result) : recordToolCall(call, tool?.risk ?? null, result));
   return result;
 }

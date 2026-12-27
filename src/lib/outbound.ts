@@ -3,6 +3,7 @@ import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { AppError, certainlyNotSent, ConflictError } from "@/shared/errors";
 import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
+import { markDraftExecuted, markDraftNotPosted } from "./approval-store";
 import {
   claimAction,
   findAction,
@@ -183,6 +184,7 @@ async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: Conversatio
     created_at: at,
   });
   if (a.draft_id) await updateDraft(a.draft_id, { status: "sent", final_text: a.text, sent_external_id: a.external_id, decided_at: at });
+  if (a.draft_id) await markDraftExecuted(a.draft_id, at).catch((err) => console.error("[approval] not marked as carried out:", err));
   // Leaves the conversation alone if the person wrote again after this reply started. The
   // message being answered never counts as "again", even if Meta's clock runs ahead of ours.
   const answered = a.message_id ? await messageTime(a.message_id) : null;
@@ -285,6 +287,7 @@ export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv
   const moved = await moveAction(a.id, "unknown", { status: "failed", resolved_by: actor, error: "a person confirmed it was not posted" });
   if (moved) {
     await audit(ws, "send_not_posted", moved, actor, null);
+    if (moved.draft_id) await markDraftNotPosted(moved.draft_id).catch((err) => console.error("[approval] not corrected:", err));
     await updateConversation(conv.id, { status: "pending_approval", decision_reason: REASON.notPosted });
   }
   return { settled: Boolean(moved) };

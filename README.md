@@ -30,6 +30,7 @@
    - و`0007_agent_executions.sql` قبل الكود بتاعه: من غيره المساعد هيكتب مسودات بس، ومش هيرد لوحده.
    - و`0008_tool_executions.sql` قبل الكود بتاعه، لنفس السبب.
    - و`0009_knowledge_memory.sql` قبل الكود بتاعه: من غيره المساعد هيعرف اللي في الإعدادات بس، ومش هيرد لوحده.
+   - و`0010_policy_approvals.sql` قبل الكود بتاعه: من غيره الإرسال من صندوق الوارد هيفضل شغال، بس الموافقات مش هتتسجل.
 2. **الدخول في Supabase:**
    1. من Authentication ← URL Configuration، خلي Site URL هو رابط الموقع، وضيف `https://<الموقع>/auth/callback` في Redirect URLs.
    2. من Authentication ← Sign In / Providers، فعّل Google وحط بيانات OAuth من Google Cloud.
@@ -182,7 +183,7 @@ src/
   lib/ai/              الكابشن، الخطة، تصنيف الكومنتات والردود، التقرير
   lib/llm/             الاتصال بـ Gemini أو Claude، حسب `AI_PROVIDER`
   lib/meta/            Graph API والتحقق من الـ webhook
-  lib/policy.ts        القرار: يرد لوحده ولا يستنى موافقتك
+  modules/policy/      القرار: يرد لوحده ولا يستنى موافقتك
   lib/agent.ts         خطوات التعامل مع الكومنت
   lib/outbound.ts      المكان الوحيد اللي بيبعت ردود
   modules/             قواعد المحادثات، قرارات صاحب الصفحة، التقارير، وواجهة المنصات

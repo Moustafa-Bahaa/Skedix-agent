@@ -12,7 +12,7 @@ type Row = Record<string, unknown>;
 const now = () => new Date().toISOString();
 
 const DEFAULTS: Record<string, () => Row> = {
-  workspaces: () => ({ brand: {}, auto_reply_enabled: false, telegram_chat_id: null, telegram_link_code: null }),
+  workspaces: () => ({ brand: {}, policy: {}, auto_reply_enabled: false, telegram_chat_id: null, telegram_link_code: null }),
   channels: () => ({ username: null, access_token: null, status: "active", error: null, synced_at: null, sync_gaps: [], sync_rev: 0 }),
   conversations: () => ({
     contact_id: null, contact_name: null, post_id: null, post_text: null, status: "new", category: null,
@@ -34,6 +34,10 @@ const DEFAULTS: Record<string, () => Row> = {
     confirmed_at: now(), version: 1, created_by: null, updated_by: null, updated_at: now(),
   }),
   workspace_memories: () => ({ conversation_id: null, expires_at: null }),
+  approval_requests: () => ({
+    message_id: null, draft_id: null, agent_execution_id: null, content: null, risk_reasons: [], status: "pending", decided_by: null, decided_at: null, note: null,
+    execution_started_at: null, executed_at: null, error: null, error_code: null,
+  }),
   inbound_events: () => ({
     status: "received", result: null, event: null, raw: null, conversation_id: null, message_id: null, attempts: 1, claimed_until: null,
     next_attempt_at: now(), error: null, error_kind: null, retryable: true, occurred_at: null, processed_at: null,
@@ -45,11 +49,14 @@ const DEFAULTS: Record<string, () => Row> = {
 };
 
 const has = (...cols: string[]) => (r: Row) => cols.every((c) => r[c] !== null && r[c] !== undefined);
+const open = (r: Row) => r.status === "pending" || r.status === "approved";
 const UNIQUE: { table: string; cols: string[]; where?: (r: Row) => boolean }[] = [
   { table: "conversations", cols: ["channel_id", "kind", "thread_key"] },
   { table: "messages", cols: ["conversation_id", "external_id"], where: has("external_id") },
   { table: "action_log", cols: ["id"] },
   { table: "inbound_events", cols: ["channel_id", "type", "external_id"], where: has("external_id") },
+  { table: "approval_requests", cols: ["draft_id"], where: (r) => open(r) && r.draft_id != null },
+  { table: "approval_requests", cols: ["conversation_id", "tool"], where: (r) => open(r) && r.draft_id == null },
   { table: "outbound_actions", cols: ["idempotency_key"] },
   { table: "outbound_actions", cols: ["conversation_id"], where: (r) => r.status === "sending" || r.status === "unknown" },
 ];

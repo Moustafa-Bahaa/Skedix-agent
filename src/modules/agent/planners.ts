@@ -1,9 +1,10 @@
-import { approvedReplies, decide, verifiedAnswer, violatesBrand } from "@/lib/policy";
+import { approvedReplies, approvedText, decide, violatesBrand } from "@/lib/policy";
 import { publicName } from "@/lib/links";
 import { pick, REASON } from "@/modules/conversations/rules";
+import { autonomyOf, policyOf } from "@/modules/policy/settings";
 import { restrictedTopic } from "@/modules/knowledge/item";
 import type { InputOf, ToolName } from "@/modules/tools/catalog";
-import type { Platform } from "@/shared/types";
+import { replyToolFor } from "@/modules/tools/scope";
 import type { AgentTask, RunContext } from "./context";
 import type { Facts, Step } from "./state";
 
@@ -18,8 +19,6 @@ export type Planner = (ctx: RunContext, facts: Facts) => Step;
 const use = <N extends ToolName>(tool: N, input: InputOf<N>, why: string, o: { optional?: boolean } = {}): Step => ({ do: "use_tool", tool, input, why, ...o });
 const done = (ending: Extract<Step, { do: "finish" }>["ending"], outcome: string, why: string): Step => ({ do: "finish", ending, outcome, why });
 
-const COMMENT_REPLY = { facebook: "reply_to_facebook_comment", instagram: "reply_to_instagram_comment" } as const satisfies Record<Platform, ToolName>;
-
 const answerMessage: Planner = (ctx, { classification: cls, results }) => {
   const { brand, msg, conv, rules } = ctx;
   if (conv.kind === "comment" && conv.post_id && !conv.post_text && !results.read_post) return use("read_post", {}, "a comment is read with its post");
@@ -28,7 +27,10 @@ const answerMessage: Planner = (ctx, { classification: cls, results }) => {
   // Closed or handed over: nothing is drafted for spam and complaints.
   // The hourly count is left to the gate, which reads it at the moment of sending.
   const plan = decide(cls, brand, {
-    autoReplyEnabled: ctx.ws.auto_reply_enabled && !ctx.draftOnly,
+    autonomy: ctx.draftOnly ? "suggest_only" : autonomyOf(ctx.ws),
+    settings: policyOf(ctx.ws),
+    platform: ctx.channel.platform,
+    kind: conv.kind,
     autoRepliesLastHour: 0,
     text: msg.text,
     aiMayCloseSpam: brand.spam.useAi,
@@ -49,7 +51,7 @@ const answerMessage: Planner = (ctx, { classification: cls, results }) => {
   let reason = plan.reason;
   if (plan.action === "auto_reply") {
     // The model chooses the category; the words that go out by themselves are the owner's.
-    const reply = conv.kind === "message" ? "reply_to_private_message" : COMMENT_REPLY[ctx.channel.platform];
+    const reply = replyToolFor(ctx.channel, conv);
     const sent = results[reply];
     if (!sent) {
       const texts = approvedReplies(brand, cls, publicName(msg.author_name ?? conv.contact_name));
@@ -85,9 +87,7 @@ const answerMessage: Planner = (ctx, { classification: cls, results }) => {
 
   const draft = results.generate_reply_draft;
   if (!draft?.ok) return use("generate_reply_draft", {}, reason);
-  // Only what a person approved counts as known: never an earlier reply, and never a note.
-  const facts = results.search_brand_knowledge?.ok ? results.search_brand_knowledge.output.matches.map((m) => `${m.title}\n${m.text}`) : [];
-  const verified = [cls.category === "faq" ? (verifiedAnswer(brand, cls.faqId) ?? "") : "", ...facts].join("\n");
+  const verified = approvedText(brand, cls, results.search_brand_knowledge?.ok ? results.search_brand_knowledge.output.matches : []);
   const topic = rules && restrictedTopic(rules, draft.output.text);
   const doubt = topic ? `touches a restricted topic (${topic})` : violatesBrand(draft.output.text, brand, verified);
   return use("request_approval", { ...draft.output, reason: doubt ? `held: ${doubt}` : reason }, reason);

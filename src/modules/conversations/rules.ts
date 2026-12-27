@@ -26,6 +26,7 @@ export const REASON = {
   /** The last reply may or may not have been posted (see lib/outbound.ts). */
   sendUnknown: "send: outcome unknown",
   notPosted: "owner: the reply was not posted",
+  replyRejected: "owner: rejected the suggested reply",
   doneByOwner: "handled by owner",
   spamByOwner: "spam by owner",
   hiddenByOwner: "hidden as spam by owner",
@@ -62,7 +63,7 @@ export const settledByOwner = (c: Pick<ConversationRow, "status" | "decision_rea
   c.status === "replied" || CLOSED_BY_OWNER.includes(c.decision_reason ?? "");
 
 /** Reasons that say what the owner, the queue or the platform did. Only the code behind each may write them. */
-const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted];
+const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted, REASON.replyRejected];
 export const isReservedReason = (reason: string) => RESERVED.includes(reason) || reason.startsWith(REASON.working);
 
 /** Meta lets a page answer a private message normally only within 24 hours of the person's last message. */

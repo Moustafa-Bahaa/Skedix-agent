@@ -204,7 +204,7 @@ describe("5. unsafe automatic replies", () => {
     id: "t", name: "T",
     faqs: [{ id: "ok", question: "ابدأ منين", answer: "ابدأ بـ HTML وبعدها CSS" }, { id: "empty", question: "x", answer: " " }, { id: "todo", question: "x", answer: "PLACEHOLDER: write it" }],
   });
-  const on = { autoReplyEnabled: true, autoRepliesLastHour: 0, replyConfidence: 0.95 };
+  const on = { autonomy: "semi_autonomous" as const, autoRepliesLastHour: 0, replyConfidence: 0.95 };
   const faq = (faqId: string) => decide({ category: "faq", faqId, mentionsMoneyOrPromise: false, isHostile: false, confidence: 0.99, reason: "" }, brand, on).action;
 
   it("answers a faq only from a real, filled-in answer", () => {

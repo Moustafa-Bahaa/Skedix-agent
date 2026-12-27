@@ -44,7 +44,7 @@ app/  (الشاشات والـ API)
 | `modules/tools/registry.ts` | سجل الأدوات، وبيرفض أي أداة تعريفها ناقص |
 | `modules/tools/engine.ts` | الطريق الوحيد لتشغيل أداة |
 | `modules/tools/catalog/` | الأدوات نفسها |
-| `modules/tools/reply-policy.ts` | البوابة قبل أي رد تلقائي |
+| `modules/tools/gate.ts` | البوابة: بتعرض أي حاجة الناس هتشوفها على محرك السياسات، بالإعدادات وقتها |
 | `lib/tool-log.ts` | جدول `tool_executions` |
 | `modules/knowledge/item.ts` | أنواع المعلومات، والتحقق منها، وإمتى تعتبر قديمة |
 | `modules/knowledge/manage.ts` | إضافة وتعديل وحذف المعلومات والمستندات، للناس بس |
@@ -56,7 +56,13 @@ app/  (الشاشات والـ API)
 | `modules/integrations/` | واجهة المنصات (`SocialPlatform`) واختيار المنصة المناسبة لكل حساب |
 | `lib/agent.ts` | القواعد الثابتة قبل المساعد (سبام، ردود سريعة)، والطابور، وإعادة المحاولة |
 | `lib/outbound.ts` | المكان الوحيد اللي بيبعت ردود |
-| `lib/policy.ts` | القرار النهائي: يرد لوحده ولا يستنى موافقة |
+| `modules/policy/engine.ts` | القرار النهائي: ينفّذ لوحده ولا يستنى موافقة ولا يتسلم لصاحب الصفحة |
+| `modules/policy/settings.ts` | مستويات الاستقلالية وقواعد مساحة العمل |
+| `modules/approvals/requests.ts` | طلب الموافقة على إجراء محدد |
+| `modules/approvals/decisions.ts` | الموافقة والرفض والإلغاء والتنفيذ |
+| `modules/approvals/grants.ts` | بصمة الإجراء، واستخدام الموافقة مرة واحدة |
+| `lib/approval-store.ts` | جدول `approval_requests` |
+| `lib/policy.ts` | فحوصات الكلام: أرقام، لينكات، كلمات ممنوعة، والردود المعتمدة |
 | `lib/sync.ts` | قراية الكومنتات الجديدة وتشغيل الطابور |
 | `lib/db.ts` | كل التعامل مع قاعدة البيانات |
 | `lib/llm/` | واجهة الموديل (`LlmProvider`) وتنفيذها لـ Gemini وClaude |
@@ -65,7 +71,7 @@ app/  (الشاشات والـ API)
 ## قواعد متتكسرش
 
 1. الرد مبيخرجش غير من `lib/outbound.ts`، عشان الحجز ومنع التكرار ميتخطوش.
-2. الموديل بيصنّف ويكتب مسودات بس. القرار في `lib/policy.ts`.
+2. الموديل بيصنّف ويكتب مسودات بس. القرار في `modules/policy/engine.ts`.
 3. أي رقم محادثة أو حساب جاي في طلب بيتدوّر عليه جوه مساحة العمل: `findConversation` و`findOwnChannel`. الدوال اللي بتاخد الرقم لوحده للاستخدام الداخلي بس.
 4. متغيرات البيئة بتتقري من `config/` بس، ومفتاح قاعدة البيانات بيستخدمه `lib/db.ts` بس.
 5. `shared/` مبيعتمدش على أي حاجة في المشروع، ومفيش اعتماد دائري.
@@ -151,7 +157,7 @@ from agent_executions order by created_at desc limit 20;
 1. المحرك عمره ما بيرمي خطأ. بيرجّع `ok: true` ومعاها `output`، أو `ok: false` ومعاها `error` فيه `code` و`stage` و`retryable`.
 2. الأداة بتاخد المحادثة والحساب من `ToolScope`، ومفيش مدخل بيغيّرهم.
 3. الصلاحيات بيحددها كودنا حسب نوع المهمة. تشغيل "مسودة بس" مبياخدش `reply:send`.
-4. المحرك مفيهوش طريقة تقول "أنا معايا موافقة". الموافقة بتحصل من صندوق الوارد، وهو اللي بيبعت.
+4. الموافقة بتوصل للمحرك برقمها بس، من `modules/approvals`. المحرك بيقراها من القاعدة ويتأكد منها ويستخدمها مرة واحدة.
 5. الأسباب المحجوزة، زي "صاحب الصفحة قفلها"، بتترفض لو جت من أداة.
 
 | الخطورة | معناها | التسجيل |
@@ -160,7 +166,7 @@ from agent_executions order by created_at desc limit 20;
 | `medium` | بتغيّر صندوق الوارد أو بتنبه صاحب الصفحة | قبل وبعد |
 | `high` | الناس بره بتشوفها | قبل وبعد، ولو التسجيل فشل مبتتنفذش |
 
-الأدوات: `get_conversation`, `get_customer`, `search_brand_knowledge`, `recall_memory`, `read_post`, `generate_reply_draft`, `reply_to_facebook_comment`, `reply_to_instagram_comment`, `reply_to_private_message`, `request_approval`, `send_telegram_notification`, `mark_conversation_handled`, `escalate_conversation`.
+الأدوات: `get_conversation`, `get_customer`, `search_brand_knowledge`, `recall_memory`, `read_post`, `generate_reply_draft`, `reply_to_facebook_comment`, `reply_to_instagram_comment`, `reply_to_private_message`, `hide_comment`, `request_approval`, `send_telegram_notification`, `mark_conversation_handled`, `escalate_conversation`.
 
 `get_conversation` مسجلة ومتجربة، بس مخطط الرد الحالي مش محتاجها لأن المحادثة بتيجي مع السياق.
 
@@ -174,6 +180,36 @@ order by created_at desc;
 ```
 
 الصفوف بتتمسح بعد 30 يوم، ومفيهاش كلام الناس ولا نص الردود. نص أي رد اتبعت موجود في `outbound_actions`.
+
+## السياسات والموافقات
+
+```
+إجراء الناس هتشوفه -> محرك السياسات -> تنفيذ
+                                    -> طلب موافقة -> شخص يقرر -> فحص من جديد -> تنفيذ مرة واحدة
+                                    -> تسليم لصاحب الصفحة
+```
+
+**الاستقلالية:** `suggest_only` كل حاجة بتستنى. `semi_autonomous` اللي القواعد بتسمح بيه بيخرج لوحده. `autonomous` اسم بس، ومفيش كود بيديه. المستوى متخزن في زرار الرد التلقائي (`auto_reply_enabled`)، عشان ميبقاش في مكانين.
+
+**القواعد:** الأساسية في `engine.ts`، وصاحب المساحة يقدر يقفل اللي في `OPTIONAL_RULES` ويضيف قواعد من عنده. القاعدة المضافة بتشدد بس، ومينفعش تسمح. لو أكتر من قاعدة انطبقت، الأشد بيكسب.
+
+**حالات الطلب:**
+
+| الحالة | معناها |
+|---|---|
+| `pending` | مستني قرار |
+| `approved` | اتوافق عليه ولسه متنفذش، أو بيتنفذ |
+| `rejected` | اترفض |
+| `expired` | وقته خلص |
+| `cancelled` | اتلغى، أو الرد اتغير، أو المحادثة اتقفلت، أو الشخص كتب تاني |
+| `executed` | اتنفذ |
+| `execution_failed` | فشل. لو `error_code` هو `unknown_outcome` يبقى مش معروف وصل ولا لأ، وبيتصحح لوحده لما نعرف |
+
+1. الموافقة مربوطة ببصمة: الأداة، ومدخلاتها، والرسالة، والمحادثة، والحساب، ومساحة العمل. أي حرف يتغير يبقى إجراء تاني.
+2. الإرسال من صندوق الوارد قرار برضه: نفس الكلام بيوافق على الطلب، والكلام المعدل بيلغيه ويتسجل كإجراء جديد باسم اللي بعته.
+3. صلاحية اللي وافق بتتفحص تاني وقت التنفيذ.
+4. مفيش حاجة بتنفذ موافقة لوحدها بعد ما السيرفر يقفل. حد لازم يوافق تاني على نفس الطلب.
+5. الردود السريعة ردود ثابتة كتبها صاحب الصفحة، وليها مسارها، ومبتعديش على محرك السياسات.
 
 ## المعرفة والذاكرة
 

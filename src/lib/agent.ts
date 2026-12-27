@@ -1,6 +1,7 @@
 import { runAgent } from "@/modules/agent/runtime";
 import { personalizeReply, pick, REASON, settledByOwner } from "@/modules/conversations/rules";
 import type { NormalizedEvent } from "@/modules/events/event";
+import { proposeReply, replyRisk } from "@/modules/approvals/requests";
 import { platformOf } from "@/modules/integrations";
 import { isGone } from "@/shared/errors";
 import type { ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
@@ -9,7 +10,6 @@ import {
   countAutoRepliesSince,
   getChannel,
   getConversation,
-  insertDraft,
   insertMessage,
   lastInboundMessage,
   listAutoClosedComments,
@@ -18,7 +18,6 @@ import {
   claimConversation,
   claimMessage,
   claimStatus,
-  dropPendingDraft,
   listClaimed,
   requeueUndecided,
   listChannels,
@@ -27,6 +26,7 @@ import {
   releaseMessage,
   updateConversation,
 } from "./db";
+import { dropPendingDraft, insertDraft } from "./drafts";
 import { failMessageEvent, settleMessageEvent } from "./event-log";
 import { publicName, restrictedLink } from "./links";
 import { autoKey, blockedByEarlierSend, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
@@ -282,15 +282,15 @@ async function sendQuickReply(
 ) {
   const name = publicName(msg.author_name ?? conv.contact_name);
   const ownerActed = ownerWatch(conv);
+  const place = { ws, channel, conv, msg };
+  const propose = (text: string, why: string) =>
+    proposeReply(place, { text, model: "quick-reply", confidence: 1, reason: `held: ${why}`, risk: replyRisk(place, text, { doubt: why }) });
   const texts = rule.replies.filter((r) => r.trim()).map((r) => personalizeReply(r, name));
   // Contact links and unsafe links need a person, unless the owner put them in the allowed links.
   const safe = texts.filter((t) => !restrictedLink(t, brand.spam.allowedLinks));
   const text = pick(safe.length ? safe : texts);
   if (!safe.length) {
-    await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
-    await updateConversation(conv.id, {
-      status: "pending_approval", error: null, decision_reason: `held: quick reply has a restricted link (${restrictedLink(text, brand.spam.allowedLinks)?.raw})`,
-    });
+    await propose(text, `quick reply has a restricted link (${restrictedLink(text, brand.spam.allowedLinks)?.raw})`);
     return { status: "pending_approval" as const, rule: rule.id };
   }
   const sentLastHour = await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString(), "quick_reply");
@@ -305,8 +305,7 @@ async function sendQuickReply(
     if (out.status === "unknown") return { status: "unknown" as const };
     if (out.status === "superseded") return { status: "answered" as const };
     // Answered before (the owner reopened it), or another reply is unsettled: a person decides.
-    await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
-    await updateConversation(conv.id, { status: "pending_approval", error: null, decision_reason: `held: ${out.status === "busy" ? "another reply is unsettled" : "already answered automatically"}` });
+    await propose(text, out.status === "busy" ? "another reply is unsettled" : "already answered automatically");
     return { status: "pending_approval" as const, rule: rule.id };
   } catch (err) {
     if (isGone(err)) {

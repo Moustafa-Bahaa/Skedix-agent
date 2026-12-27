@@ -1,8 +1,12 @@
 import { z } from "zod";
-import { insertDraft, pendingDraft, updateConversation } from "@/lib/db";
+import { pendingDraft, updateConversation } from "@/lib/db";
+import { approvedText, violatesBrand } from "@/lib/policy";
 import { sendTelegram, telegramReady } from "@/lib/telegram";
+import { proposeReply, replyRisk } from "@/modules/approvals/requests";
 import { CATEGORY_LABEL, isReservedReason } from "@/modules/conversations/rules";
+import { restrictedTopic } from "@/modules/knowledge/item";
 import { NotFoundError } from "@/shared/errors";
+import type { DraftRow } from "@/shared/types";
 import { defineTool } from "../tool";
 import { SourceSchema } from "./reading";
 
@@ -11,28 +15,34 @@ import { SourceSchema } from "./reading";
 /** Kept in conversations.decision_reason, where some values mean "the owner did this" or "it is queued". */
 const Reason = z.string().min(1).max(500).refine((r) => !isReservedReason(r), "this reason is reserved");
 
+const Written = z.strictObject({ text: z.string().max(20_000), model: z.string(), confidence: z.number(), sources: z.array(SourceSchema).max(100).optional(), reason: Reason });
+
 export const requestApproval = defineTool({
   name: "request_approval",
   description: "Leaves a reply in the inbox for the owner to approve, edit or drop.",
   input: z.union([
     z.strictObject({ draftId: z.string().min(1), reason: Reason }),
-    z.strictObject({ text: z.string().max(20_000), model: z.string(), confidence: z.number(), sources: z.array(SourceSchema).max(100).optional(), reason: Reason }),
+    Written,
   ]),
   output: z.object({ draftId: z.string() }),
   permissions: ["reply:draft", "conversation:write"],
   risk: "medium",
   approval: "never",
-  async run({ conv, msg }, input) {
-    let draftId: string;
+  async run(scope, input) {
+    const { conv, brand, classification, rules, recalled } = scope;
+    let draft: DraftRow | undefined;
     if ("draftId" in input) {
-      if ((await pendingDraft(conv.id))?.id !== input.draftId) throw new NotFoundError();
-      draftId = input.draftId;
-    } else {
-      const { text, model, confidence, sources } = input;
-      draftId = (await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model, confidence, ...(sources?.length ? { sources } : {}) })).id;
+      draft = (await pendingDraft(conv.id)) ?? undefined;
+      if (draft?.id !== input.draftId) throw new NotFoundError();
     }
-    await updateConversation(conv.id, { status: "pending_approval", decision_reason: input.reason });
-    return { output: { draftId }, detail: "draft waiting" };
+    const { text, model, confidence, sources } = draft ? { text: draft.text, model: draft.model ?? "", confidence: draft.confidence ?? 0, sources: undefined } : (input as z.infer<typeof Written>);
+    const risk = replyRisk(scope, text, {
+      classification, confidence,
+      restrictedTopic: rules && restrictedTopic(rules, `${scope.msg.text}\n${text}`),
+      doubt: violatesBrand(text, brand, model === "approved-text" ? text : approvedText(brand, classification, recalled.knowledge)),
+    });
+    const { draftId, approvalId } = await proposeReply(scope, { text, model, confidence, reason: input.reason, risk, sources, draft, runId: scope.runId });
+    return { output: { draftId }, detail: approvalId ? `draft waiting, ${risk.level} risk, approval ${approvalId.slice(0, 8)}` : "draft waiting, but the request was not recorded" };
   },
 });
 

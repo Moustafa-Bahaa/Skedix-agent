@@ -1,0 +1,199 @@
+import { expireApprovals, failInterruptedApprovals, findApproval, insertApproval, listApprovalRows, moveApproval, pendingApprovalOf } from "@/lib/approval-store";
+import { brandOf } from "@/lib/brand";
+import { findConversation, findOwnChannel, getConversation, getDraft, lastInboundMessage, updateConversation, updateDraft } from "@/lib/db";
+import type { SendOutcome } from "@/lib/outbound";
+import type { Classification } from "@/modules/conversations/classification";
+import { REASON, settledByOwner } from "@/modules/conversations/rules";
+import { mayDecide } from "@/modules/policy/settings";
+import { tools } from "@/modules/tools/catalog";
+import { executeTool } from "@/modules/tools/engine";
+import type { ToolRegistry } from "@/modules/tools/registry";
+import { replyToolFor } from "@/modules/tools/scope";
+import type { Permission, ToolResult } from "@/modules/tools/tool";
+import { AppError, ConflictError, NotFoundError } from "@/shared/errors";
+import { isUuid } from "@/shared/text";
+import type { ApprovalRow, ApprovalStatus, DraftRow, Role, WorkspaceRow } from "@/shared/types";
+import { fingerprintOf } from "./grants";
+import { approvalRow, audit, replyRisk, type Place } from "./requests";
+
+/**
+ * What people decide about proposed actions, and carrying them out:
+ *
+ *   pending -> approved -> executed | execution_failed
+ *           -> rejected | expired | cancelled
+ *
+ * An approved action goes through the tool engine like any other, which checks the policy
+ * again and uses the approval up before anything happens.
+ */
+
+export interface Person {
+  id: string;
+  role: Role;
+}
+
+const now = () => new Date().toISOString();
+const forbidden = () => new AppError(403, "الإجراء ده محتاج موافقة صاحب المساحة أو أدمن");
+
+/** Ends what ran out of time or was cut off. Called before listing or deciding, and once a day. */
+export async function tidyApprovals(ws: WorkspaceRow) {
+  const expired = await expireApprovals(ws.id);
+  const failed = await failInterruptedApprovals(ws.id);
+  for (const a of expired) await audit(ws, "approval_expired", a, null);
+  for (const a of failed) await audit(ws, "approval_execution_failed", a, a.decided_by, { code: a.error_code });
+  return { expired: expired.length, interrupted: failed.length };
+}
+
+export async function listApprovals(ws: WorkspaceRow, status: ApprovalStatus | null) {
+  await tidyApprovals(ws);
+  return listApprovalRows(ws.id, status);
+}
+
+async function openRequest(ws: WorkspaceRow, id: string, by: Person): Promise<ApprovalRow> {
+  await tidyApprovals(ws);
+  const a = isUuid(id) ? await findApproval(ws.id, id) : null;
+  if (!a) throw new NotFoundError();
+  if (!mayDecide(ws, by.role, a.risk)) throw forbidden();
+  return a;
+}
+
+const decided = (a: ApprovalRow) => new ConflictError(a.status === "expired" ? "الطلب ده انتهى وقته" : "الطلب ده اتقرر فيه خلاص");
+
+/**
+ * Approves and carries out. `fingerprint` is the one the person was shown: if the action is
+ * not that one, nothing happens. Approving again after a crash picks up an approval nobody
+ * had started on.
+ */
+export async function approve(ws: WorkspaceRow, id: string, fingerprint: string, by: Person, registry: ToolRegistry = tools): Promise<ApprovalRow> {
+  const a = await openRequest(ws, id, by);
+  if (a.status !== "pending" && (a.status !== "approved" || a.execution_started_at)) throw decided(a);
+  if (a.fingerprint !== fingerprint) throw new ConflictError("الإجراء ده اتغير عن اللي شفته. حدّث الصفحة وراجعه تاني");
+  if (a.status === "pending") {
+    const moved = await moveApproval(ws.id, id, "pending", { status: "approved", decided_by: by.id, decided_at: now() }, { fresh: true });
+    if (!moved) throw decided((await findApproval(ws.id, id)) ?? a);
+    await audit(ws, "approval_approved", moved, by.id);
+  }
+  await carryOut(ws, a, by, registry);
+  return (await findApproval(ws.id, id))!;
+}
+
+/** Says no. The conversation stays with the owner, who may still answer it. */
+export async function reject(ws: WorkspaceRow, id: string, note: string | null, by: Person): Promise<ApprovalRow> {
+  const a = await openRequest(ws, id, by);
+  const moved = await moveApproval(ws.id, id, "pending", { status: "rejected", decided_by: by.id, decided_at: now(), note }, { fresh: true });
+  if (!moved) throw decided((await findApproval(ws.id, id)) ?? a);
+  await audit(ws, "approval_rejected", moved, by.id);
+  if (moved.draft_id && (await getDraft(moved.draft_id)).status === "pending") {
+    await updateDraft(moved.draft_id, { status: "rejected", decided_at: now() });
+    await updateConversation(moved.conversation_id, { status: "needs_owner", decision_reason: REASON.replyRejected });
+  }
+  return moved;
+}
+
+/** Takes back a request, or an approval that was not carried out. */
+export async function cancel(ws: WorkspaceRow, id: string, note: string | null, by: Person): Promise<ApprovalRow> {
+  const a = await openRequest(ws, id, by);
+  const moved = (await moveApproval(ws.id, id, "pending", { status: "cancelled", note }, { fresh: true })) ?? (await moveApproval(ws.id, id, "approved", { status: "cancelled", note }, { fresh: true }));
+  if (!moved) throw decided((await findApproval(ws.id, id)) ?? a);
+  await audit(ws, "approval_cancelled", moved, by.id);
+  return moved;
+}
+
+/** Why the action no longer makes sense, though it was approved. */
+async function outdated(a: ApprovalRow, place: Place | null): Promise<string | null> {
+  if (!place) return "the conversation or its channel is gone";
+  if (place.channel.status !== "active") return "the channel is not connected";
+  if (a.message_id !== (place.msg?.id ?? null)) return "the person wrote again since";
+  if (a.draft_id && (await getDraft(a.draft_id)).status !== "pending") return "the draft was replaced or dropped";
+  if (a.draft_id && settledByOwner(place.conv)) return "the conversation was answered or closed since";
+  return null;
+}
+
+async function carryOut(ws: WorkspaceRow, a: ApprovalRow, by: Person, registry: ToolRegistry) {
+  // Without having used the approval up, only one nobody has started on may be ended: another call may be carrying it out right now.
+  const settle = async (patch: Parameters<typeof moveApproval>[3] & { status: ApprovalStatus }, used = false) => {
+    const moved = await moveApproval(ws.id, a.id, "approved", patch, { fresh: !used });
+    // A reply that went out is marked by lib/outbound.ts first.
+    if (moved || (used && patch.status === "executed")) await audit(ws, `approval_${patch.status}`, a, by.id, patch.error_code ? { code: patch.error_code } : {});
+  };
+  const conv = await findConversation(ws.id, a.conversation_id);
+  const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
+  const place = conv && channel ? { ws, channel, conv, msg: await lastInboundMessage(conv.id) } : null;
+  const why = await outdated(a, place);
+  if (why || !place?.msg) return settle({ status: "cancelled", note: why ?? "there is no message to act on" });
+
+  const r = await executeTool(registry, {
+    tool: a.tool,
+    input: a.input,
+    scope: {
+      ...place, msg: place.msg, brand: brandOf(ws), history: [], rules: null, recalled: { knowledge: [], customer: null, notes: [] }, draftOnly: false,
+      classification: place.conv.classification as Classification | null, ownerActed: async () => settledByOwner(await getConversation(place.conv.id)),
+    },
+    granted: new Set(a.permissions as Permission[]),
+    approvalId: a.id,
+  });
+  await settle(ended(r), r.approvalUsed);
+}
+
+function ended(r: ToolResult) {
+  if (!r.ok) return { status: "execution_failed" as const, error: r.error.message.slice(0, 500), error_code: r.error.code };
+  if (r.outcome === "unknown") return { status: "execution_failed" as const, error: "it may or may not have gone through", error_code: "unknown_outcome" };
+  if (r.outcome === "not_done") return { status: "execution_failed" as const, error: r.detail.slice(0, 500), error_code: "not_done" };
+  return { status: "executed" as const, executed_at: now() };
+}
+
+// ---------- The inbox ----------
+
+/**
+ * Someone presses "send" on a draft in the inbox: that is a decision too, on the words as
+ * they are now. The same words approve the open request. Changed words end it, and are put
+ * on record as an action of their own. Returns what to call when the sending is over.
+ */
+export async function decideInInbox(place: Place, draft: DraftRow, text: string, by: { id: string | null; role: Role }) {
+  const { ws, conv } = place;
+  const risk = replyRisk(place, text);
+  if (!mayDecide(ws, by.role, risk.level)) throw forbidden();
+  const tool = replyToolFor(place.channel, conv);
+  const input = { text };
+  const mine = { status: "approved" as const, decided_by: by.id, decided_at: now(), execution_started_at: now() };
+
+  let open: ApprovalRow | null = null;
+  try {
+    open = await pendingApprovalOf(draft.id);
+  } catch (err) {
+    console.error("[approval] not read:", err); // the person decided; only the record is missing
+    return async () => {};
+  }
+  if (open && !mayDecide(ws, by.role, open.risk)) throw forbidden();
+
+  let row: ApprovalRow | null;
+  if (open && open.fingerprint === fingerprintOf(place, tool, input) && Date.parse(open.expires_at) > Date.now()) {
+    row = await moveApproval(ws.id, open.id, "pending", mine, { fresh: true });
+  } else {
+    if (open) {
+      const late = Date.parse(open.expires_at) <= Date.now();
+      const ended = await moveApproval(ws.id, open.id, "pending", late ? { status: "expired" } : { status: "cancelled", note: "the reply was changed before it was sent" });
+      if (ended) await audit(ws, late ? "approval_expired" : "approval_cancelled", ended, by.id);
+    }
+    row = await insertApproval({ ...approvalRow(place, { tool, input, content: text, reason: "sent by a person from the inbox", risk, permissions: ["reply:send"], draftId: draft.id }), ...mine });
+  }
+  if (!row) throw new ConflictError("الرد ده حد تاني بيتعامل معاه دلوقتي");
+  const mineRow = row;
+  await audit(ws, "approval_approved", mineRow, by.id);
+
+  return async (out: SendOutcome["status"] | "gone" | { error: unknown }) => {
+    const patch =
+      typeof out === "object"
+        ? { status: "execution_failed" as const, error: String(out.error).slice(0, 500), error_code: "execution_failed" }
+        : out === "sent" || out === "already_sent"
+          ? { status: "executed" as const, executed_at: now() }
+          : out === "unknown"
+            ? { status: "execution_failed" as const, error: "it may or may not have gone through", error_code: "unknown_outcome" }
+            : { status: "execution_failed" as const, error: out, error_code: "not_done" };
+    // The reply is out (or not) by now: failing to write that down must not look like a failure to send.
+    try {
+      if ((await moveApproval(ws.id, mineRow.id, "approved", patch)) || patch.status === "executed") await audit(ws, `approval_${patch.status}`, mineRow, by.id);
+    } catch (err) {
+      console.error("[approval] ending not recorded:", err);
+    }
+  };
+}

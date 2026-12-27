@@ -88,7 +88,7 @@ export async function slugTaken(slug: string): Promise<boolean> {
 
 export async function updateWorkspace(
   id: string,
-  patch: Partial<Pick<WorkspaceRow, "name" | "brand" | "auto_reply_enabled" | "telegram_chat_id" | "telegram_link_code">>,
+  patch: Partial<Pick<WorkspaceRow, "name" | "brand" | "policy" | "auto_reply_enabled" | "telegram_chat_id" | "telegram_link_code">>,
 ) {
   check(await db().from("workspaces").update(patch).eq("id", id));
 }
@@ -610,7 +610,8 @@ export async function lastInboundMessage(conversationId: string): Promise<Messag
 
 // ---------- Drafts ----------
 
-export async function insertDraft(d: {
+/** Through lib/drafts.ts, which also ends what was asked for the one it replaces. */
+export async function insertDraftRow(d: {
   conversation_id: string;
   message_id: string | null;
   text: string;
@@ -619,15 +620,14 @@ export async function insertDraft(d: {
   /** Left out when there are none. */
   sources?: DraftSource[];
 }): Promise<DraftRow> {
-  // A newer draft replaces any pending one for the same conversation.
-  check(
-    await db()
-      .from("drafts")
-      .update({ status: "rejected", decided_at: new Date().toISOString() })
-      .eq("conversation_id", d.conversation_id)
-      .eq("status", "pending"),
-  );
   return check(await db().from("drafts").insert(d).select("*").single()) as DraftRow;
+}
+
+export async function rejectPendingDrafts(conversationId: string): Promise<string[]> {
+  const rows = check(
+    await db().from("drafts").update({ status: "rejected", decided_at: new Date().toISOString() }).eq("conversation_id", conversationId).eq("status", "pending").select("id"),
+  ) as { id: string }[];
+  return rows.map((r) => r.id);
 }
 
 export async function getDraft(id: string): Promise<DraftRow> {
@@ -645,12 +645,6 @@ export async function pendingDraft(conversationId: string): Promise<DraftRow | n
       .limit(1)
       .maybeSingle(),
   ) as DraftRow | null;
-}
-
-/** The waiting draft, if any, is no longer needed: someone answered or closed the conversation. */
-export async function dropPendingDraft(conversationId: string) {
-  const draft = await pendingDraft(conversationId);
-  if (draft) await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
 }
 
 export async function updateDraft(

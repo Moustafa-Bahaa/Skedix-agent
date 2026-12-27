@@ -100,11 +100,26 @@ describe("dependency boundaries", () => {
   });
 
   it("a tool runs only through the engine, and the core knows no tool by name", () => {
-    expect(files.filter((f) => /\bexecuteTool\(/.test(text.get(f)!)).sort()).toEqual(["modules/agent/runtime.ts", "modules/tools/engine.ts"]);
+    expect(files.filter((f) => /\bexecuteTool\(/.test(text.get(f)!)).sort()).toEqual(["modules/agent/runtime.ts", "modules/approvals/decisions.ts", "modules/tools/engine.ts"]);
     const core = ["modules/agent/runtime.ts", "modules/agent/state.ts", "modules/tools/engine.ts", "modules/tools/registry.ts", "modules/tools/tool.ts"];
-    const called = [...["reading", "replies", "inbox"].map((f) => text.get(`modules/tools/catalog/${f}.ts`)!).join("").matchAll(/(?:name: |replyTool\()"(\w+)"/g)].map((m) => m[1]);
-    expect(called).toHaveLength(13);
+    const called = [...["reading", "replies", "inbox", "moderation"].map((f) => text.get(`modules/tools/catalog/${f}.ts`)!).join("").matchAll(/(?:name: |replyTool\()"(\w+)"/g)].map((m) => m[1]);
+    expect(called).toHaveLength(14);
     expect(core.filter((f) => called.some((n) => text.get(f)!.includes(n)))).toEqual([]);
+  });
+
+  it("the policy engine is pure, and every tool call passes through it", () => {
+    expect(broken((i) => inside(i.from, "modules/policy") && !i.typeOnly && !inside(i.to, "modules/policy", "modules/conversations", "shared", "lib/words.ts") && i.to !== "zod")).toEqual([]);
+    expect(files.filter((f) => /\bevaluate\(/.test(text.get(f)!)).sort()).toEqual(["lib/policy.ts", "modules/policy/engine.ts", "modules/tools/gate.ts"]);
+    expect(broken((i) => i.to === "modules/tools/gate.ts")).toEqual(["modules/tools/engine.ts -> modules/tools/gate.ts"]);
+    expect(text.get("modules/policy/engine.ts")!).not.toMatch(/Date\.|Math\.random|await |async /);
+  });
+
+  it("only modules/approvals decides, and only it hands an approval to the tool engine", () => {
+    expect(files.filter((f) => /\bapprovalId:/.test(text.get(f)!) && !inside(f, "modules/approvals")).sort()).toEqual([]);
+    expect(broken((i) => i.to === "modules/approvals/decisions.ts" && !inside(i.from, "app/api", "modules/approvals"))).toEqual([]);
+    expect(broken((i) => inside(i.from, "modules/agent") && inside(i.to, "modules/approvals"))).toEqual([]);
+    expect(broken((i) => i.to === "lib/approval-store.ts" && !i.typeOnly && !inside(i.from, "modules/approvals")).sort()).toEqual(["lib/drafts.ts -> lib/approval-store.ts", "lib/outbound.ts -> lib/approval-store.ts"]);
+    expect(files.filter((f) => /\b(insertDraftRow|rejectPendingDrafts)\b/.test(text.get(f)!)).sort()).toEqual(["lib/db.ts", "lib/drafts.ts"]);
   });
 
   it("knowledge and memory stay apart, and neither knows the model, the platforms or the agent", () => {
@@ -129,6 +144,12 @@ describe("dependency boundaries", () => {
     }
   });
 
+  it("changing the policy needs an admin, and approvals are decided by whoever is signed in", () => {
+    const put = text.get("app/api/policy/route.ts")!.split("export async function PUT")[1];
+    expect(put).toContain("requireApi({ admin: true })");
+    expect(text.get("app/api/approvals/[id]/route.ts")!).toMatch(/const \{ ws, user, role \} = await requireApi\(\)/);
+  });
+
   it("tools have no open door: no raw database, no network, no code from text", () => {
     const own = files.filter((f) => inside(f, "modules/tools"));
     expect(own.filter((f) => /\bfetch\(|\beval\b|new Function|child_process|\.rpc\(|\.from\("/.test(text.get(f)!))).toEqual([]);
@@ -138,12 +159,12 @@ describe("dependency boundaries", () => {
 
   it("automatic replies leave from two places only: the fixed rules and the agent's gated tool", () => {
     const senders = files.filter((f) => /\bsendOnce\(/.test(text.get(f)!) && f !== "lib/outbound.ts");
-    expect(senders.sort()).toEqual(["lib/agent.ts", "modules/approvals/owner-actions.ts", "modules/tools/catalog/replies.ts"]);
+    expect(senders.sort()).toEqual(["lib/agent.ts", "modules/approvals/deliver.ts", "modules/tools/catalog/replies.ts"]);
     expect(text.get("lib/agent.ts")!.match(/kind: "auto_reply"/)).toBeNull();
   });
 
   it("the planner and the run state decide without touching anything", () => {
-    const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "modules/knowledge/item.ts", "lib/policy.ts", "lib/links.ts"];
+    const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "modules/knowledge/item.ts", "modules/policy", "modules/tools/scope.ts", "lib/policy.ts", "lib/links.ts"];
     expect(broken((i) => ["modules/agent/planners.ts", "modules/agent/state.ts"].includes(i.from) && !i.typeOnly && !inside(i.to, ...pure))).toEqual([]);
   });
 

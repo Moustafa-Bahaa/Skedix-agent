@@ -14,3 +14,9 @@ coverage/
 # What "npm run eval" measured on this machine
 evals/results/
 .vitest/
+
+# A copy of the database, and the key to one, never belong here
+*.dump
+*.tar.enc
+*.pem
+*.key

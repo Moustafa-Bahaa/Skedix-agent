@@ -8,5 +8,10 @@
       "path": "/api/cron/daily",
       "schedule": "0 8 * * *"
     }
-  ]
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "fix-high-isolation-approvals": false
+    }
+  }
 }

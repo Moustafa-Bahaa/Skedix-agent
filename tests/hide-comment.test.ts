@@ -69,12 +69,14 @@ describe("the record", () => {
     expect(world.metaCalls).toBe(0);
   });
 
+  /** Looks like one of Meta's tokens. Put together here, so that no scan takes it for a real one. */
+  const made = (x: string) => ["EA", "AB", x, "secret".repeat(3)].join("");
   it("carries no token, whatever Meta's error says", async () => {
-    world.metaFault = { code: 100, message: "Bad call: access_token=EAABsecretsecret1234567 for EAABanothersecret1234567, sara@example.com" };
+    world.metaFault = { code: 100, message: `Bad call: access_token=${made("one")} for ${made("two")}, sara@example.com` };
     expect((await hide()).status).toBe(502);
     const all = JSON.stringify([await records(), await world.rows("action_log")]);
     expect(all).toContain("Bad call");
-    expect(all).not.toMatch(/EAAB|sara@|TOKEN_OF|secretsecret/);
+    expect(all).not.toMatch(/EAAB|sara@|TOKEN_OF|secret/);
   });
 });
 

@@ -1,22 +1,25 @@
 import Link from "next/link";
 import type { Overview as Data } from "@/modules/analytics/overview";
+import { num } from "../format";
 import { CATEGORY } from "./labels";
 
 const WEEKDAY = new Intl.DateTimeFormat("ar-EG", { weekday: "short", timeZone: "UTC" });
 const dayLabel = (key: string) => WEEKDAY.format(new Date(`${key}T12:00:00Z`));
-const num = (n: number) => n.toLocaleString("ar-EG");
 
-/** Shown in place of a thread when none is open: the week at a glance. */
+/** The week at a glance: what came in, and who handled it. */
 export default function Overview({
   data,
   brandName,
   connected,
   backlog = 0,
+  children,
 }: {
   data: Data;
   brandName: string;
   connected: boolean;
   backlog?: number;
+  /** What the page adds under the numbers. */
+  children?: React.ReactNode;
 }) {
   const max = Math.max(1, ...data.days.map((d) => d.count));
   const share = data.week ? Math.round((data.handledForYou / data.week) * 100) : 0;
@@ -27,7 +30,7 @@ export default function Overview({
         <div className="ov-lead">
           <h2>أهلًا بيك في Skedix</h2>
           <p>اربط صفحة فيسبوك، وحساب إنستجرام المربوط بيها هيتربط معاها. أول ما ييجي كومنت، المساعد هيقراه ويجهزلك الرد.</p>
-          <a className="btn primary" href="/settings">
+          <a className="btn primary" href="/accounts">
             اربط صفحة
           </a>
         </div>
@@ -39,7 +42,12 @@ export default function Overview({
     <div className="overview">
       <div className="ov-lead">
         <span className="ov-kicker">آخر 7 أيام على {brandName}</span>
-        {data.week ? (
+        {data.week && !data.handledForYou ? (
+          <h2>
+            <span className="ov-big">{num(data.week)}</span>
+            <span>كومنت ورسالة وصلوا</span>
+          </h2>
+        ) : data.week ? (
           <h2>
             <span className="ov-big">{num(data.handledForYou)}</span>
             <span>
@@ -95,14 +103,16 @@ export default function Overview({
         </div>
       )}
 
+      {children}
+
       {backlog > 0 && (
         <p className="notice ok" style={{ margin: 0 }}>
-          فيه {num(backlog)} كومنت قديم في الطابور، وبيتعامل معاهم شوية شوية كل دقيقة.
+          فيه {num(backlog)} كومنت قديم في الطابور، وبيتعامل معاهم شوية شوية مع كل مزامنة.
         </p>
       )}
 
       {data.waiting > 0 && (
-        <Link className="btn primary ov-cta" href="/inbox?t=wait">
+        <Link className="btn primary ov-cta" href="/inbox">
           شوف اللي مستنيك
         </Link>
       )}

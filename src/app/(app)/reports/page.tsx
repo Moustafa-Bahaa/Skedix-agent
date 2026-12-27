@@ -3,7 +3,7 @@ import { requirePage } from "@/lib/auth";
 import { listReports } from "@/lib/db";
 import GenerateButton from "./GenerateButton";
 
-export const metadata: Metadata = { title: "التقارير · Skedix Agent" };
+export const metadata: Metadata = { title: "التحليلات · Skedix Agent" };
 export const dynamic = "force-dynamic";
 
 export default async function ReportsPage() {
@@ -15,8 +15,8 @@ export default async function ReportsPage() {
       <div className="panel page">
         <header>
           <div>
-            <h1>التقارير الأسبوعية</h1>
-            <p className="muted">كل سبت الصبح: أحسن وأضعف بوست والسبب، واقتراحات للأسبوع الجاي.</p>
+            <h1>التحليلات</h1>
+            <p className="muted">تقرير كل سبت الصبح: أحسن وأضعف بوست والسبب، واقتراحات للأسبوع الجاي.</p>
           </div>
           <GenerateButton />
         </header>

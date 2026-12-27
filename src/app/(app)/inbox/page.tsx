@@ -1,30 +1,21 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { requirePage } from "@/lib/auth";
-import {
-  getChannel,
-  findConversation,
-  listChannels,
-  listConversations,
-  countBacklog,
-  countBuckets,
-  openAction,
-  listMessages,
-  pendingDraft,
-} from "@/lib/db";
-import { inboxOverview } from "@/modules/analytics/overview";
+import { countBuckets, countFocus, findConversation, findOwnChannel, listChannels, listConversations, openAction, pendingDraft, recentMessages, type Focus } from "@/lib/db";
+import { listMembers } from "@/lib/members";
+import { attachmentsOf, copilotPanel } from "@/modules/copilot/panel";
 import { canReplyPrivately, isStuck, REASON, WAITING, type Bucket } from "@/modules/conversations/rules";
 import type { ConversationRow, Platform } from "@/shared/types";
+import { num } from "../format";
 import AutoRefresh from "./AutoRefresh";
+import Conversation from "./Conversation";
 import ConversationList, { type ListItem } from "./ConversationList";
-import Overview from "./Overview";
-import Thread from "./Thread";
 import { CATEGORY, initialOf, timeAgo } from "./labels";
 
 export const metadata: Metadata = { title: "صندوق الوارد · Skedix Agent" };
 export const dynamic = "force-dynamic";
 
-type SP = { p?: string; t?: string; k?: string; q?: string; c?: string };
+type SP = { p?: string; t?: string; k?: string; q?: string; c?: string; f?: string };
 
 /** Who has the conversation now. "wait" is the default view. */
 const TABS: { id: Bucket; label: string; hint: string }[] = [
@@ -36,10 +27,18 @@ const TABS: { id: Bucket; label: string; hint: string }[] = [
 ];
 
 const KINDS = [
-  { id: undefined, label: "الكل" },
   { id: "comment", label: "كومنتات" },
   { id: "message", label: "رسايل" },
 ] as const;
+
+/** What to look at first. On top of the tab and the kind. */
+const FOCUS: { id: Focus; label: string; hint: string }[] = [
+  { id: "unread", label: "غير مقروءة", hint: "وصل فيها كلام جديد محدش من الفريق فتحه" },
+  { id: "important", label: "مهمة", hint: "شكاوى، وطلبات شغل، وكلام حاد، وردود مش مؤكد وصلت" },
+  { id: "mine", label: "بتابعها أنا", hint: "المحادثات المتوزعة عليك" },
+];
+
+const PLATFORMS = [undefined, "facebook", "instagram"] as const;
 
 const PLATFORM_AR: Record<string, string> = { facebook: "فيسبوك", instagram: "إنستجرام", tiktok: "تيك توك" };
 
@@ -82,53 +81,79 @@ function tagFor(c: ConversationRow): { cls: string; label: string } {
   }
 }
 
+/** How a teammate is called on screen: the part of the email people recognize. */
+const nameOf = (m: { id: string; email: string | null }) => m.email?.split("@")[0] ?? `عضو ${m.id.slice(0, 4)}`;
+
 export default async function InboxPage({ searchParams }: { searchParams: Promise<SP> }) {
-  const { ws } = await requirePage();
+  const { ws, user } = await requirePage();
   const sp = await searchParams;
   const platform = sp.p === "facebook" || sp.p === "instagram" ? (sp.p as Platform) : undefined;
-  // Searching looks everywhere unless a tab was picked.
-  const tab: Bucket = TABS.some((t) => t.id === sp.t) ? (sp.t as Bucket) : sp.q ? "all" : "wait";
+  const focusCounts = await countFocus(ws.id, user.id);
+  // Without the columns behind it (migration 0012) a focus would be an error, so it is ignored.
+  const focus = focusCounts ? FOCUS.find((f) => f.id === sp.f)?.id : undefined;
+  // Searching, or picking a focus, looks everywhere unless a tab was picked.
+  const tab: Bucket = TABS.some((t) => t.id === sp.t) ? (sp.t as Bucket) : sp.q || focus ? "all" : "wait";
   const kind = sp.k === "comment" || sp.k === "message" ? sp.k : undefined;
 
-  const [list, channels, counts] = await Promise.all([
-    listConversations(ws.id, { platform, kind, bucket: tab, search: sp.q }),
+  const [list, channels, counts, members] = await Promise.all([
+    listConversations(ws.id, { platform, kind, bucket: tab, search: sp.q, focus, userId: user.id }),
     listChannels(ws.id),
     countBuckets(ws.id, { platform, kind }),
+    listMembers(ws.id).catch((err) => (console.error("[inbox] team not read:", err), [])),
   ]);
+  const names = new Map(members.map((m) => [m.id, nameOf(m)]));
 
-  let selected = null as null | {
-    conv: ConversationRow;
-    channelName: string;
-    messages: Awaited<ReturnType<typeof listMessages>>;
-    draft: Awaited<ReturnType<typeof pendingDraft>>;
-    unknownSend: { text: string; at: string } | null;
-  };
-  if (sp.c) {
-    try {
-      const conv = await findConversation(ws.id, sp.c);
-      if (conv) {
-        const [messages, draft, channel, action] = await Promise.all([
-          listMessages(conv.id),
-          pendingDraft(conv.id),
-          getChannel(conv.channel_id),
-          openAction(conv.id),
-        ]);
-        selected = { conv, messages, draft, unknownSend: action?.status === "unknown" ? { text: action.text, at: action.started_at } : null, channelName: channel.platform === "instagram" ? (channel.username ?? channel.name) : channel.name };
-      }
-    } catch {
-      selected = null;
-    }
+  const conv = sp.c ? await findConversation(ws.id, sp.c).catch(() => null) : null;
+  const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
+  let open: React.ReactNode = null;
+  if (conv && channel) {
+    const [messages, draft, action] = await Promise.all([recentMessages(conv.id, 200), pendingDraft(conv.id), openAction(conv.id)]);
+    const unknown = action?.status === "unknown" ? action : null;
+    const [panel, files] = await Promise.all([copilotPanel({ ws, channel, conv, messages, draft, unknownSend: Boolean(unknown), userId: user.id }), attachmentsOf(ws, conv, messages)]);
+    open = (
+      <Conversation
+        key={`${conv.id}-${draft?.id ?? "none"}`}
+        backHref={href(sp, { c: undefined })}
+        me={user.id}
+        team={focusCounts ? members.map((m) => ({ id: m.id, name: nameOf(m) })) : []}
+        conv={{
+          id: conv.id,
+          kind: conv.kind,
+          platform: conv.platform,
+          status: conv.status,
+          category: conv.category,
+          contactName: conv.contact_name,
+          postText: conv.post_text,
+          error: conv.error,
+          decisionReason: conv.decision_reason,
+          channelName: channel.platform === "instagram" ? (channel.username ?? channel.name) : channel.name,
+          canSend: conv.kind === "comment" || canReplyPrivately(conv.last_inbound_at),
+          stuck: isStuck(conv),
+          assignedTo: conv.assigned_to ?? null,
+        }}
+        unknownSend={unknown && { text: unknown.text, at: unknown.started_at }}
+        messages={messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name, files: files[m.id] ?? [] }))}
+        draft={draft && { id: draft.id, text: draft.final_text ?? draft.text, confidence: draft.confidence, failed: Boolean(draft.error) }}
+        panel={panel}
+        unreadUpTo={conv.unread ? conv.last_inbound_at : null}
+      />
+    );
   }
 
-
   return (
-    <div className={`main${selected ? " has-thread" : ""}`}>
+    <div className={`main${open ? " has-thread" : ""}`}>
       <AutoRefresh />
       <section className="panel list" aria-label="المحادثات">
         <div className="head">
-          <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+          <div className="row" style={{ justifyContent: "space-between" }}>
             <h1>صندوق الوارد</h1>
-            {platform && <span className="muted">{PLATFORM_AR[platform]} بس</span>}
+            <nav className="platforms" aria-label="المنصة">
+              {PLATFORMS.map((p) => (
+                <Link key={p ?? "all"} href={href(sp, { p, c: undefined })} className={platform === p ? "on" : ""} aria-current={platform === p ? "true" : undefined}>
+                  {p ? PLATFORM_AR[p] : "الكل"}
+                </Link>
+              ))}
+            </nav>
           </div>
           <form className="search" action="/inbox" role="search">
             <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -141,6 +166,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             <input id="q" name="q" type="search" defaultValue={sp.q ?? ""} placeholder="دوّر باسم أو كلمة" />
             {platform && <input type="hidden" name="p" value={platform} />}
             {kind && <input type="hidden" name="k" value={kind} />}
+            {focus && <input type="hidden" name="f" value={focus} />}
           </form>
           <nav className="buckets" aria-label="حالة المحادثات">
             {TABS.map((t) => (
@@ -156,13 +182,19 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
               </Link>
             ))}
           </nav>
-          <div className="kinds" role="group" aria-label="النوع">
+          <div className="kinds" role="group" aria-label="تصفية">
+            {focusCounts &&
+              FOCUS.map((f) => (
+                <Link key={f.id} href={href(sp, { f: focus === f.id ? undefined : f.id, c: undefined })} className={focus === f.id ? "on" : ""} aria-current={focus === f.id ? "true" : undefined} title={f.hint}>
+                  {f.label}
+                  {focusCounts[f.id] > 0 && <b>{num(focusCounts[f.id])}</b>}
+                </Link>
+              ))}
             {KINDS.map((k) => (
-              <Link key={k.label} href={href(sp, { k: k.id, c: undefined })} className={kind === k.id ? "on" : ""} aria-current={kind === k.id ? "true" : undefined}>
+              <Link key={k.id} href={href(sp, { k: kind === k.id ? undefined : k.id, c: undefined })} className={kind === k.id ? "on" : ""} aria-current={kind === k.id ? "true" : undefined}>
                 {k.label}
               </Link>
             ))}
-            <span className="muted hint">{TABS.find((t) => t.id === tab)?.hint}</span>
           </div>
         </div>
         <ConversationList
@@ -178,6 +210,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             text: c.last_message_text ?? "",
             source: `${c.kind === "comment" ? "كومنت" : "رسالة"} ${PLATFORM_AR[c.platform] ?? c.platform}`,
             tag: tagFor(c),
+            unread: Boolean(c.unread) && c.id !== sp.c,
+            important: c.priority === 2 && (WAITING.includes(c.status) || c.status === "new"),
+            owner: c.assigned_to ? (c.assigned_to === user.id ? "عندك" : (names.get(c.assigned_to) ?? "عضو سابق")) : null,
           }))}
           empty={
             <div className="empty">
@@ -185,6 +220,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
                 <p>
                   {sp.q
                     ? "مفيش نتايج للبحث ده."
+                    : focus
+                      ? "مفيش محادثات بالتصفية دي."
                     : tab === "wait"
                       ? "مفيش حاجة مستنياك دلوقتي."
                       : tab === "auto"
@@ -194,7 +231,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
               ) : (
                 <>
                   <p>اربط صفحة فيسبوك (وحساب إنستجرام المربوط بيها) عشان الكومنتات والرسايل توصل هنا.</p>
-                  <a className="btn primary" href="/settings">
+                  <a className="btn primary" href="/accounts">
                     اربط صفحة
                   </a>
                 </>
@@ -204,33 +241,14 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         />
       </section>
 
-      <main className="panel thread">
-        {selected ? (
-          <Thread
-            key={`${selected.conv.id}-${selected.draft?.id ?? "none"}`}
-            backHref={href(sp, { c: undefined })}
-            conv={{
-              id: selected.conv.id,
-              kind: selected.conv.kind,
-              platform: selected.conv.platform,
-              status: selected.conv.status,
-              category: selected.conv.category,
-              contactName: selected.conv.contact_name,
-              postText: selected.conv.post_text,
-              error: selected.conv.error,
-              decisionReason: selected.conv.decision_reason,
-              channelName: selected.channelName,
-              canSend: selected.conv.kind === "comment" || canReplyPrivately(selected.conv.last_inbound_at),
-              stuck: isStuck(selected.conv),
-            }}
-            unknownSend={selected.unknownSend}
-            messages={selected.messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name }))}
-            draft={selected.draft ? { id: selected.draft.id, text: selected.draft.final_text ?? selected.draft.text, confidence: selected.draft.confidence, failed: Boolean(selected.draft.error) } : null}
-          />
-        ) : (
-          <Overview data={await inboxOverview(ws.id)} backlog={await countBacklog(ws.id)} brandName={ws.name} connected={channels.some((c) => c.status === "active")} />
-        )}
-      </main>
+      {open ?? (
+        <main className="panel thread">
+          <div className="pick-one">
+            <h2>{counts.wait ? `${num(counts.wait)} محادثة مستنياك` : "مفيش حاجة مستنياك"}</h2>
+            <p className="muted">{counts.wait ? "اختار محادثة من القايمة، وهتلاقي جنبها رأي المساعد فيها." : "أول ما ييجي كومنت أو رسالة، هتظهر في القايمة."}</p>
+          </div>
+        </main>
+      )}
     </div>
   );
 }

@@ -179,6 +179,13 @@ export async function loggedEventIds(channelId: string, type: EventRow["type"], 
   return out;
 }
 
+/** What the platform sent with these messages, by message id. Kept as long as the event log is. */
+export async function rawOfMessages(workspaceId: string, messageIds: string[]): Promise<Map<string, unknown>> {
+  if (!messageIds.length) return new Map();
+  const rows = check(await table().select("message_id,raw").eq("workspace_id", workspaceId).in("message_id", messageIds.slice(0, 200))) as Pick<EventRow, "message_id" | "raw">[];
+  return new Map(rows.map((r) => [r.message_id as string, r.raw]));
+}
+
 /** Drops rows past their use. A message that comes in again after that is still recognized in the inbox. */
 export async function purgeOldEvents(): Promise<void> {
   check(await table().delete().lt("created_at", new Date(Date.now() - KEEP_DAYS * 86400_000).toISOString()));

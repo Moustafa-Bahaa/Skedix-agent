@@ -131,7 +131,7 @@ describe("dependency boundaries", () => {
 
   it("only people write knowledge and memory: no tool or agent code can", () => {
     const writers = ["modules/knowledge/manage.ts", "modules/memory/notes.ts"];
-    expect(broken((i) => i.to === writers[0] && !inside(i.from, "app/api"))).toEqual([]);
+    expect(broken((i) => i.to === writers[0] && !inside(i.from, "app"))).toEqual([]); // routes, and the page people read it on
     expect(files.filter((f) => /\b(addNote|removeNote|insertMemory|deleteMemory)\b/.test(text.get(f)!) && !inside(f, "app/api") && f !== writers[1]).sort()).toEqual(["lib/memory-store.ts"]);
     expect(files.filter((f) => /\b(insertKnowledge|updateKnowledgeRow|saveDocumentRow|deleteKnowledgeRow|deleteKnowledgeDocument)\b/.test(text.get(f)!) && f !== writers[0])).toEqual(["lib/knowledge-store.ts"]);
   });
@@ -190,7 +190,7 @@ describe("dependency boundaries", () => {
 
   it("browser code takes nothing but types, pure rules and public values from the server side", () => {
     const client = files.filter((f) => /^["']use client["']/.test(text.get(f)!.trimStart()));
-    const allowed = ["app", "modules/conversations/rules.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
+    const allowed = ["app", "modules/conversations/rules.ts", "modules/policy/explain.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
     expect(client.length).toBeGreaterThan(10);
     expect(broken((i) => client.includes(i.from) && !i.typeOnly && text.has(i.to) && !inside(i.to, ...allowed))).toEqual([]);
   });

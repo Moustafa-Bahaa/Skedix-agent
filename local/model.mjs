@@ -27,7 +27,12 @@ export function fakeModel(request) {
   if ("category" in out && "isHostile" in out) {
     const category = RULES.find(([, re]) => re.test(text))?.[0] ?? "other";
     Object.assign(out, {
-      category, faqId: category === "faq" ? "where-to-start" : null, mentionsMoneyOrPromise: /بكام|سعر|فلوس/.test(text), isHostile: /نصب/.test(text), confidence: 0.93, reason: "local rules, not a real model",
+      category, faqId: category === "faq" ? "where-to-start" : null, mentionsMoneyOrPromise: /بكام|سعر|فلوس/.test(text), isHostile: /نصب/.test(text), sentiment: { complaint: "negative", praise: "positive" }[category] ?? "neutral", confidence: 0.93, reason: "local rules, not a real model",
+    });
+  } else if ("replies" in out) {
+    Object.assign(out, {
+      summary: `(تجربة) الشخص كتب: "${text.slice(0, 80)}"`, wants: "(تجربة) رد واضح",
+      replies: [{ label: "قصير", text: "(تجربة) تمام، هنرد عليك حالًا." }, { label: "بيسأل عن تفاصيل", text: "(تجربة) ممكن تفاصيل أكتر عشان نساعدك؟" }],
     });
   } else if ("reply" in out) Object.assign(out, { reply: `(رد تجريبي من غير ذكاء اصطناعي) شكرًا على كلامك: "${text.slice(0, 60)}"`, confidence: 0.9 });
   return {

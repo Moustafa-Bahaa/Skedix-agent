@@ -73,7 +73,7 @@ export default function CaptionsPage() {
       <div className="panel page">
         <header>
           <div>
-            <h1>الكابشن والخطة</h1>
+            <h1>استوديو المحتوى</h1>
             <p className="muted">اكتب الموضوع وخد كابشن جاهز لفيسبوك وإنستجرام، أو خطة الأسبوع الجاي على حسب أداء بوستاتك.</p>
           </div>
         </header>

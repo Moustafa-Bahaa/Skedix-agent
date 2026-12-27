@@ -1,5 +1,5 @@
 import type { ApprovalRow, ApprovalStatus } from "@/shared/types";
-import { check, db } from "./db";
+import { check, checkCount, db } from "./db";
 
 /**
  * The approval_requests table (migration 0010). A request only ever moves by an update that
@@ -30,6 +30,15 @@ export async function listApprovalRows(workspaceId: string, status: ApprovalStat
   let q = table().select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(limit);
   if (status) q = q.eq("status", status);
   return check(await q) as ApprovalRow[];
+}
+
+/** The latest request on a conversation. */
+export async function latestApprovalOf(workspaceId: string, conversationId: string): Promise<ApprovalRow | null> {
+  return (check(await table().select("*").eq("workspace_id", workspaceId).eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(1)) as ApprovalRow[])[0] ?? null;
+}
+
+export async function countPendingApprovals(workspaceId: string): Promise<number> {
+  return checkCount(await table().select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).eq("status", "pending").gt("expires_at", nowIso()));
 }
 
 export async function pendingApprovalOf(draftId: string): Promise<ApprovalRow | null> {

@@ -15,6 +15,7 @@ const DEFAULTS: Record<string, () => Row> = {
   workspaces: () => ({ brand: {}, policy: {}, auto_reply_enabled: false, telegram_chat_id: null, telegram_link_code: null }),
   channels: () => ({ username: null, access_token: null, status: "active", error: null, synced_at: null, sync_gaps: [], sync_rev: 0 }),
   conversations: () => ({
+    assigned_to: null, read_at: null,
     contact_id: null, contact_name: null, post_id: null, post_text: null, status: "new", category: null,
     classification: null, decision_reason: null, error: null, last_message_at: now(), last_inbound_at: null, last_message_text: null,
   }),
@@ -136,6 +137,16 @@ function logic(row: Row, body: string, mode: "or" | "and"): boolean {
   return mode === "or" ? parts.some(Boolean) : parts.every(Boolean);
 }
 
+/** What migration 0012 leaves to the database: worked out from the row, whatever was written. */
+function generated(table: string, r: Row): Row {
+  if (table !== "conversations") return r;
+  const c = r.classification as { isHostile?: boolean; mentionsMoneyOrPromise?: boolean } | null;
+  const at = (v: unknown) => (typeof v === "string" ? Date.parse(v) : NaN);
+  r.unread = Boolean(r.last_inbound_at) && (!r.read_at || at(r.last_inbound_at) > at(r.read_at));
+  r.priority = ["complaint", "job_request"].includes(r.category as string) || c?.isHostile || r.decision_reason === "send: outcome unknown" ? 2 : c?.mentionsMoneyOrPromise || r.kind === "message" ? 1 : 0;
+  return r;
+}
+
 export class FakePostgrest {
   tables: Record<string, Row[]> = {};
   t(name: string) {
@@ -151,7 +162,7 @@ export class FakePostgrest {
   }
 
   insert(table: string, row: Row): Row {
-    const full = { id: randomUUID(), created_at: now(), ...(DEFAULTS[table]?.() ?? {}), ...row };
+    const full = generated(table, { id: randomUUID(), created_at: now(), ...(DEFAULTS[table]?.() ?? {}), ...row });
     this.guard(table, full);
     this.t(table).push(full);
     return full;
@@ -253,6 +264,7 @@ export class FakePostgrest {
         return true;
       };
 
+      this.t(table).forEach((r) => generated(table, r)); // tests write rows directly too
       let rows: Row[];
       if (method === "GET" || method === "HEAD") {
         rows = this.t(table).filter(match);
@@ -282,7 +294,7 @@ export class FakePostgrest {
         rows = this.t(table).filter(match);
         for (const r of rows) {
           this.guard(table, { ...r, ...(body as Row) }, r);
-          Object.assign(r, body);
+          generated(table, Object.assign(r, body));
         }
       } else if (method === "DELETE") {
         rows = this.t(table).filter(match);
@@ -292,7 +304,7 @@ export class FakePostgrest {
 
       const total = rows.length;
       const limit = p.get("limit");
-      if (limit && method === "GET") rows = rows.slice(0, Number(limit));
+      if (limit && method === "GET") rows = rows.slice(Number(p.get("offset") ?? 0), Number(p.get("offset") ?? 0) + Number(limit));
       const h = { "content-type": "application/json", "content-range": `0-${Math.max(0, rows.length - 1)}/${total}` };
       if (method === "HEAD") return new Response(null, { status: 200, headers: h });
       if (method !== "GET" && !prefer.includes("return=representation")) return new Response(null, { status: method === "POST" ? 201 : 204 });

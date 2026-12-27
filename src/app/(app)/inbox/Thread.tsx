@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
 import { REASON } from "@/modules/conversations/rules";
 import { CATEGORY, clockTime, initialOf } from "./labels";
 
-interface Props {
+export interface ThreadProps {
   backHref: string;
+  /** The person signed in. */
+  me: string;
+  /** Who can take care of it. Empty when it can't be shared out (one person, or not ready on the server). */
+  team: { id: string; name: string }[];
   conv: {
     id: string;
     kind: "comment" | "message";
@@ -20,6 +22,7 @@ interface Props {
     decisionReason: string | null;
     channelName: string;
     canSend: boolean;
+    assignedTo: string | null;
     /** The run that was preparing a reply was cut off. */
     stuck: boolean;
   };
@@ -30,11 +33,22 @@ interface Props {
     at: string;
     by: string;
     author: string | null;
+    files: { type: "image" | "video" | "audio" | "file"; url: string }[];
   }[];
   /** `failed`: the last attempt to send it was refused, so nothing was posted. */
   draft: { id: string; text: string; confidence: number | null; failed: boolean } | null;
   /** A reply that may or may not have reached the platform. Nothing else is sent until it is settled. */
   unknownSend: { text: string; at: string } | null;
+  /** Shared with the copilot (see Conversation.tsx). */
+  text: string;
+  setText: (t: string) => void;
+  act: <T = unknown>(body: object, label: string) => Promise<T | null>;
+  busy: string | null;
+  err: string | null;
+  sentNote: boolean;
+  notFound: boolean;
+  clearSent: () => void;
+  openCopilot: () => void;
 }
 
 const PLATFORM = { facebook: "فيسبوك", instagram: "إنستجرام" };
@@ -43,41 +57,13 @@ function confColor(c: number) {
   return c >= 0.8 ? "var(--ok)" : c >= 0.7 ? "#9a6a00" : "var(--bad)";
 }
 
-export default function Thread({ backHref, conv, messages, draft, unknownSend }: Props) {
-  const router = useRouter();
-  const [text, setText] = useState(draft?.text ?? "");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [sentNote, setSentNote] = useState(false);
-  const [notFound, setNotFound] = useState(false);
+/** What a message without words is stored as (lib/meta/adapters/shared.ts). */
+const ATTACHMENT = "(صورة أو ملف مرفق)";
+const FILE = { image: "صورة", video: "فيديو", audio: "تسجيل صوتي", file: "ملف" };
 
-  async function act(body: object, label: string) {
-    setBusy(label);
-    setErr(null);
-    try {
-      const res = await fetch(`/api/conversations/${conv.id}`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        router.refresh(); // someone else may have answered, or the outcome is now unknown
-        // 502: the platform's own words, often in English.
-        throw new Error(label === "send" && res.status === 502 && json.error ? `الرد ماتبعتش. السبب من ${PLATFORM[conv.platform]}: ${json.error}` : (json.error ?? "حصل خطأ"));
-      }
-      if (label === "check") setNotFound(json.settled === false);
-      if (label === "send") {
-        setText("");
-        setSentNote(true);
-      }
-      router.refresh();
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
-      setBusy(null);
-    }
-  }
+/** The middle of the inbox: what was said, and the answer. */
+export default function Thread({ backHref, me, team, conv, messages, draft, unknownSend, text, setText, act, busy, err, sentNote, notFound, clearSent, openCopilot }: ThreadProps) {
+  const former = conv.assignedTo && !team.some((p) => p.id === conv.assignedTo);
 
   const where =
     conv.kind === "message"
@@ -146,6 +132,23 @@ export default function Thread({ backHref, conv, messages, draft, unknownSend }:
           </div>
         </div>
         <div className="row thread-actions">
+          <button type="button" className="btn small copilot-open" onClick={openCopilot}>
+            المساعد
+          </button>
+          {team.length > 0 && !closed && (
+            <label>
+              <span className="sr">مين يتابعها</span>
+              <select className="input small" value={conv.assignedTo ?? ""} disabled={busy !== null} onChange={(e) => act({ action: "assign", to: e.target.value || null }, "assign")}>
+                <option value="">محدش بيتابعها</option>
+                {team.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.id === me ? "أنا بتابعها" : p.name}
+                  </option>
+                ))}
+                {former && <option value={conv.assignedTo!}>عضو سابق</option>}
+              </select>
+            </label>
+          )}
           {closed ? (
             <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "reopen" }, "reopen")}>
               {conv.status === "ignored" && reason.startsWith("spam") ? "مش سبام، رجّعها" : "رجّعها"}
@@ -178,7 +181,19 @@ export default function Thread({ backHref, conv, messages, draft, unknownSend }:
         )}
         {messages.map((m) => (
           <div key={m.id} className={`bubble${m.out ? " out" : ""}`}>
-            <span>{m.text}</span>
+            {!(m.files.length && m.text === ATTACHMENT) && <span>{m.text}</span>}
+            {m.files.map((f, i) =>
+              f.type === "image" ? (
+                <a key={i} href={f.url} target="_blank" rel="noopener noreferrer">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- Meta's own link, which stops working after a while */}
+                  <img src={f.url} alt="صورة مبعوتة" loading="lazy" referrerPolicy="no-referrer" />
+                </a>
+              ) : (
+                <a key={i} href={f.url} target="_blank" rel="noopener noreferrer">
+                  افتح {FILE[f.type]}
+                </a>
+              ),
+            )}
             <span className="meta">
               {clockTime(m.at)}
               {m.out &&
@@ -282,13 +297,14 @@ export default function Thread({ backHref, conv, messages, draft, unknownSend }:
         <label className="field">
           <span className="sr">الرد</span>
           <textarea
+            id="reply"
             className="input"
             rows={3}
             placeholder={draft ? "" : "اكتب ردك هنا"}
             value={text}
             onChange={(e) => {
               setText(e.target.value);
-              setSentNote(false);
+              clearSent();
             }}
           />
         </label>

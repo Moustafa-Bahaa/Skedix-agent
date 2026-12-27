@@ -310,6 +310,29 @@ describe("the agent", () => {
     expect(world.sent).toHaveLength(0);
   });
 
+  it("rules that could not be read stop a reply, at the start of a run and at the gate", async () => {
+    const down = (r: { path: string }) => r.path === "knowledge_items";
+    // At the start only: by the time the gate looks, all is well again.
+    const a = await start("جامد", { auto: true, cls: { category: "praise" } });
+    world.dbFault = down;
+    world.onModel = async () => void (world.dbFault = null);
+    expect(await a.run()).toMatchObject({ status: "pending_approval" });
+    expect(world.sent).toHaveLength(0);
+    // At the gate only.
+    await newWorld();
+    const b = await start("جامد", { auto: true, cls: { category: "praise" } });
+    world.onModel = async () => void (world.dbFault = down);
+    expect(await b.run()).toMatchObject({ status: "pending_approval" });
+    expect(world.sent).toHaveLength(0);
+  }, 60_000);
+
+  it("a rule past its date no longer applies", async () => {
+    const { ws, run } = await start("انتخابات النادي", { auto: true, cls: { category: "praise" } });
+    const r = await addKnowledge(ws, item({ kind: "restricted_topic", title: "x", data: { words: ["انتخابات"] } }), ME);
+    await world.patch("knowledge_items", r.id, { valid_until: minutesAgo(1) });
+    expect(await run()).toMatchObject({ status: "auto_replied" });
+  });
+
   it("without the new tables (migration 0009 not run) it still drafts, and sends nothing", async () => {
     const { run } = await start("جامد", { auto: true, cls: { category: "praise" } });
     world.dbFault = (r) => /knowledge|memories/.test(r.path);

@@ -151,14 +151,29 @@ cp .env.example .env.local
 
 ### 8. التشغيل على جهازك
 
+محتاج [Node 24](https://nodejs.org) بس. من غير Supabase ولا Docker ولا مفاتيح:
+
 ```bash
-npm run dev      # الواجهة على localhost:3000
-npm test         # الـ tests
-# نفس اختبارات الأمان على Postgres حقيقي فاضي قدامه PostgREST (بيتمسح بين الاختبارات):
-TEST_POSTGREST_URL=http://127.0.0.1:3999 npm test
+npm install
+npm run local             # للإيقاف: Ctrl+C
+npm run local -- --reset  # يبدأ من جديد بقاعدة بيانات فاضية
 ```
 
-الواجهة بتطلب اسم مستخدم وباسورد: `DASHBOARD_USER` و `DASHBOARD_PASSWORD`.
+1. لوحة التجربة على http://127.0.0.1:54321: تكتب منها كومنت أو رسالة كأنك متابع، وتشغّل المزامنة، وتشوف اللي Skedix بعته.
+2. الموقع على http://localhost:3000، وبيانات الدخول مكتوبة في اللوحة.
+3. قاعدة البيانات Postgres حقيقي جوه مجلد `.local/`. ملفات `supabase/migrations` الجديدة بتتنفذ لوحدها.
+4. فيسبوك وإنستجرام وتليجرام وهميين. `local/guard.mjs` بيمنع أي اتصال بيهم أو بقاعدة البيانات الحقيقية، حتى لو مفاتيحها في `.env.local`.
+5. الذكاء الاصطناعي وهمي لحد ما تحط `GEMINI_API_KEY` في `.env.local`.
+6. ربط الصفحات والدخول بجوجل وتنبيهات تليجرام مبيشتغلوش هنا.
+
+الاختبارات:
+
+```bash
+npm test
+# نفس الاختبارات على Postgres حقيقي:
+node local/test-server.mjs   # في نافذة لوحدها
+TEST_POSTGREST_URL=http://127.0.0.1:3999 npm test
+```
 
 ## الأمان والتحكم
 

@@ -4,6 +4,7 @@
   "description": "AI agent layer for Skedix - phase 1 for the BBCode pages",
   "scripts": {
     "dev": "next dev",
+    "local": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON local/run.mjs",
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
@@ -22,6 +23,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
     "@types/node": "^26.6.12",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",

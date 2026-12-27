@@ -34,7 +34,7 @@ const NEXT: Record<Stage, Stage[]> = {
 };
 
 export interface Limits {
-  /** Times round the loop. The longest normal run takes 5. */
+  /** Times round the loop. The longest normal run takes 8. */
   maxIterations: number;
   maxModelCalls: number;
   /** Input and output tokens together, as the provider reports them. Checked before each model call. */
@@ -67,7 +67,7 @@ export interface StepRecord {
   tokens?: number;
 }
 
-/** What the run has learned so far. */
+/** The run's own memory: what it decided and what its tools gave back. Gone when it ends; agent_executions keeps the outline. */
 export interface Facts {
   classification?: Classification;
   /** The last result of every tool that was used. A refusal is a result too. */

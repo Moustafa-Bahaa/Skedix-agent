@@ -1,7 +1,8 @@
 import type { Classification } from "@/modules/conversations/classification";
 import { personalizeReply } from "@/modules/conversations/rules";
-import type { BrandProfile } from "./brand";
+import { approvedAnswer, type BrandProfile } from "./brand";
 import { findLinks, plainText } from "./links";
+import { fold } from "./words";
 
 export type Decision =
   | { action: "auto_reply"; reason: string }
@@ -17,12 +18,16 @@ export interface PolicyContext {
   text?: string;
   /** The owner lets the AI close what it is sure is spam (Settings). Off by default. */
   aiMayCloseSpam?: boolean;
+  /** The restricted topic the message touches, if any. */
+  restrictedTopic?: string | null;
+  /** The workspace's rules could not be read, so nobody knows whether it touches one. */
+  rulesUnread?: boolean;
 }
 
 /** The approved answer behind a faq, or null when there is no such faq or its answer was never filled in. */
 export function verifiedAnswer(brand: BrandProfile, faqId: string | null): string | null {
-  const answer = brand.faqs.find((f) => f.id === faqId)?.answer.trim();
-  return answer && !/placeholder/i.test(answer) ? answer : null;
+  const faq = brand.faqs.find((f) => f.id === faqId);
+  return faq ? approvedAnswer(faq) : null;
 }
 
 /**
@@ -37,35 +42,6 @@ export function approvedReplies(brand: BrandProfile, cls: Pick<Classification, "
   return cls.category === "praise" ? brand.praiseReplies.filter((r) => r.trim()).map((r) => personalizeReply(r, name)) : [];
 }
 
-/** Letters made uniform, so "أسعار" and "اسعار" read the same. */
-const fold = (t: string) =>
-  plainText(t)
-    .toLowerCase()
-    .replace(/[\u064b-\u0652\u0670\u0640]/g, "")
-    .replace(/[أإآ]/g, "ا")
-    .replace(/ة/g, "ه")
-    .replace(/ى/g, "ي");
-
-/** The words of a text that say something, without "ال" (or "وال", "بال") and the shortest ones. */
-const keywords = (t: string) => new Set((fold(t).match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.replace(/^[وفبك]?ال(?=..)/, "")).filter((w) => w.length > 2));
-
-/** The approved answers whose question (or answer) shares the most words with `query`, best first. */
-export function searchFaqs(brand: BrandProfile, query: string, limit = 5): { id: string; question: string; answer: string }[] {
-  const wanted = [...keywords(query)];
-  return brand.faqs
-    .flatMap((f) => {
-      const answer = verifiedAnswer(brand, f.id);
-      if (!answer) return [];
-      const asked = keywords([f.question, ...f.examples].join(" "));
-      const said = keywords(answer);
-      const score = wanted.reduce((n, w) => n + (asked.has(w) ? 3 : said.has(w) ? 1 : 0), 0);
-      return score ? [{ score, hit: { id: f.id, question: f.question, answer } }] : [];
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .map((x) => x.hit);
-}
-
 const BUSINESS_WORDS =
   /سعر|اسعار|بكام|بكم|تمنه|تمنها|ثمن|تكلف|جنيه|دولار|ريال|درهم|دينار|خصم|تخفيض|مجان|ببلاش|ضمان|مضمون|استرجاع|استرداد|متوفر|متاح|توصيل|الشحن|اوعدك|نوعدك|\b(?:price|prices|cost|costs|how much|discount|free|refund|guarantee|guaranteed|warranty|available|in stock|delivery|shipping|egp|usd|sar|aed)\b|[$€£]/g;
 
@@ -73,6 +49,9 @@ const BUSINESS_WORDS =
 export function asksForBusinessFact(text: string): boolean {
   return fold(text).search(BUSINESS_WORDS) >= 0;
 }
+
+/** Asks what something costs. */
+export const asksPrice = (text: string) => /سعر|اسعار|بكام|بكم|ثمن|تمنه|تمنها|تكلف|كام جنيه|\b(?:price|prices|cost|costs|how much)\b/.test(fold(text));
 
 /** A number, price, availability or guarantee in a reply that the approved answer does not contain. */
 export function unverifiedFact(reply: string, verified: string): string | null {
@@ -101,6 +80,8 @@ export function decide(cls: Classification, brand: BrandProfile, ctx: PolicyCont
   if (cls.category === "complaint" || cls.category === "job_request" || cls.isHostile) {
     return { action: "notify_only", reason: "complaint, job request or hostile comment: owner handles it" };
   }
+  if (ctx.restrictedTopic) return { action: "notify_only", reason: `restricted topic (${ctx.restrictedTopic}): owner handles it` };
+  if (ctx.rulesUnread) return { action: "needs_approval", reason: "the restricted topics could not be checked" };
   if (cls.mentionsMoneyOrPromise) {
     return { action: "needs_approval", reason: "mentions money, deadlines or a promise" };
   }

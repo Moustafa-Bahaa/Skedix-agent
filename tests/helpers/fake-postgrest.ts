@@ -28,6 +28,12 @@ const DEFAULTS: Record<string, () => Row> = {
   tool_executions: () => ({
     conversation_id: null, agent_execution_id: null, risk: null, status: "running", error_code: null, error: null, detail: null, ms: null, finished_at: null,
   }),
+  knowledge_documents: () => ({ source_ref: null, valid_from: null, valid_until: null, version: 1, created_by: null, updated_by: null, updated_at: now() }),
+  knowledge_items: () => ({
+    body: "", data: {}, terms: [], source_type: "owner", source_ref: null, document_id: null, position: null, valid_from: null, valid_until: null,
+    confirmed_at: now(), version: 1, created_by: null, updated_by: null, updated_at: now(),
+  }),
+  workspace_memories: () => ({ conversation_id: null, expires_at: null }),
   inbound_events: () => ({
     status: "received", result: null, event: null, raw: null, conversation_id: null, message_id: null, attempts: 1, claimed_until: null,
     next_attempt_at: now(), error: null, error_kind: null, retryable: true, occurred_at: null, processed_at: null,
@@ -93,6 +99,7 @@ function test(value: unknown, expr: string): boolean {
   if (value == null) return false; // SQL: NULL never matches
   if (op === "eq") return isTime(arg) ? compare(value, arg) === 0 : String(value) === unquote(arg);
   if (op === "neq") return String(value) !== unquote(arg);
+  if (op === "ov") return split(arg.slice(1, -1)).map(unquote).some((x) => (value as unknown[]).includes(x));
   if (op === "in") return split(arg.slice(1, -1)).map(unquote).includes(String(value));
   if (op === "lt") return compare(value, arg) < 0;
   if (op === "lte") return compare(value, arg) <= 0;
@@ -136,7 +143,27 @@ export class FakePostgrest {
     return full;
   }
 
+  private saveDocument(a: Row): unknown {
+    const fields = { title: a.p_title, content: a.p_content, source_ref: a.p_source_ref, valid_from: a.p_valid_from, valid_until: a.p_valid_until, updated_by: a.p_actor };
+    let doc: Row | undefined;
+    if (a.p_id === null) doc = this.insert("knowledge_documents", { workspace_id: a.p_workspace, ...fields, created_by: a.p_actor });
+    else {
+      doc = this.t("knowledge_documents").find((d) => d.id === a.p_id && d.workspace_id === a.p_workspace && d.version === a.p_version);
+      if (!doc) return [];
+      Object.assign(doc, fields, { version: Number(doc.version) + 1, updated_at: now() });
+      this.tables.knowledge_items = this.t("knowledge_items").filter((k) => k.document_id !== doc!.id);
+    }
+    for (const p of a.p_parts as Row[]) {
+      this.insert("knowledge_items", {
+        workspace_id: doc.workspace_id, kind: "document", title: doc.title, body: p.body, terms: p.terms, source_type: "document", source_ref: doc.source_ref, document_id: doc.id,
+        position: p.position, valid_from: doc.valid_from, valid_until: doc.valid_until, version: doc.version, created_by: doc.created_by, updated_by: doc.updated_by,
+      });
+    }
+    return [doc];
+  }
+
   private rpc(name: string, a: Row): unknown {
+    if (name === "save_knowledge_document") return this.saveDocument(a);
     if (name !== "record_inbound_message") throw new PgError("PGRST202", `fake: function ${name}`);
     const dup = this.t("messages").find((m) => m.conversation_id === a.p_conversation && m.external_id === a.p_external_id);
     if (dup) return [];
@@ -212,6 +239,7 @@ export class FakePostgrest {
       } else if (method === "DELETE") {
         rows = this.t(table).filter(match);
         this.tables[table] = this.t(table).filter((r) => !rows.includes(r));
+        if (table === "knowledge_documents") this.tables.knowledge_items = this.t("knowledge_items").filter((k) => !rows.some((d) => d.id === k.document_id)); // on delete cascade
       } else throw new PgError("PGRST000", `fake: ${method}`);
 
       const total = rows.length;
@@ -220,7 +248,8 @@ export class FakePostgrest {
       const h = { "content-type": "application/json", "content-range": `0-${Math.max(0, rows.length - 1)}/${total}` };
       if (method === "HEAD") return new Response(null, { status: 200, headers: h });
       if (method !== "GET" && !prefer.includes("return=representation")) return new Response(null, { status: method === "POST" ? 201 : 204 });
-      const copy = structuredClone(rows);
+      const cols = p.get("select") ?? "*";
+      const copy = structuredClone(rows).map((r) => (/[*(]/.test(cols) ? r : Object.fromEntries(cols.split(",").map((c) => [c.trim(), r[c.trim()]]))));
       if (single) {
         if (copy.length !== 1) return Response.json({ code: "PGRST116", message: "JSON object requested, multiple (or no) rows returned", details: `Results contain ${copy.length} rows` }, { status: 406 });
         return new Response(JSON.stringify(copy[0]), { status: 200, headers: h });

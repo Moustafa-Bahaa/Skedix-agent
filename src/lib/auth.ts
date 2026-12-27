@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
+import type { z } from "zod";
 import { AppError, publicError } from "@/shared/errors";
 import type { Role, WorkspaceRow } from "@/shared/types";
 import { listMyWorkspaces } from "./db";
@@ -52,6 +53,14 @@ export async function requireApi(opts: { admin?: boolean } = {}): Promise<Ctx> {
   if (!ctx) throw new AppError(403, "No workspace");
   if (opts.admin && ctx.role === "member") throw new AppError(403, "Only the owner or an admin can do this");
   return ctx;
+}
+
+/** The request's JSON, checked. 400 with the first problem when it doesn't fit. */
+export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T> {
+  const parsed = schema.safeParse(await req.json().catch(() => null));
+  if (parsed.success) return parsed.data;
+  const i = parsed.error.issues[0];
+  throw new AppError(400, `${i.path.join(".") || "body"}: ${i.message}`);
 }
 
 /** Turns thrown errors into JSON responses with the right status. */

@@ -1,6 +1,10 @@
 import type { CommentInput } from "@/lib/ai/comments";
 import type { BrandProfile } from "@/lib/brand";
 import type { Classification } from "@/modules/conversations/classification";
+import type { WorkspaceRules } from "@/modules/knowledge/item";
+import type { Snippet } from "@/modules/knowledge/retrieve";
+import type { Turn } from "@/modules/memory/conversation";
+import type { CustomerMemory } from "@/modules/memory/customer";
 import type { ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
 
 /**
@@ -14,8 +18,12 @@ export interface ToolScope {
   /** The message being worked on. */
   msg: MessageRow;
   brand: BrandProfile;
-  /** Earlier messages of a private chat, oldest first. */
-  history: { fromPage: boolean; text: string }[];
+  /** Conversation memory: earlier messages of this chat or comment thread, oldest first. */
+  history: Turn[];
+  /** The workspace's rules. Null: they could not be read, so nothing may go out by itself. */
+  rules: WorkspaceRules | null;
+  /** What was looked up for this answer so far. Knowledge is fact; the other two are background. */
+  recalled: { knowledge: Snippet[]; customer: CustomerMemory | null; notes: { id: string; text: string }[] };
   /** What the message is, once that is known. */
   classification: Classification | null;
   /** A person asked for a draft, or this is old: nothing is sent, whatever the settings say. */

@@ -11,6 +11,7 @@ export type Permission =
   | "conversation:write"
   | "customer:read"
   | "knowledge:read"
+  | "memory:read"
   | "reply:draft"
   | "reply:send"
   | "owner:notify";

@@ -1,5 +1,6 @@
 import { brandOf } from "@/lib/brand";
-import { recentMessages } from "@/lib/db";
+import { workspaceRules } from "@/modules/knowledge/retrieve";
+import { conversationMemory } from "@/modules/memory/conversation";
 import { belongsTogether, type ToolScope } from "@/modules/tools/scope";
 import { AppError } from "@/shared/errors";
 import type { Facts } from "./state";
@@ -13,7 +14,7 @@ export interface AnswerMessageTask extends Pick<ToolScope, "ws" | "channel" | "c
 }
 
 /** Everything one run works from, as it was when the run began. */
-export type RunContext = Omit<ToolScope, "classification">;
+export type RunContext = Omit<ToolScope, "classification" | "recalled">;
 
 /** A task is only valid when all its parts belong to one workspace. */
 export function assertTogether(task: AgentTask) {
@@ -23,13 +24,29 @@ export function assertTogether(task: AgentTask) {
 /** Gathers what a run needs from our own database. What costs a platform call is left to a tool, if it is needed. */
 export async function buildContext({ type: _, ...task }: AgentTask): Promise<RunContext> {
   const { ws, conv, msg } = task;
-  const earlier = conv.kind === "message" ? (await recentMessages(conv.id, 50)).filter((m) => m.id !== msg.id) : [];
-  return { ...task, brand: brandOf(ws), history: earlier.map((m) => ({ fromPage: m.direction === "out", text: m.text })) };
+  const [history, rules] = await Promise.all([
+    conversationMemory(conv, msg),
+    // Without them the run goes on, but nothing it writes goes out by itself.
+    workspaceRules(ws.id).catch((err) => (console.error("[agent] rules not read:", err), null)),
+  ]);
+  return { ...task, brand: brandOf(ws), history, rules };
 }
 
-/** The context with what the run has learned since: what the tools and the model work from. */
+/**
+ * The context with what the run has learned since (its own memory, `facts`): what the tools
+ * and the model work from. Knowledge and memory arrive by different tools and stay apart.
+ */
 export function scopeOf(ctx: RunContext, { classification, results }: Facts): ToolScope {
   const post = results.read_post;
   const postText = ctx.conv.post_text ?? (post?.ok ? post.output.postText : null);
-  return { ...ctx, conv: { ...ctx.conv, post_text: postText }, classification: classification ?? null };
+  return {
+    ...ctx,
+    conv: { ...ctx.conv, post_text: postText },
+    classification: classification ?? null,
+    recalled: {
+      knowledge: results.search_brand_knowledge?.ok ? results.search_brand_knowledge.output.matches : [],
+      customer: results.get_customer?.ok ? results.get_customer.output : null,
+      notes: results.recall_memory?.ok ? results.recall_memory.output.notes : [],
+    },
+  };
 }

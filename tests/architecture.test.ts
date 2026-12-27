@@ -103,8 +103,30 @@ describe("dependency boundaries", () => {
     expect(files.filter((f) => /\bexecuteTool\(/.test(text.get(f)!)).sort()).toEqual(["modules/agent/runtime.ts", "modules/tools/engine.ts"]);
     const core = ["modules/agent/runtime.ts", "modules/agent/state.ts", "modules/tools/engine.ts", "modules/tools/registry.ts", "modules/tools/tool.ts"];
     const called = [...["reading", "replies", "inbox"].map((f) => text.get(`modules/tools/catalog/${f}.ts`)!).join("").matchAll(/(?:name: |replyTool\()"(\w+)"/g)].map((m) => m[1]);
-    expect(called).toHaveLength(12);
+    expect(called).toHaveLength(13);
     expect(core.filter((f) => called.some((n) => text.get(f)!.includes(n)))).toEqual([]);
+  });
+
+  it("knowledge and memory stay apart, and neither knows the model, the platforms or the agent", () => {
+    expect(broken((i) => inside(i.from, "modules/knowledge") && (inside(i.to, "modules/memory") || i.to === "lib/memory-store.ts"))).toEqual([]);
+    expect(broken((i) => inside(i.from, "modules/memory") && (inside(i.to, "modules/knowledge") || i.to === "lib/knowledge-store.ts"))).toEqual([]);
+    expect(broken((i) => inside(i.from, "modules/knowledge", "modules/memory") && inside(i.to, "lib/ai", "lib/llm", "lib/meta", "modules/agent", "modules/tools", "modules/integrations"))).toEqual([]);
+    expect(files.filter((f) => /knowledge_items|knowledge_documents|save_knowledge_document/.test(text.get(f)!.replace(/^\s*(\*|\/\*).*$/gm, "")))).toEqual(["lib/knowledge-store.ts"]);
+  });
+
+  it("only people write knowledge and memory: no tool or agent code can", () => {
+    const writers = ["modules/knowledge/manage.ts", "modules/memory/notes.ts"];
+    expect(broken((i) => i.to === writers[0] && !inside(i.from, "app/api"))).toEqual([]);
+    expect(files.filter((f) => /\b(addNote|removeNote|insertMemory|deleteMemory)\b/.test(text.get(f)!) && !inside(f, "app/api") && f !== writers[1]).sort()).toEqual(["lib/memory-store.ts"]);
+    expect(files.filter((f) => /\b(insertKnowledge|updateKnowledgeRow|saveDocumentRow|deleteKnowledgeRow|deleteKnowledgeDocument)\b/.test(text.get(f)!) && f !== writers[0])).toEqual(["lib/knowledge-store.ts"]);
+  });
+
+  it("every change to knowledge and memory needs an owner or an admin", () => {
+    for (const f of files.filter((x) => inside(x, "app/api/knowledge", "app/api/memory"))) {
+      const handlers = text.get(f)!.split(/(?=export async function )/).slice(1);
+      expect(handlers.length, f).toBeGreaterThan(0);
+      for (const h of handlers) expect(h, f).toContain(/^export async function GET/.test(h) ? "requireApi()" : "requireApi({ admin: true })");
+    }
   });
 
   it("tools have no open door: no raw database, no network, no code from text", () => {
@@ -121,7 +143,7 @@ describe("dependency boundaries", () => {
   });
 
   it("the planner and the run state decide without touching anything", () => {
-    const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "lib/policy.ts", "lib/links.ts"];
+    const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "modules/knowledge/item.ts", "lib/policy.ts", "lib/links.ts"];
     expect(broken((i) => ["modules/agent/planners.ts", "modules/agent/state.ts"].includes(i.from) && !i.typeOnly && !inside(i.to, ...pure))).toEqual([]);
   });
 

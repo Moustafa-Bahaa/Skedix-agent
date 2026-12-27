@@ -385,5 +385,5 @@ describe("failures", () => {
       expect(world.sent.length, `request ${n}`).toBeLessThanOrEqual(1);
       if (n > 80) throw new Error("the path never finished");
     }
-  });
+  }, 120_000); // the database client waits and retries a failed read, once per round
 });

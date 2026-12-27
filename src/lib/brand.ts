@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { stretchFree } from "./words";
 
 /**
  * The brand profile is the agent's "memory" of how a page speaks.
@@ -106,6 +107,12 @@ export const BrandProfileSchema = z.object({
 export type BrandProfile = z.infer<typeof BrandProfileSchema>;
 export type Faq = z.infer<typeof FaqSchema>;
 
+/** The owner's answer to a faq, or null while it was never filled in. */
+export function approvedAnswer(f: Pick<Faq, "answer">): string | null {
+  const answer = f.answer.trim();
+  return answer && !/placeholder/i.test(answer) ? answer : null;
+}
+
 const cache = new Map<string, BrandProfile>();
 
 export function loadBrand(brandId: string): BrandProfile {
@@ -157,10 +164,11 @@ export function brandToPrompt(brand: BrandProfile): string {
   if (brand.faqs.length) {
     lines.push(`<faqs>`);
     for (const f of brand.faqs) {
+      const answer = approvedAnswer(f);
       lines.push(
         `<faq id="${f.id}"><question>${f.question}</question>` +
           (f.examples.length ? `<also_asked_as>${f.examples.join(" | ")}</also_asked_as>` : "") +
-          `<answer>${f.answer}</answer></faq>`,
+          (answer ? `<answer>${answer}</answer></faq>` : `<no_approved_answer/></faq>`),
       );
     }
     lines.push(`</faqs>`);
@@ -168,9 +176,6 @@ export function brandToPrompt(brand: BrandProfile): string {
   lines.push(`</brand>`);
   return lines.join("\n");
 }
-
-/** Stretched letters back to one: "ليييينك" → "لينك", "linkkkk" → "link". Digits are left alone. */
-const stretchFree = (t: string) => t.replace(/(\p{L})\1{2,}/gu, "$1");
 
 /** Comment text reduced to letters and digits, Arabic digits as Latin: "١ 🔥" → "1". */
 export function matchKey(text: string): string {

@@ -53,6 +53,8 @@ export class World {
   /** Awaited inside every model call. */
   onModel: (() => Promise<void>) | null = null;
   modelCalls = 0;
+  /** What the model was asked, in order. */
+  prompts: string[] = [];
   /** Tokens every model call reports. */
   usage = { input_tokens: 0, output_tokens: 0 };
   private n = 0;
@@ -202,8 +204,9 @@ export async function newWorld() {
 }
 
 /** Use as: vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock)) */
-async function model(args: { schema: { shape: Row } }) {
+async function model(args: { prompt: string; schema: { shape: Row } }) {
   world.modelCalls++;
+  world.prompts.push(args.prompt);
   await world.onModel?.();
   return { data: "category" in args.schema.shape ? world.cls : world.reply, model: "fake", usage: world.usage };
 }

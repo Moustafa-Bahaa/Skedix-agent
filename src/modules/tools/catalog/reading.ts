@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { draftReply } from "@/lib/ai/comments";
-import { listContactConversations, listEditedReplies, recentMessages, updateConversation } from "@/lib/db";
-import { searchFaqs } from "@/lib/policy";
+import { listEditedReplies, recentMessages, updateConversation } from "@/lib/db";
 import { platformOf } from "@/modules/integrations";
+import { searchKnowledge } from "@/modules/knowledge/retrieve";
+import { customerMemory } from "@/modules/memory/customer";
+import { listNotes } from "@/modules/memory/notes";
 import { AppError } from "@/shared/errors";
+import type { DraftSource } from "@/shared/types";
 import { modelInput } from "../scope";
 import { defineTool } from "../tool";
 
@@ -35,46 +38,61 @@ export const getConversation = defineTool({
   },
 });
 
+const TurnOut = z.object({ fromPage: z.boolean(), text: z.string() });
+
 export const getCustomer = defineTool({
   name: "get_customer",
-  description: "What this workspace knows about the person who wrote: their name, and their earlier conversations on the same account.",
+  description: "Customer memory: the person who wrote, and their earlier conversations on the same account. For a public comment, earlier public comments only.",
   input: Nothing,
   output: z.object({
     name: z.string().nullable(),
-    /** At most 50 are looked at. */
     conversations: z.number().int(),
     firstSeen: z.string().nullable(),
     lastWroteAt: z.string().nullable(),
     categories: z.record(z.string(), z.number().int()),
+    earlier: z.array(z.object({ at: z.string(), category: z.string().nullable(), turns: z.array(TurnOut) })),
   }),
   permissions: ["customer:read"],
   risk: "low",
   approval: "never",
-  async run({ ws, channel, conv }) {
-    // Without the person's id only this conversation is surely theirs: names repeat.
-    const known = conv.contact_id ? await listContactConversations(ws.id, channel.id, conv.contact_id) : [conv];
-    const categories: Record<string, number> = {};
-    for (const c of known) if (c.category) categories[c.category] = (categories[c.category] ?? 0) + 1;
-    const wrote = known.flatMap((c) => c.last_inbound_at ?? []).sort((a, b) => Date.parse(a) - Date.parse(b));
-    const seen = known.map((c) => c.created_at).sort((a, b) => Date.parse(a) - Date.parse(b));
-    return {
-      output: { name: conv.contact_name, conversations: known.length, firstSeen: seen[0] ?? null, lastWroteAt: wrote.at(-1) ?? null, categories },
-      detail: `${known.length} conversations`,
-    };
+  async run(scope) {
+    const output = await customerMemory(scope);
+    return { output, detail: `${output.conversations} conversations` };
+  },
+});
+
+export const recallMemory = defineTool({
+  name: "recall_memory",
+  description: "Long-term memory: the notes the owner chose to keep about the business. Background, not facts to quote.",
+  input: Nothing,
+  output: z.object({ notes: z.array(z.object({ id: z.string(), text: z.string() })) }),
+  permissions: ["memory:read"],
+  risk: "low",
+  approval: "never",
+  async run({ ws }) {
+    const notes = (await listNotes(ws, 20)).map(({ id, text }) => ({ id, text }));
+    return { output: { notes }, detail: `${notes.length} notes` };
   },
 });
 
 export const searchBrandKnowledge = defineTool({
   name: "search_brand_knowledge",
-  description: "Finds the owner's approved answers that fit a question, best first. An answer that was never filled in is not returned.",
+  description: "Finds the owner's approved facts that fit a question, best first, each with its source: FAQs, products, prices, policies, documents. Outdated ones are left out.",
   input: z.strictObject({ query: z.string().trim().min(1).max(500) }),
-  output: z.object({ matches: z.array(z.object({ id: z.string(), question: z.string(), answer: z.string() })) }),
+  output: z.object({
+    matches: z.array(
+      z.object({
+        id: z.string(), part: z.number().nullable(), kind: z.string(), title: z.string(), text: z.string(), version: z.number().nullable(), updatedAt: z.string().nullable(),
+        source: z.object({ type: z.enum(["settings", "owner", "import", "document"]), ref: z.string().nullable() }),
+      }),
+    ),
+  }),
   permissions: ["knowledge:read"],
   risk: "low",
   approval: "never",
-  async run({ brand }, { query }) {
-    const matches = searchFaqs(brand, query);
-    return { output: { matches }, detail: `${matches.length} found` };
+  async run({ ws, brand, conv }, { query }) {
+    const matches = await searchKnowledge(ws.id, brand, query, { about: conv.post_text });
+    return { output: { matches }, detail: matches.length ? `found ${matches.map((m) => `${m.kind}:${m.id.slice(0, 8)}`).join(", ")}` : "nothing found" };
   },
 });
 
@@ -93,11 +111,14 @@ export const readPost = defineTool({
   },
 });
 
+/** What a draft was written from (DraftSource). */
+export const SourceSchema = z.strictObject({ type: z.enum(["knowledge", "guideline", "memory"]), id: z.string(), kind: z.string(), title: z.string(), version: z.number().nullable() });
+
 export const generateReplyDraft = defineTool({
   name: "generate_reply_draft",
-  description: "Writes a reply the way the owner writes, learning from the drafts they edited. Only words: nothing is saved or sent.",
+  description: "Writes a reply the way the owner writes, from the knowledge and memory looked up so far, and says what it was written from. Only words: nothing is saved or sent.",
   input: Nothing,
-  output: z.object({ text: z.string(), model: z.string(), confidence: z.number() }),
+  output: z.object({ text: z.string(), model: z.string(), confidence: z.number(), sources: z.array(SourceSchema) }),
   permissions: ["reply:draft"],
   risk: "low",
   approval: "never",
@@ -105,10 +126,23 @@ export const generateReplyDraft = defineTool({
   async run(scope, _input, signal) {
     if (!scope.classification) throw new AppError(409, "a draft needs a classification first");
     const examples = (await listEditedReplies(scope.ws.id)).map((r) => ({ draft: r.text, final: r.final_text }));
-    const r = await draftReply(scope.brand, modelInput(scope), scope.classification, examples, signal);
+    const guidelines = scope.rules?.guidelines.slice(0, 30) ?? [];
+    const r = await draftReply(scope.brand, modelInput(scope), scope.classification, {
+      examples,
+      knowledge: scope.recalled.knowledge,
+      guidelines,
+      avoid: scope.rules?.restricted.map((t) => t.title) ?? [],
+      notes: scope.recalled.notes.map((n) => n.text),
+      earlier: scope.recalled.customer?.earlier ?? [],
+    }, signal);
+    const sources: DraftSource[] = [
+      ...scope.recalled.knowledge.map(({ id, kind, title, version }) => ({ type: "knowledge" as const, id, kind, title, version })),
+      ...guidelines.map(({ id, title, version }) => ({ type: "guideline" as const, id, kind: "guideline", title, version })),
+      ...scope.recalled.notes.map((n) => ({ type: "memory" as const, id: n.id, kind: "note", title: "note", version: null })),
+    ];
     return {
-      output: { text: r.data.reply, model: r.model, confidence: r.data.confidence },
-      detail: `${r.data.reply.length} characters, ${examples.length} examples`,
+      output: { text: r.data.reply, model: r.model, confidence: r.data.confidence, sources },
+      detail: `${r.data.reply.length} characters, ${examples.length} examples, ${sources.length} sources`,
       model: r.model,
       usage: r.usage,
     };

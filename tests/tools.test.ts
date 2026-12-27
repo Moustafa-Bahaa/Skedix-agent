@@ -5,7 +5,6 @@ import { minutesAgo, newWorld, world } from "./helpers/world";
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
 import { brandOf } from "../src/lib/brand";
-import { searchFaqs } from "../src/lib/policy";
 import { tidyToolCalls } from "../src/lib/tool-log";
 import { permissionsFor } from "../src/modules/agent/permissions";
 import { PLANNERS } from "../src/modules/agent/planners";
@@ -20,7 +19,7 @@ import { defineTool, type AnyTool, type Permission } from "../src/modules/tools/
 import type { ChannelRow, ConversationRow, MessageRow, Platform, WorkspaceRow } from "../src/shared/types";
 
 type Row = Record<string, unknown>;
-const ALL = new Set<Permission>(["conversation:read", "conversation:write", "customer:read", "knowledge:read", "reply:draft", "reply:send", "owner:notify"]);
+const ALL = new Set<Permission>(["conversation:read", "conversation:write", "customer:read", "knowledge:read", "memory:read", "reply:draft", "reply:send", "owner:notify"]);
 const calls = () => world.rows("tool_executions");
 const conv = async () => (await world.rows("conversations"))[0];
 
@@ -28,7 +27,7 @@ async function ready(o: { platform?: Platform; kind?: "comment" | "message"; tex
   const { ws, ch } = await world.setup({ platform: o.platform, brand: o.brand, auto: o.auto });
   const c = await world.conversation(ws, ch, { kind: o.kind, text: o.text, conv: o.conv });
   const scope: ToolScope = {
-    ws, channel: ch, conv: c.conv as unknown as ConversationRow, msg: c.msg as unknown as MessageRow, brand: brandOf(ws), history: [],
+    ws, channel: ch, conv: c.conv as unknown as ConversationRow, msg: c.msg as unknown as MessageRow, brand: brandOf(ws), history: [], rules: { guidelines: [], restricted: [] }, recalled: { knowledge: [], customer: null, notes: [] },
     classification: { ...world.cls, ...o.cls } as unknown as ToolScope["classification"], draftOnly: false, ownerActed: async () => false,
   };
   const call = (tool: string, input: unknown = {}, more: Partial<ToolCall> = {}, registry = tools) => executeTool(registry, { tool, input, scope, granted: ALL, ...more });
@@ -46,7 +45,7 @@ describe("the registry", () => {
   it("has every tool, fully described, as plain data", () => {
     const all = tools.describe();
     expect(all.map((t) => t.name).sort()).toEqual([
-      "escalate_conversation", "generate_reply_draft", "get_conversation", "get_customer", "mark_conversation_handled", "read_post", "reply_to_facebook_comment",
+      "escalate_conversation", "generate_reply_draft", "get_conversation", "get_customer", "mark_conversation_handled", "read_post", "recall_memory", "reply_to_facebook_comment",
       "reply_to_instagram_comment", "reply_to_private_message", "request_approval", "search_brand_knowledge", "send_telegram_notification",
     ]);
     for (const t of JSON.parse(JSON.stringify(all))) {
@@ -209,9 +208,9 @@ describe("looking things up", () => {
       { id: "b", question: "بتشرح ايه؟", examples: [], answer: "بنشرح React والكورس مجاني" },
       { id: "c", question: "سعر الكورس؟", examples: [], answer: "PLACEHOLDER" },
     ];
-    const { call, scope } = await ready({ brand: { faqs } });
+    const { call } = await ready({ brand: { faqs } });
     expect(await call("search_brand_knowledge", { query: "ممكن لينك الكورس" })).toMatchObject({ ok: true, output: { matches: [{ id: "a" }, { id: "b" }] } });
-    expect(searchFaqs(scope.brand, "??? في")).toEqual([]);
+    expect(await call("search_brand_knowledge", { query: "??? في" })).toMatchObject({ ok: true, output: { matches: [] } });
     expect(await call("search_brand_knowledge", { query: "  " })).toMatchObject({ ok: false, error: { code: "invalid_input" } });
   });
 
@@ -348,7 +347,7 @@ describe("the agent and the tools", () => {
     world.reply = { reply: "رد سري", confidence: 0.9 };
     await runAgent({ type: "answer_message", ws, channel, conv: c, msg, draftOnly: false, ownerActed });
     const rows = await calls();
-    expect(rows.map((r) => r.tool).sort()).toEqual(["generate_reply_draft", "read_post", "request_approval"]);
+    expect(rows.map((r) => r.tool).sort()).toEqual(["generate_reply_draft", "get_customer", "read_post", "recall_memory", "request_approval", "search_brand_knowledge"]);
     expect(JSON.stringify(rows)).not.toMatch(/خاص جدا|رد سري/);
   });
 });

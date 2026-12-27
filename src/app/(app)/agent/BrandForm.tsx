@@ -1,7 +1,18 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useText } from "@/i18n/client";
+import { agent } from "@/i18n/text/agent";
+import { common } from "@/i18n/text/common";
+import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
+import { Input, Textarea } from "@/ui/Field";
+import { Fields, Full } from "@/ui/Items";
+import { Notice } from "@/ui/Notice";
+import { SaveBar } from "@/ui/SaveBar";
+import { Empty } from "@/ui/State";
+import { useAct } from "@/ui/useAct";
+import s from "./agent.module.css";
 
 interface Faq {
   id: string;
@@ -9,7 +20,6 @@ interface Faq {
   examples: string[];
   answer: string;
 }
-
 interface Brand {
   description: string;
   audience: string;
@@ -23,185 +33,95 @@ interface Brand {
   faqs: Faq[];
 }
 
-const toLines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
+const toLines = (x: string) => x.split("\n").map((l) => l.trim()).filter(Boolean);
 const CAPTION_SPLIT = /\n\s*---\s*\n/;
+const complete = (f: Faq) => Boolean(f.question.trim() && f.answer.trim());
 
-/** How the brand talks, and the answers to its common questions. */
+/** How the brand talks, and the answers to its common questions. Kept in the workspace, saved through /api/settings. */
 export default function BrandForm({ brand, canEdit }: { brand: Brand; canEdit: boolean }) {
-  const router = useRouter();
+  const t = useText(agent);
+  const c = useText(common);
+  const { act, busy, err } = useAct();
   const [b, setB] = useState({
-    description: brand.description,
-    audience: brand.audience,
-    language: brand.language,
-    voice: brand.voice.join("\n"),
-    sampleCaptions: brand.sampleCaptions.join("\n---\n"),
-    bannedWords: brand.bannedWords.join("\n"),
-    praiseReplies: brand.praiseReplies.join("\n"),
-    defaultHashtags: brand.defaultHashtags.join(" "),
-    emojiPolicy: brand.emojiPolicy,
+    description: brand.description, audience: brand.audience, language: brand.language, voice: brand.voice.join("\n"), sampleCaptions: brand.sampleCaptions.join("\n---\n"),
+    bannedWords: brand.bannedWords.join("\n"), praiseReplies: brand.praiseReplies.join("\n"), defaultHashtags: brand.defaultHashtags.join(" "), emojiPolicy: brand.emojiPolicy,
   });
-  const [faqs, setFaqs] = useState<Faq[]>(brand.faqs);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ kind: "ok" | "bad"; text: string } | null>(null);
+  // The other ways of asking are typed as one line, so a comma can be typed before the next word.
+  const [faqs, setFaqs] = useState(brand.faqs.map((f) => ({ ...f, asked: f.examples.join("، ") })));
+  const now = JSON.stringify([b, faqs]);
+  const [saved, setSaved] = useState(now);
 
-  const set = (k: keyof typeof b) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
-    setB({ ...b, [k]: e.target.value });
+  const field = (k: keyof typeof b) => ({ value: b[k], disabled: !canEdit, onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setB({ ...b, [k]: e.target.value }) });
+  const edit = (id: string, patch: Partial<(typeof faqs)[number]>) => setFaqs(faqs.map((x) => (x.id === id ? { ...x, ...patch } : x)));
 
-  async function save(body: object) {
-    setBusy(true);
-    setMsg(null);
-    const res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    const json = await res.json().catch(() => ({}));
-    setBusy(false);
-    if (!res.ok) return setMsg({ kind: "bad", text: json.error ?? "ماتحفظش، جرب تاني" });
-    setMsg({ kind: "ok", text: "اتحفظ." });
-    router.refresh();
-  }
-
-  function saveBrand(e: React.FormEvent) {
+  async function save(e: React.FormEvent) {
     e.preventDefault();
-    save({
+    const body = {
       brand: {
-        description: b.description,
-        audience: b.audience,
-        language: b.language,
-        voice: toLines(b.voice),
-        sampleCaptions: b.sampleCaptions.split(CAPTION_SPLIT).map((x) => x.trim()).filter(Boolean),
-        bannedWords: toLines(b.bannedWords),
-        praiseReplies: toLines(b.praiseReplies),
-        defaultHashtags: b.defaultHashtags.split(/\s+/).filter(Boolean),
-        emojiPolicy: b.emojiPolicy,
-        faqs: faqs
-          .filter((f) => f.question.trim() && f.answer.trim())
-          .map((f) => ({ ...f, examples: f.examples.map((x) => x.trim()).filter(Boolean) })),
+        description: b.description, audience: b.audience, language: b.language, voice: toLines(b.voice), sampleCaptions: b.sampleCaptions.split(CAPTION_SPLIT).map((x) => x.trim()).filter(Boolean),
+        bannedWords: toLines(b.bannedWords), praiseReplies: toLines(b.praiseReplies), defaultHashtags: b.defaultHashtags.split(/\s+/).filter(Boolean), emojiPolicy: b.emojiPolicy,
+        faqs: faqs.filter(complete).map(({ id, question, answer, asked }) => ({ id, question, answer, examples: asked.split(/[،,]/).map((x) => x.trim()).filter(Boolean) })),
       },
-    });
+    };
+    if (await act("save", "/api/settings", body, { done: c.saved })) setSaved(now);
   }
 
   return (
-    <>
-      <form className="section" aria-labelledby="brand-title" onSubmit={saveBrand}>
-        <div>
-          <h2 id="brand-title">طريقة كلام البراند</h2>
-          <p className="muted">المساعد بيكتب الردود والكابشن من الكلام ده. كل ما يبقى أدق، الردود تطلع شبهك أكتر.</p>
-        </div>
-        <div className="grid2">
-          <label className="field">
-            <span>البراند بيقدم إيه</span>
-            <textarea className="input" value={b.description} onChange={set("description")} disabled={!canEdit} />
-          </label>
-          <label className="field">
-            <span>مين الجمهور</span>
-            <textarea className="input" value={b.audience} onChange={set("audience")} disabled={!canEdit} />
-          </label>
-        </div>
-        <div className="grid2">
-          <label className="field">
-            <span>أسلوب الكلام</span>
-            <textarea className="input" value={b.voice} onChange={set("voice")} disabled={!canEdit} />
-            <small>كل قاعدة في سطر. مثلًا: جمل قصيرة، من غير رسمية.</small>
-          </label>
-          <label className="field">
-            <span>كلمات ممنوعة</span>
-            <textarea className="input" value={b.bannedWords} onChange={set("bannedWords")} disabled={!canEdit} />
-            <small>كل كلمة في سطر. أي رد فيه كلمة منهم مش هيتبعت تلقائي.</small>
-          </label>
-        </div>
-        <div className="grid2">
-          <label className="field">
-            <span>اللغة</span>
-            <input className="input" value={b.language} onChange={set("language")} disabled={!canEdit} />
-          </label>
-          <label className="field">
-            <span>الإيموجي</span>
-            <input className="input" value={b.emojiPolicy} onChange={set("emojiPolicy")} disabled={!canEdit} />
-          </label>
-        </div>
-        <label className="field">
-          <span>ردود المدح الجاهزة</span>
-          <textarea className="input" value={b.praiseReplies} onChange={set("praiseReplies")} disabled={!canEdit} />
-          <small>كل رد في سطر. الرد التلقائي على المدح بيختار واحد منهم زي ما هو، و{"{name}"} بتتبدل باسم الشخص. لو سبتها فاضية، المدح هيستنى موافقتك.</small>
-        </label>
-        <label className="field">
-          <span>هاشتاجات ثابتة</span>
-          <input className="input ltr" value={b.defaultHashtags} onChange={set("defaultHashtags")} disabled={!canEdit} />
-        </label>
-        <label className="field">
-          <span>أمثلة من كابشنات حقيقية</span>
-          <textarea className="input" style={{ minHeight: 140 }} value={b.sampleCaptions} onChange={set("sampleCaptions")} disabled={!canEdit} />
-          <small>افصل بين كل كابشن والتاني بسطر فيه --- بس.</small>
-        </label>
+    <form onSubmit={save} className={s.stack}>
+      {!canEdit && <Notice>{c.onlyAdmins}</Notice>}
+      <Card title={t.brand.title} hint={t.brand.hint}>
+        <Fields>
+          <Textarea label={t.brand.description} {...field("description")} />
+          <Textarea label={t.brand.audience} {...field("audience")} />
+          <Textarea label={t.brand.voice} hint={t.brand.voiceHint} {...field("voice")} />
+          <Textarea label={t.brand.banned} hint={t.brand.bannedHint} {...field("bannedWords")} />
+          <Input label={t.brand.language} dir="auto" {...field("language")} />
+          <Input label={t.brand.emoji} dir="auto" {...field("emojiPolicy")} />
+          <Full>
+            <Textarea label={t.brand.praise} hint={t.brand.praiseHint} {...field("praiseReplies")} />
+          </Full>
+          <Full>
+            <Input label={t.brand.hashtags} dir="auto" {...field("defaultHashtags")} />
+          </Full>
+          <Full>
+            <Textarea label={t.brand.captions} hint={t.brand.captionsHint} rows={6} {...field("sampleCaptions")} />
+          </Full>
+        </Fields>
+      </Card>
 
-        <div className="stack">
-          <div className="row">
-            <h3>الأسئلة المتكررة</h3>
+      <Card
+        title={t.faq.title} hint={t.faq.hint}
+        action={
+          canEdit && (
+            <Button size="sm" icon="plus" onClick={() => setFaqs([...faqs, { id: `faq-${Date.now().toString(36)}`, question: "", examples: [], asked: "", answer: "" }])}>
+              {t.faq.add}
+            </Button>
+          )
+        }
+      >
+        {!faqs.length && <Empty compact icon="circle-help" title={t.faq.empty} />}
+        {faqs.map((f, i) => (
+          <fieldset key={f.id} className={s.faq}>
+            <legend>{t.faq.nth(i + 1)}</legend>
+            <Fields>
+              <Input label={t.faq.question} dir="auto" value={f.question} disabled={!canEdit} onChange={(e) => edit(f.id, { question: e.target.value })} />
+              <Input label={t.faq.examples} hint={t.faq.examplesHint} dir="auto" value={f.asked} disabled={!canEdit} onChange={(e) => edit(f.id, { asked: e.target.value })} />
+              <Full>
+                <Textarea label={t.faq.answer} value={f.answer} disabled={!canEdit} onChange={(e) => edit(f.id, { answer: e.target.value })} />
+              </Full>
+            </Fields>
             {canEdit && (
-              <button
-                type="button"
-                className="btn small spacer"
-                onClick={() => setFaqs([...faqs, { id: `faq-${Date.now().toString(36)}`, question: "", examples: [], answer: "" }])}
-              >
-                ضيف سؤال
-              </button>
+              <div className={s.faqFoot}>
+                <Button size="sm" tone="danger" icon="trash-2" onClick={() => setFaqs(faqs.filter((x) => x.id !== f.id))}>
+                  {t.faq.remove}
+                </Button>
+                {!complete(f) && <small>{t.faq.incomplete}</small>}
+              </div>
             )}
-          </div>
-          <p className="muted">لما حد يسأل سؤال من دول، الرد التلقائي بيبعت الإجابة زي ما كتبتها بالحرف. ولو الرد مستني موافقتك، المساعد بيقترح صياغة مناسبة للشخص.</p>
-          {faqs.map((f, i) => (
-            <fieldset key={f.id} className="stack" style={{ border: "1px solid var(--line)", borderRadius: 12, padding: 14, margin: 0 }}>
-              <legend className="sr">سؤال {i + 1}</legend>
-              <label className="field">
-                <span>السؤال</span>
-                <input
-                  className="input"
-                  value={f.question}
-                  disabled={!canEdit}
-                  onChange={(e) => setFaqs(faqs.map((x) => (x.id === f.id ? { ...x, question: e.target.value } : x)))}
-                />
-              </label>
-              <label className="field">
-                <span>بيتسأل بطرق تانية زي</span>
-                <input
-                  className="input"
-                  value={f.examples.join("، ")}
-                  disabled={!canEdit}
-                  onChange={(e) =>
-                    setFaqs(faqs.map((x) => (x.id === f.id ? { ...x, examples: e.target.value.split(/[،,]/) } : x)))
-                  }
-                />
-                <small>افصل بينهم بفاصلة.</small>
-              </label>
-              <label className="field">
-                <span>الإجابة</span>
-                <textarea
-                  className="input"
-                  value={f.answer}
-                  disabled={!canEdit}
-                  onChange={(e) => setFaqs(faqs.map((x) => (x.id === f.id ? { ...x, answer: e.target.value } : x)))}
-                />
-              </label>
-              {canEdit && (
-                <button type="button" className="btn small quiet danger" style={{ alignSelf: "flex-start" }} onClick={() => setFaqs(faqs.filter((x) => x.id !== f.id))}>
-                  امسح السؤال
-                </button>
-              )}
-            </fieldset>
-          ))}
-        </div>
-
-        {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
-        {canEdit && (
-          <div className="row">
-            <button className="btn primary" disabled={busy}>
-              {busy ? "بيتحفظ..." : "احفظ"}
-            </button>
-          </div>
-        )}
-      </form>
-
-    </>
+          </fieldset>
+        ))}
+      </Card>
+      {canEdit && <SaveBar dirty={now !== saved} busy={busy === "save"} err={err} />}
+    </form>
   );
 }

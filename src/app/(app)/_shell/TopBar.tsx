@@ -21,7 +21,7 @@ export function Notifications({ conversations, approvals, broken }: Waiting) {
   const t = useText(shell);
   const items: MenuItem[] = [
     ...broken.map((b) => ({ id: b.id, label: t.accountBroken(b.name), hint: t.accountBrokenHint, icon: "unlink" as const, href: "/accounts" })),
-    ...(approvals ? [{ id: "a", label: t.approvalsWaiting(approvals), icon: "badge-check" as const, href: "/agent?s=approvals" }] : []),
+    ...(approvals ? [{ id: "a", label: t.approvalsWaiting(approvals), icon: "badge-check" as const, href: "/approvals" }] : []),
     ...(conversations ? [{ id: "c", label: t.conversationsWaiting(conversations), icon: "inbox" as const, href: "/inbox" }] : []),
   ];
   return (

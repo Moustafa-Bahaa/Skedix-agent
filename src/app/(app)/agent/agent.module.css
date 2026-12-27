@@ -1,0 +1,25 @@
+.stack { display: flex; flex-direction: column; gap: var(--space-5); }
+.state { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.face { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 56px; height: 56px; border-radius: var(--radius-lg); background: var(--color-primary-soft); color: var(--color-primary); }
+.off { background: var(--color-fill); color: var(--color-text-muted); }
+.stateText { flex: 1 1 240px; min-width: 0; }
+.stateText b { font-size: var(--text-md); }
+.stateText p { color: var(--color-text-muted); font-size: var(--text-sm); }
+
+.faq { display: flex; flex-direction: column; gap: var(--space-4); margin: 0; padding: var(--space-4); min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-sunk); }
+.faq legend { padding: 0 var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
+.faqFoot { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.faqFoot small { color: var(--color-warning); font-size: var(--text-xs); }
+
+.bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap; }
+.bar small, .hint { font-size: var(--text-xs); color: var(--color-text-muted); }
+
+.trace { list-style: none; margin: 0; padding: var(--space-2) var(--space-5) var(--space-5); }
+.trace li { position: relative; display: grid; gap: var(--space-0-5); padding-block-start: var(--space-3); padding-inline-start: var(--space-6); }
+.trace li::before { content: ""; position: absolute; inset-inline-start: 3px; inset-block-start: 21px; width: 9px; height: 9px; border-radius: var(--radius-full); background: var(--color-primary); }
+.trace li:not(:last-child)::after { content: ""; position: absolute; inset-inline-start: 7px; inset-block: 34px -20px; width: 1px; background: var(--color-border-strong); }
+.trace .bad::before { background: var(--color-error); }
+.trace .held::before { background: var(--color-warning-line); }
+.step { display: flex; align-items: center; gap: var(--space-2-5); flex-wrap: wrap; }
+.step small { margin-inline-start: auto; color: var(--color-text-muted); font-size: var(--text-xs); }
+.tech { direction: ltr; unicode-bidi: plaintext; font-size: var(--text-xs); color: var(--color-text-muted); overflow-wrap: anywhere; }

@@ -207,3 +207,22 @@
 .pageHead p { color: var(--color-text-muted); font-size: var(--text-base); max-width: 70ch; }
 .pageActions { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
 @media (max-width: 900px) { .page { padding: var(--space-5) var(--space-4) var(--space-8); gap: var(--space-4); } }
+.saveBar { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-3) 0; font-size: var(--text-sm); color: var(--color-text-muted); }
+.saveBarUp { position: sticky; z-index: 15; inset-block-end: 0; background: var(--color-bg); border-block-start: 1px solid var(--color-border); }
+.saveBar > div:last-child { display: flex; align-items: center; gap: var(--space-3); }
+@media (max-width: 900px) { .saveBarUp { inset-block-end: calc(var(--tabbar-height) + env(safe-area-inset-bottom)); } }
+
+/* Fields side by side while there is room, and lists of things with their actions. */
+.fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: var(--space-4); align-items: start; }
+.fields > .full { grid-column: 1 / -1; }
+.items { list-style: none; margin: 0; padding: 0; }
+.items > li { display: flex; align-items: center; gap: var(--space-2) var(--space-4); padding: var(--space-3) var(--space-5); border-block-end: 1px solid var(--color-border-soft); }
+.items > li:last-child { border-block-end: 0; }
+.items > li:has(> a) { padding: 0; }
+.items > li > a { flex: 1; display: flex; align-items: center; gap: var(--space-2) var(--space-4); min-width: 0; padding: var(--space-3) var(--space-5); color: var(--color-text); }
+.items > li > a:hover { background: var(--color-surface-sunk); }
+.itemText { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-0-5); overflow-wrap: anywhere; }
+.itemText > b { font-weight: var(--weight-medium); }
+.itemText > small { font-size: var(--text-sm); color: var(--color-text-muted); }
+.itemSide { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; justify-content: flex-end; flex: none; max-width: 55%; font-size: var(--text-xs); color: var(--color-text-muted); }
+@media (max-width: 560px) { .items > li:not(:has(> a)), .items > li > a { flex-wrap: wrap; } .itemText { flex-basis: 100%; } .itemSide { max-width: 100%; justify-content: flex-start; } }

@@ -12,7 +12,8 @@ export interface NavItem {
 export const NAV: NavItem[] = [
   { id: "overview", href: "/overview", icon: "layout-dashboard" },
   { id: "inbox", href: "/inbox", icon: "inbox", badge: "waiting" },
-  { id: "agent", href: "/agent", icon: "bot", badge: "approvals" },
+  { id: "agent", href: "/agent", icon: "bot" },
+  { id: "approvals", href: "/approvals", icon: "badge-check", badge: "approvals" },
   { id: "content", href: "/captions", icon: "pen-line" },
   { id: "analytics", href: "/reports", icon: "chart-column" },
   { id: "knowledge", href: "/knowledge", icon: "book-open" },
@@ -20,7 +21,7 @@ export const NAV: NavItem[] = [
   { id: "settings", href: "/settings", icon: "settings" },
 ];
 /** What the phone's bottom bar has room for; the rest is on /more. */
-export const ON_PHONE: NavItem["id"][] = ["inbox", "agent", "overview", "knowledge"];
+export const ON_PHONE: NavItem["id"][] = ["inbox", "approvals", "overview", "agent"];
 
 export interface Badges {
   waiting: number;

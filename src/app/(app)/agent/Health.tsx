@@ -1,92 +1,76 @@
+import { getFormat, getText } from "@/i18n/server";
+import { agent } from "@/i18n/text/agent";
+import { records, stepLabel } from "@/i18n/text/records";
 import type { AgentStats } from "@/modules/analytics/agent";
 import type { Health as Report } from "@/modules/analytics/health";
-import { num, percent, seconds } from "../format";
-import { Stats } from "../ui";
-import { PURPOSE, toolLabel } from "./labels";
-
-const QUEUE = { ok: "ماشي عادي", late: "متأخر", stopped: "واقف" };
-/** Short answers take less than a second: whole seconds would say nothing. */
-const quick = (s: number | null) => (s === null ? "—" : s < 10 ? `${num(Math.round(s * 10) / 10)} ث` : seconds(s));
-const dollars = (n: number) => `${n > 0 && n < 0.01 ? "أقل من " : ""}${num(Math.max(n > 0 ? 0.01 : 0, Math.round(n * 100) / 100))} دولار`;
+import { Card, Stats, Table } from "@/ui/Card";
+import { Notice } from "@/ui/Notice";
+import { Empty } from "@/ui/State";
+import s from "./agent.module.css";
 
 /** Whether the machinery is well, in numbers from its own records. */
-export default function Health({ health: h, stats }: { health: Report; stats: AgentStats }) {
+export default async function Health({ health: h, stats }: { health: Report; stats: AgentStats }) {
+  const [t, r, f] = await Promise.all([getText(agent), getText(records), getFormat()]);
   const { llm, tools, queue, events } = h;
+  const w = t.health;
   return (
     <>
-      {queue && queue.state !== "ok" && (
-        <div className="notice bad">
-          {queue.state === "stopped" ? "الشغل المؤجل واقف" : "الشغل المؤجل متأخر"}: أقدم مهمة مستنية من {num(queue.lateMinutes)} دقيقة. غالبًا الجدولة مش بتنادي الموقع.
-        </div>
-      )}
-      <section className="section" aria-labelledby="h-agent">
-        <h2 id="h-agent">المساعد في {num(h.days)} أيام</h2>
+      {queue && queue.state !== "ok" && <Notice tone="error">{w.queueProblem(queue.state, f.num(queue.lateMinutes))}</Notice>}
+      <Card title={t.title} hint={t.lastDays(h.days)}>
         <Stats
           items={[
-            { label: "خلصت من غير مشاكل", value: percent(stats.successRate), note: `من ${num(stats.runs)}`, warn: stats.successRate !== null && stats.successRate < 0.9 },
-            { label: "فيها مشكلة", value: num(stats.failed), warn: stats.failed > 0 },
-            { label: "متوسط الوقت", value: seconds(stats.avgSeconds) },
-            { label: "اقتراحات اتوافق عليها", value: percent(stats.approvals.rate) },
-            { label: "ردود من غير تدخل", value: percent(stats.automationRate) },
+            { label: t.stats.smooth, value: f.percent(stats.successRate), note: w.from(f.num(stats.runs)), tone: stats.successRate !== null && stats.successRate < 0.9 ? "warning" : undefined },
+            { label: t.stats.failed, value: f.num(stats.failed), tone: stats.failed ? "error" : undefined },
+            { label: t.stats.time, value: f.seconds(stats.avgSeconds) },
           ]}
         />
-      </section>
-      <section className="section" aria-labelledby="h-llm">
-        <h2 id="h-llm">الموديل</h2>
+      </Card>
+      <Card title={w.model} hint={t.lastDays(h.days)}>
         {!llm ? (
-          <p className="muted">الأرقام دي لسه مش بتتسجل. محتاجة تحديث قاعدة البيانات رقم 0013.</p>
+          <Empty compact icon="activity" title={w.notRecorded} />
         ) : !llm.calls ? (
-          <p className="muted">مفيش طلبات للموديل في المدة دي.</p>
+          <Empty compact icon="activity" title={w.noCalls} />
         ) : (
           <>
             <Stats
               items={[
-                { label: "طلبات", value: num(llm.calls), note: llm.failed + llm.refused ? `${num(llm.failed + llm.refused)} فشلت` : undefined, warn: llm.failed + llm.refused > llm.calls * 0.1 },
-                { label: "الوقت المعتاد", value: quick(llm.median) },
-                { label: "أبطأ ٥٪", value: quick(llm.p95), warn: (llm.p95 ?? 0) > 60 },
-                { label: "توكنز", value: num(llm.input + llm.output) },
-                { label: "تكلفة تقديرية", value: llm.cost === null ? "—" : dollars(llm.cost), note: llm.unpriced ? `${num(llm.unpriced)} طلب سعره مش معروف` : undefined },
+                { label: w.requests, value: f.num(llm.calls), note: llm.failed + llm.refused ? w.failed(f.num(llm.failed + llm.refused)) : undefined, tone: llm.failed + llm.refused > llm.calls * 0.1 ? "warning" : undefined },
+                { label: w.usual, value: f.quick(llm.median) },
+                { label: w.slowest, value: f.quick(llm.p95), tone: (llm.p95 ?? 0) > 60 ? "warning" : undefined },
+                { label: t.activity.tokens, value: f.num(llm.input + llm.output) },
+                { label: w.cost, value: llm.cost === null ? "—" : llm.cost > 0 && llm.cost < 0.01 ? w.lessThan(f.money(0.01, "USD")) : f.money(Math.round(llm.cost * 100) / 100, "USD"), note: llm.unpriced ? w.unpriced(f.num(llm.unpriced)) : undefined },
               ]}
             />
-            <ul className="lines">
-              {llm.byPurpose.map((p) => (
-                <li key={p.purpose}>
-                  <b>{PURPOSE[p.purpose as keyof typeof PURPOSE] ?? p.purpose}</b>
-                  <span className="muted">{num(p.calls)} طلب</span>
-                  <span className="muted">{quick(p.median)}</span>
-                  <span className="muted spacer">{num(p.tokens)} توكن</span>
-                </li>
-              ))}
-            </ul>
-            <p className="muted">التكلفة محسوبة بالسعر المدفوع المعلن. على الخطة المجانية مش بتدفع حاجة.</p>
+            <Table
+              caption={w.model} rows={llm.byPurpose} rowKey={(p) => p.purpose}
+              columns={[
+                { key: "p", head: w.purpose, cell: (p) => r.purpose[p.purpose as keyof typeof r.purpose] ?? p.purpose },
+                { key: "c", head: w.requests, end: true, cell: (p) => f.num(p.calls) },
+                { key: "m", head: w.usual, end: true, cell: (p) => f.quick(p.median) },
+                { key: "t", head: t.activity.tokens, end: true, cell: (p) => f.num(p.tokens) },
+              ]}
+            />
+            <p className={s.hint}>{w.costHint}</p>
           </>
         )}
-      </section>
-      <section className="section" aria-labelledby="h-work">
-        <h2 id="h-work">الأدوات والشغل المؤجل</h2>
+      </Card>
+      <Card title={w.work}>
         <Stats
           items={[
-            ...(tools ? [{ label: "أدوات فشلت", value: num(tools.failed), note: `من ${num(tools.total)}`, warn: (tools.rate ?? 0) > 0.05 }] : []),
+            ...(tools ? [{ label: w.toolsFailed, value: f.num(tools.failed), note: w.from(f.num(tools.total)), tone: (tools.rate ?? 0) > 0.05 ? ("warning" as const) : undefined }] : []),
             ...(queue
               ? [
-                  { label: "الشغل المؤجل", value: QUEUE[queue.state], note: queue.waiting ? `${num(queue.waiting)} مستني` : undefined, warn: queue.state !== "ok" },
-                  { label: "مهام فشلت نهائي", value: num(queue.failed), warn: queue.failed > 0 },
+                  { label: w.queued, value: w.queue[queue.state], note: queue.waiting ? w.waiting(f.num(queue.waiting)) : undefined, tone: queue.state !== "ok" ? ("error" as const) : undefined },
+                  { label: w.jobsFailed, value: f.num(queue.failed), tone: queue.failed ? ("error" as const) : undefined },
                 ]
               : []),
-            ...(events ? [{ label: "رسايل ماتعالجتش", value: num(events.failed), note: events.rejected ? `${num(events.rejected)} شكلها مش مقروء` : undefined, warn: events.failed > 0 }] : []),
+            ...(events ? [{ label: w.events, value: f.num(events.failed), note: events.rejected ? w.unreadable(f.num(events.rejected)) : undefined, tone: events.failed ? ("error" as const) : undefined }] : []),
           ]}
         />
         {Boolean(tools?.byTool.length) && (
-          <ul className="lines">
-            {tools!.byTool.map((t) => (
-              <li key={t.tool}>
-                <b>{toolLabel(t.tool)}</b>
-                <span className="muted spacer">فشلت {num(t.failed)} مرة</span>
-              </li>
-            ))}
-          </ul>
+          <Table caption={w.toolsFailed} rows={tools!.byTool} rowKey={(x) => x.tool} columns={[{ key: "t", head: w.tool, cell: (x) => stepLabel(r, x.tool) }, { key: "n", head: w.times, end: true, cell: (x) => f.num(x.failed) }]} />
         )}
-      </section>
+      </Card>
     </>
   );
 }

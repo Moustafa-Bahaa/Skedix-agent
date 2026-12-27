@@ -23,10 +23,14 @@ function build(l: Locale) {
   const short = date({ day: "numeric", month: "short" });
   const key = new Intl.DateTimeFormat("en-CA", { timeZone: ZONE });
   return {
+    /** Between the things of a list. */
+    list: l === "ar" ? "، " : ", ",
     num: (x: number) => n.format(x),
     /** "85%", or a dash when there was nothing to count. */
     percent: (x: number | null) => (x === null ? "—" : `${n.format(Math.round(x * 100))}%`),
     seconds: (s: number | null) => (s === null ? "—" : s < 60 ? `${n.format(Math.round(s))} ${w.sec}` : `${n.format(Math.round(s / 60))} ${w.min}`),
+    /** Under ten seconds, with a tenth: whole seconds would say nothing. */
+    quick: (s: number | null) => (s === null ? "—" : s < 60 ? `${n.format(s < 10 ? Math.round(s * 10) / 10 : Math.round(s))} ${w.sec}` : `${n.format(Math.round(s / 60))} ${w.min}`),
     money: (amount: number, currency: string) => {
       try {
         return new Intl.NumberFormat(tag, { style: "currency", currency, currencyDisplay: l === "ar" ? "symbol" : "code", maximumFractionDigits: amount % 1 ? 2 : 0 }).format(amount);

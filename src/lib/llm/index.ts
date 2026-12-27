@@ -4,7 +4,7 @@ import { claudeProvider } from "./claude";
 import { geminiProvider } from "./gemini";
 import type { LlmProvider, ProviderName, StructuredArgs } from "./types";
 
-export { AiRefusalError, type StructuredResult } from "./types";
+export { AiRefusalError, type StructuredResult, type Usage } from "./types";
 
 /**
  * One switch for the AI provider: AI_PROVIDER=gemini (default, free tier for testing)

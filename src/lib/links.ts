@@ -94,3 +94,6 @@ function allowed(link: FoundLink, list: string[]): boolean {
 export function restrictedLink(text: string, allowedLinks: string[] = []): FoundLink | null {
   return findLinks(text).find((l) => l.kind !== "web" && !allowed(l, allowedLinks)) ?? null;
 }
+
+/** A name with a link or a contact in it is never repeated in public. */
+export const publicName = (name: string | null) => (name && findLinks(name).length ? null : name);

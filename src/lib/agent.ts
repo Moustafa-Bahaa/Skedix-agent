@@ -1,10 +1,9 @@
-import type { Classification } from "@/modules/conversations/classification";
-import { CATEGORY_LABEL, personalizeReply, REASON, settledByOwner } from "@/modules/conversations/rules";
+import { runAgent } from "@/modules/agent/runtime";
+import { personalizeReply, pick, REASON, settledByOwner } from "@/modules/conversations/rules";
 import type { NormalizedEvent } from "@/modules/events/event";
 import { platformOf } from "@/modules/integrations";
 import { isGone } from "@/shared/errors";
 import type { ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
-import { classifyComment, draftReply, type CommentInput } from "./ai/comments";
 import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
 import {
   countAutoRepliesSince,
@@ -23,19 +22,14 @@ import {
   listClaimed,
   requeueUndecided,
   listChannels,
-  listEditedReplies,
   listErroredConversationsSince,
-  listMessages,
   ownerRepliedSince,
   releaseMessage,
   updateConversation,
-  updateDraft,
 } from "./db";
 import { failMessageEvent, settleMessageEvent } from "./event-log";
-import { findLinks, restrictedLink } from "./links";
+import { publicName, restrictedLink } from "./links";
 import { autoKey, blockedByEarlierSend, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
-import { decide, verifiedAnswer, violatesBrand } from "./policy";
-import { sendTelegram } from "./telegram";
 
 const DAY_MS = 86400_000;
 
@@ -221,8 +215,7 @@ async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: Conver
 }
 
 /**
- * The agent's workflow for one new inbound message. The code controls every
- * step; the model only classifies and drafts. Nothing is sent unless the policy says so.
+ * One new inbound message, from the fixed rules (no AI) to the agent (modules/agent).
  * One run at a time holds the message; a run that is cut off leaves an expired lease behind.
  * If the owner answers or closes the conversation meanwhile, the run gives way.
  * `draftOnly`: the owner asked for a draft, so nothing is sent and no fixed rule applies.
@@ -233,16 +226,34 @@ export async function processConversation(
   conv: ConversationRow,
   msg: MessageRow,
   o: { draftOnly?: boolean } = {},
-) {
-  if (!(await claimMessage(msg, SEND_LEASE_MS))) return { status: "in_progress" as const };
+): Promise<{ status: string }> {
+  if (!(await claimMessage(msg, SEND_LEASE_MS))) return { status: "in_progress" };
   try {
-    if (await blockedByEarlierSend(ws, channel, conv, msg)) return { status: "earlier_send" as const };
+    if (await blockedByEarlierSend(ws, channel, conv, msg)) return { status: "earlier_send" };
     const start = await getConversation(conv.id);
-    if (!o.draftOnly && settledByOwner(start)) return { status: "answered" as const };
-    return await runAgent(ws, channel, { ...conv, ...start, decision_reason: conv.decision_reason }, msg, ownerWatch(start), o.draftOnly ?? false);
+    if (!o.draftOnly && settledByOwner(start)) return { status: "answered" };
+    const now = { ...conv, ...start, decision_reason: conv.decision_reason };
+    const ownerActed = ownerWatch(start);
+    if (!o.draftOnly) {
+      const handled = await beforeAgent(ws, channel, now, msg);
+      if (handled) return handled;
+    }
+    return await runAgent({ type: "answer_message", ws, channel, conv: now, msg, draftOnly: o.draftOnly ?? false, ownerActed });
   } finally {
     await releaseMessage(msg.id).catch((err) => console.error("[agent] lease not released:", err));
   }
+}
+
+/** The fixed layer in front of the agent, for comments only. Null: the agent should handle it. */
+async function beforeAgent(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow): Promise<{ status: string } | null> {
+  if (conv.kind !== "comment") return null;
+  const brand = brandOf(ws);
+  // A Business Suite automation answers these: give it time first (see releaseWaiting).
+  if (conv.decision_reason !== REASON.backlog && matchesAutomation(msg.text, brand.skip.keywords)) {
+    await updateConversation(conv.id, { status: "new", decision_reason: REASON.waitingAutomation });
+    return { status: "waiting_automation" };
+  }
+  return handleFixedRules(ws, channel, conv, msg, brand);
 }
 
 /** Tells whether the owner answered (here or in the Meta apps) or closed the conversation since this call. */
@@ -255,143 +266,7 @@ function ownerWatch(start: ConversationRow): () => Promise<boolean> {
   };
 }
 
-/** The words an automatic reply may use: the approved faq answer as written, or one of the owner's thanks. */
-function approvedText(brand: BrandProfile, cls: Classification, name: string | null): string | null {
-  if (cls.category === "faq") return verifiedAnswer(brand, cls.faqId);
-  const thanks = brand.praiseReplies.filter((r) => r.trim());
-  return cls.category === "praise" && thanks.length ? personalizeReply(pick(thanks), name) : null;
-}
-
-/** A name with a link or a contact in it is never repeated in public. */
-const publicName = (name: string | null) => (name && findLinks(name).length ? null : name);
-
-async function runAgent(
-  ws: WorkspaceRow,
-  channel: ChannelRow,
-  conv: ConversationRow,
-  msg: MessageRow,
-  ownerActed: () => Promise<boolean>,
-  draftOnly: boolean,
-) {
-  const brand = brandOf(ws);
-  if (conv.kind === "comment" && !draftOnly) {
-    // A Business Suite automation answers these: give it time first (see releaseWaiting).
-    if (conv.decision_reason !== REASON.backlog && matchesAutomation(msg.text, brand.skip.keywords)) {
-      await updateConversation(conv.id, { status: "new", decision_reason: REASON.waitingAutomation });
-      return { status: "waiting_automation" as const };
-    }
-    const handled = await handleFixedRules(ws, channel, conv, msg, brand);
-    if (handled) return handled;
-  }
-  try {
-    let postText = conv.post_text;
-    if (conv.kind === "comment" && !postText && conv.post_id) {
-      postText = await platformOf(channel).postText(channel, conv.post_id);
-      if (postText) await updateConversation(conv.id, { post_text: postText });
-    }
-    const history =
-      conv.kind === "message"
-        ? (await listMessages(conv.id))
-            .filter((m) => m.id !== msg.id)
-            .map((m) => ({ fromPage: m.direction === "out", text: m.text }))
-        : [];
-
-    const input: CommentInput = {
-      platform: channel.platform,
-      kind: conv.kind,
-      text: msg.text,
-      authorName: msg.author_name ?? conv.contact_name,
-      postText,
-      history,
-    };
-    const { data: cls } = await classifyComment(brand, input);
-    await updateConversation(conv.id, { category: cls.category, classification: cls });
-
-    if (await ownerActed()) return { status: "answered" as const };
-
-    // Decide before drafting: spam and complaints never get a draft.
-    const pre = decide(cls, brand, { autoReplyEnabled: false, autoRepliesLastHour: 0, text: msg.text, aiMayCloseSpam: brand.spam.useAi });
-    if (pre.action === "ignore" || pre.action === "notify_only") {
-      await updateConversation(conv.id, {
-        status: pre.action === "ignore" ? "ignored" : "needs_owner",
-        decision_reason: pre.reason,
-      });
-      if (pre.action === "notify_only") await alertOwner(ws, channel, conv, msg, cls.category);
-      return { status: pre.action };
-    }
-
-    const decision = decide(cls, brand, {
-      autoReplyEnabled: ws.auto_reply_enabled && !draftOnly,
-      autoRepliesLastHour: await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString()),
-      text: msg.text,
-      aiMayCloseSpam: brand.spam.useAi,
-    });
-
-    // The model chooses the category; the words that go out by themselves are the owner's.
-    let reason = decision.reason;
-    if (decision.action === "auto_reply") {
-      const text = approvedText(brand, cls, publicName(msg.author_name ?? conv.contact_name));
-      const blocked = text ? violatesBrand(text, brand, text) : null;
-      if (text) {
-        const draft = await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "approved-text", confidence: 1 });
-        if (!blocked) {
-          const out = await sendOnce({
-            ws, channel, conv, target: msg, kind: "auto_reply", key: autoKey(msg.id), text, draftId: draft.id,
-            stillWanted: async () => !(await ownerActed()),
-          });
-          if (out.status === "sent") return { status: "auto_replied" as const };
-          if (out.status === "unknown") return { status: "unknown" as const };
-          if (out.status === "superseded" || (await ownerActed())) {
-            await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
-            return { status: "answered" as const };
-          }
-        }
-        await updateConversation(conv.id, {
-          status: "pending_approval",
-          decision_reason: `held: ${blocked ?? "another reply is unsettled, or this was answered automatically before"}`,
-        });
-        return { status: "pending_approval" as const };
-      }
-      reason = "no approved words to answer with";
-    }
-
-    const examples = (await listEditedReplies(ws.id)).map((r) => ({ draft: r.text, final: r.final_text }));
-    const reply = await draftReply(brand, input, cls, examples);
-    if (await ownerActed()) return { status: "answered" as const };
-    const verified = cls.category === "faq" ? (verifiedAnswer(brand, cls.faqId) ?? "") : "";
-    const doubt = violatesBrand(reply.data.reply, brand, verified);
-    await insertDraft({
-      conversation_id: conv.id,
-      message_id: msg.id,
-      text: reply.data.reply,
-      model: reply.model,
-      confidence: reply.data.confidence,
-    });
-    await updateConversation(conv.id, { status: "pending_approval", decision_reason: doubt ? `held: ${doubt}` : reason });
-    return { status: "pending_approval" as const };
-  } catch (err) {
-    // An "error" is tried again tomorrow, so it must not replace what the owner did.
-    if (await ownerActed().catch(() => false)) return { status: "answered" as const };
-    await updateConversation(conv.id, { status: "error", error: String(err) }).catch(() => {});
-    throw err;
-  }
-}
-
-async function alertOwner(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, category: string) {
-  if (!ws.telegram_chat_id) return;
-  const where = conv.kind === "message" ? `رسالة خاصة على ${channel.name}` : `كومنت على ${channel.name}`;
-  const text = [
-    `${CATEGORY_LABEL[category] ?? "محتاج ردك"} من ${conv.contact_name ?? "حد"}`,
-    where,
-    "",
-    msg.text.slice(0, 700),
-  ].join("\n");
-  await sendTelegram(ws.telegram_chat_id, text).catch((e) => console.error("[telegram]", (e as Error).message));
-}
-
 // ---------- Quick replies (fixed text, no AI) ----------
-
-const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
 
 /**
  * Answers a comment with one of the rule's fixed replies. Over the hourly limit the

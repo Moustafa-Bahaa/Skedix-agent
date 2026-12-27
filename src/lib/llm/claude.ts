@@ -25,7 +25,7 @@ async function claudeWrite<S extends z.ZodType>(
     system: args.system,
     output_config: { effort: args.effort ?? "medium", format: betaZodOutputFormat(args.schema) },
     messages: [{ role: "user", content: args.prompt }],
-  });
+  }, { signal: args.signal });
   if (res.stop_reason === "refusal") throw new AiRefusalError("claude", res.stop_details?.category);
   if (!res.parsed_output) throw new Error(`No structured output (stop_reason: ${res.stop_reason})`);
   return { data: res.parsed_output as z.infer<S>, model: res.model, usage: res.usage };
@@ -42,7 +42,7 @@ async function claudeFast<S extends z.ZodType>(
     system: args.system,
     output_config: { effort: args.effort ?? "low", format: zodOutputFormat(args.schema) },
     messages: [{ role: "user", content: args.prompt }],
-  });
+  }, { signal: args.signal });
   if (res.stop_reason === "refusal") throw new AiRefusalError("claude", res.stop_details?.category);
   if (!res.parsed_output) throw new Error(`No structured output (stop_reason: ${res.stop_reason})`);
   return { data: res.parsed_output as z.infer<S>, model: res.model, usage: res.usage };

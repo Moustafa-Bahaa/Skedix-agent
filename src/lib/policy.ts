@@ -1,4 +1,5 @@
 import type { Classification } from "@/modules/conversations/classification";
+import { personalizeReply } from "@/modules/conversations/rules";
 import type { BrandProfile } from "./brand";
 import { findLinks, plainText } from "./links";
 
@@ -22,6 +23,18 @@ export interface PolicyContext {
 export function verifiedAnswer(brand: BrandProfile, faqId: string | null): string | null {
   const answer = brand.faqs.find((f) => f.id === faqId)?.answer.trim();
   return answer && !/placeholder/i.test(answer) ? answer : null;
+}
+
+/**
+ * The words an automatic reply may use, and no others: the approved faq answer as written,
+ * or one of the owner's thanks. Empty when there are none.
+ */
+export function approvedReplies(brand: BrandProfile, cls: Pick<Classification, "category" | "faqId">, name: string | null): string[] {
+  if (cls.category === "faq") {
+    const answer = verifiedAnswer(brand, cls.faqId);
+    return answer ? [answer] : [];
+  }
+  return cls.category === "praise" ? brand.praiseReplies.filter((r) => r.trim()).map((r) => personalizeReply(r, name)) : [];
 }
 
 /** Letters made uniform, so "أسعار" and "اسعار" read the same. */

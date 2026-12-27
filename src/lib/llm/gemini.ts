@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from "node:timers/promises";
 import { GoogleGenAI, ThinkingLevel, type GenerateContentResponse } from "@google/genai";
 import { z } from "zod";
 import { llmConfig } from "@/config";
@@ -49,13 +50,13 @@ function isRetryable(err: unknown) {
   return status === 429 || status === 500 || status === 503;
 }
 
-async function withRetry<T>(fn: () => Promise<T>): Promise<T> {
+async function withRetry<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await fn();
     } catch (err) {
-      if (attempt >= RETRY_DELAYS_MS.length || !isRetryable(err)) throw err;
-      await new Promise((r) => setTimeout(r, RETRY_DELAYS_MS[attempt]));
+      if (signal?.aborted || attempt >= RETRY_DELAYS_MS.length || !isRetryable(err)) throw err;
+      await sleep(RETRY_DELAYS_MS[attempt], undefined, { signal });
     }
   }
 }
@@ -75,8 +76,10 @@ async function generate<S extends z.ZodType>(
       thinkingConfig: { thinkingLevel: THINKING[args.effort ?? defaults.effort] },
       responseMimeType: "application/json",
       responseJsonSchema: z.toJSONSchema(args.schema),
+      abortSignal: args.signal,
     },
     }),
+    args.signal,
   );
   const data = parseGeminiResponse(res, args.schema);
   return {

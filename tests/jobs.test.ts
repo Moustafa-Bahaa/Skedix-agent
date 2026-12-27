@@ -82,7 +82,7 @@ describe("the worker", () => {
     const seen: string[] = [];
     await enqueueJobs([agentJob(ws), { workspaceId: ws.id, type: "scheduled_report", payload: { slot: "s" } }, { workspaceId: ws.id, type: "process_event", payload: { eventId: uid(1) } }, agentJob(ws, 2, { runAt: new Date(soon(600)) })]);
     const sum = await runJobs(soon(), all(async (_w, p) => (seen.push(Object.keys(p)[0]), "done")));
-    expect(seen).toEqual(["eventId", "conversationId", "slot"]);
+    expect(seen).toEqual(["eventId", "slot", "conversationId"]); // the report doesn't wait for the workspace's heavy work
     expect(sum).toEqual({ ran: 3, succeeded: 3, retried: 0, failed: 0 });
     const done = (await jobs()).find((j) => j.type === "run_agent" && j.status === "succeeded")!;
     expect(done).toMatchObject({ attempts: 1, result: "done", locked_by: null, history: [{ n: 1, outcome: "succeeded", ms: expect.any(Number) }] });
@@ -168,6 +168,14 @@ describe("the worker", () => {
 });
 
 describe("a worker that dies", () => {
+  it("in the middle of the weekly report doesn't keep comments waiting", async () => {
+    const { ws, ch } = await world.setup();
+    await enqueueJobs([{ workspaceId: ws.id, type: "scheduled_report", payload: { slot: "s" } }]);
+    expect(await claimJobs(uid(9), 1, 360)).toHaveLength(1); // and never heard of again
+    await enqueueJobs([{ workspaceId: ws.id, type: "sync_comments", payload: { channelId: ch.id } }]);
+    expect(await runJobs(soon(), all(async () => "ok"))).toMatchObject({ ran: 1, succeeded: 1 });
+  });
+
   it("loses nothing: the job is taken back after its lease, and the try is on record", async () => {
     const { ws } = await world.setup();
     await enqueueJobs([agentJob(ws)]);

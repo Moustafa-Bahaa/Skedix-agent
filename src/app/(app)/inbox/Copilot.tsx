@@ -2,94 +2,91 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { useFormat, useLocale, useText } from "@/i18n/client";
+import { advice } from "@/i18n/text/advice";
+import { common } from "@/i18n/text/common";
+import { inbox } from "@/i18n/text/inbox";
+import type { Act } from "@/modules/conversations/advice";
 import type { AssistResult } from "@/modules/copilot/assist";
 import type { Panel } from "@/modules/copilot/panel";
-import type { Act } from "@/modules/conversations/advice";
-import type { Sentiment } from "@/modules/conversations/classification";
 import { explain } from "@/modules/policy/explain";
-import { dateTime, num, percent } from "../format";
-import { useText } from "@/i18n/client";
-import { advice as adviceWords$ } from "@/i18n/text/advice";
-import { RiskTag } from "../ui";
-import { CATEGORY, timeAgo } from "./labels";
+import { Button, LinkButton } from "@/ui/Button";
+import { Notice } from "@/ui/Notice";
+import { Tag } from "@/ui/Tag";
+import { categoryTone, riskTone } from "../_shell/tones";
+import type { Do } from "./Conversation";
+import s from "./inbox.module.css";
 import type { ThreadProps } from "./Thread";
 
-export interface CopilotProps {
+interface Props {
   panel: Panel;
   conv: ThreadProps["conv"];
   me: string;
   busy: string | null;
-  act: ThreadProps["act"];
-  /** Puts words in the reply box. */
-  onUse: (text: string) => void;
+  run: Do;
+  /** Goes to the reply box, with these words in it when there are any. */
+  onUse: (text?: string) => void;
   onClose: () => void;
+  askHide: () => void;
 }
 
-const SENTIMENT: Record<Sentiment, string> = { positive: "إيجابية", neutral: "عادية", negative: "سلبية" };
-const KIND: Record<string, string> = { faq: "سؤال متكرر", product: "منتج", pricing: "سعر", policy: "سياسة", question: "سؤال وإجابة", document: "مستند", guideline: "إرشاد", note: "ملاحظة" };
+/** Steps that are done elsewhere. */
+const ELSEWHERE: Partial<Record<Act, string>> = { reconnect: "/accounts", answer_faq: "/agent?s=instructions" };
 
-/** What each suggested step does here. "send" only points at the reply box: a person presses it there. */
-const STEP: Record<Act, { label: string; body?: object; href?: string }> = {
-  send: { label: "روح للمسودة" },
-  redraft: { label: "اكتب مسودة", body: { action: "redraft" } },
-  assign_me: { label: "أنا هتابعها" },
-  spam: { label: "علّمها سبام", body: { action: "spam" } },
-  hide: { label: "اخفيها من المنصة", body: { action: "hide" } },
-  done: { label: "خلصت منها", body: { action: "done" } },
-  settle: { label: "دوّر على الرد", body: { action: "settle", how: "check" } },
-  reconnect: { label: "اربط الحساب", href: "/accounts" },
-  answer_faq: { label: "اكتب إجابتها", href: "/agent?s=instructions" },
-};
-
-export default function Copilot({ panel, conv, me, busy, act, onUse, onClose }: CopilotProps) {
-  const adviceWords = useText(adviceWords$);
+/** What the assistant makes of the conversation. It suggests; a person sends, from the reply box. */
+export default function Copilot({ panel, conv, me, busy, run, onUse, onClose, askHide }: Props) {
+  const all = useText(inbox);
+  const t = all.copilot;
+  const c = useText(common);
+  const words = useText(advice);
+  const locale = useLocale();
+  const f = useFormat();
   const [help, setHelp] = useState<AssistResult | null>(null);
   const [failed, setFailed] = useState(false);
-  const { classification: c, approval, customer } = panel;
+  const { classification: k, approval, customer } = panel;
   const waiting = approval?.status === "pending";
 
   async function ask() {
     setFailed(false);
-    const r = await act<AssistResult>({ action: "assist" }, "assist");
+    const r = await run<AssistResult>("assist", { action: "assist" });
     if (r) setHelp(r);
     else setFailed(true);
   }
 
   function step(a: Act) {
-    if (a === "send") return document.getElementById("reply")?.focus(), onClose();
-    void act(a === "assign_me" ? { action: "assign", to: me } : STEP[a].body!, a === "settle" ? "check" : a);
+    if (a === "send") onUse();
+    else if (a === "hide") askHide();
+    else if (a === "assign_me") void run("assign", { action: "assign", to: me });
+    else if (a === "settle") void run("check", { action: "settle", how: "check" });
+    else if (a === "redraft" || a === "spam" || a === "done") void run(a, { action: a });
   }
 
   return (
     <>
-      <header>
-        <h2>مساعد الردود</h2>
-        <button type="button" className="btn small quiet closer" onClick={onClose}>
-          اقفل
-        </button>
+      <header className={s.copilotHead}>
+        <h2>{t.title}</h2>
+        <Button tone="quiet" size="sm" icon="x" iconOnly className={s.closer} onClick={onClose}>
+          {c.close}
+        </Button>
       </header>
-      <div className="body">
-        {panel.escalation && (
-          <p className="notice warn" role="note">
-            {adviceWords.urgent[panel.escalation]}
-          </p>
-        )}
+      <div className={s.copilotBody}>
+        {panel.escalation && <Notice tone="warning">{words.urgent[panel.escalation]}</Notice>}
 
         {panel.advice.length > 0 && (
-          <section aria-labelledby="cp-next">
-            <h3 id="cp-next">الخطوة الجاية</h3>
-            <ul className="steps">
+          <section>
+            <h3>{t.next}</h3>
+            <ul className={s.steps}>
               {panel.advice.map((a) => (
                 <li key={a.act}>
-                  <span>{adviceWords.why[a.why]}</span>
-                  {STEP[a.act].href ? (
-                    <Link className="btn small" href={STEP[a.act].href!}>
-                      {STEP[a.act].label}
-                    </Link>
+                  <span>{words.why[a.why]}</span>
+                  {ELSEWHERE[a.act] ? (
+                    <LinkButton size="sm" href={ELSEWHERE[a.act]!}>
+                      {t.act[a.act]}
+                    </LinkButton>
                   ) : (
-                    <button type="button" className={`btn small${a.act === "hide" ? " danger" : ""}`} disabled={busy !== null} onClick={() => step(a.act)}>
-                      {STEP[a.act].label}
-                    </button>
+                    <Button size="sm" tone={a.act === "hide" ? "danger" : "default"} disabled={busy !== null} onClick={() => step(a.act)}>
+                      {t.act[a.act]}
+                    </Button>
                   )}
                 </li>
               ))}
@@ -97,131 +94,124 @@ export default function Copilot({ panel, conv, me, busy, act, onUse, onClose }: 
           </section>
         )}
 
-        <section aria-labelledby="cp-help">
-          <h3 id="cp-help">ملخص وردود مقترحة</h3>
+        <section>
+          <h3>{t.summary}</h3>
           {help ? (
             <>
-              <p>{help.summary}</p>
-              <p className="muted">عايز إيه: {help.wants}</p>
-              <ul className="options">
+              <p dir="auto">{help.summary}</p>
+              <p className={s.muted}>
+                {t.wants} <bdi>{help.wants}</bdi>
+              </p>
+              <ul className={s.options}>
                 {help.replies.map((r, i) => (
                   <li key={i}>
-                    <span className="muted">{r.label}</span>
-                    <p>{r.text}</p>
-                    {r.doubt && <small className="doubt">راجعه: {explain(r.doubt)}</small>}
-                    <button type="button" className="btn small" onClick={() => onUse(r.text)}>
-                      حطه في الرد
-                    </button>
+                    <small dir="auto">{r.label}</small>
+                    <p dir="auto">{r.text}</p>
+                    {r.doubt && <Tag tone="warning" icon="triangle-alert">{t.check(explain(r.doubt, locale))}</Tag>}
+                    <Button size="sm" icon="corner-up-left" disabled={!conv.canSend} onClick={() => onUse(r.text)}>
+                      {t.use}
+                    </Button>
                   </li>
                 ))}
               </ul>
-              <button type="button" className="btn small quiet" disabled={busy !== null} onClick={ask}>
-                {busy === "assist" ? "بيفكر..." : "اقتراحات تانية"}
-              </button>
             </>
           ) : (
-            <>
-              <button type="button" className="btn small" disabled={busy !== null} onClick={ask}>
-                {busy === "assist" ? "بيقرا المحادثة..." : "لخّص واقترح ردود"}
-              </button>
-              {failed && <small className="doubt">المساعد مردش دلوقتي. جرّب تاني بعد شوية.</small>}
-            </>
+            <p className={s.muted}>{t.summaryHint}</p>
           )}
+          {failed && <Notice tone="error">{t.failed}</Notice>}
+          <Button size="sm" icon="sparkles" tone={help ? "quiet" : "default"} busy={busy === "assist"} disabled={busy !== null} onClick={ask}>
+            {busy === "assist" ? t.asking : help ? t.again : t.ask}
+          </Button>
         </section>
 
-        <section aria-labelledby="cp-read">
-          <h3 id="cp-read">فهم الرسالة</h3>
-          {c ? (
-            <dl className="facts">
+        <section>
+          <h3>{t.reading}</h3>
+          {k ? (
+            <dl className={s.facts}>
               <div>
-                <dt>النوع</dt>
-                <dd>
-                  <span className={`tag ${conv.category ?? ""}`}>{CATEGORY[conv.category ?? ""] ?? "مش محدد"}</span>
-                </dd>
+                <dt>{t.intent}</dt>
+                <dd>{conv.category ? <Tag tone={categoryTone(conv.category)}>{c.category[conv.category] ?? conv.category}</Tag> : "—"}</dd>
               </div>
               <div>
-                <dt>النبرة</dt>
-                <dd>{c.isHostile ? "حادة" : c.sentiment ? SENTIMENT[c.sentiment] : "مش متسجلة"}</dd>
+                <dt>{t.tone}</dt>
+                <dd>{t.tones[k.isHostile ? "hostile" : (k.sentiment ?? "unknown")]}</dd>
               </div>
               <div>
-                <dt>التأكد</dt>
-                <dd>{percent(c.confidence)}</dd>
+                <dt>{t.sure}</dt>
+                <dd>{f.percent(k.confidence)}</dd>
               </div>
-              {c.mentionsMoneyOrPromise && (
+              {k.mentionsMoneyOrPromise && (
                 <div>
-                  <dt>انتبه</dt>
-                  <dd>فيها فلوس أو وعد</dd>
+                  <dt>{t.careful}</dt>
+                  <dd>{t.money}</dd>
                 </div>
               )}
             </dl>
           ) : (
-            <p className="muted">المساعد لسه ماقراهاش، أو اتقفلت من غير ما يحتاج يقراها.</p>
+            <p className={s.muted}>{t.notRead}</p>
           )}
         </section>
 
         {approval && (waiting || approval.status === "execution_failed") && (
-          <section aria-labelledby="cp-why">
-            <h3 id="cp-why">{waiting ? "ليه مستنية موافقتك" : "آخر محاولة ماكملتش"}</h3>
-            <p>{explain(waiting ? approval.reason : (approval.error ?? approval.reason))}</p>
+          <section>
+            <h3>{waiting ? t.whyWaiting : t.lastTry}</h3>
+            <p>{explain(waiting ? approval.reason : (approval.error ?? approval.reason), locale)}</p>
             {waiting && (
-              <div className="row" style={{ gap: 6 }}>
-                <RiskTag risk={approval.risk} />
-                {approval.risk_reasons.map((r) => (
-                  <span className="tag" key={r}>
-                    {explain(r)}
-                  </span>
-                ))}
-              </div>
+              <>
+                <div className={s.tags}>
+                  <Tag tone={riskTone(approval.risk)}>{c.risk[approval.risk]}</Tag>
+                  {approval.risk_reasons.map((r) => (
+                    <Tag key={r}>{explain(r, locale)}</Tag>
+                  ))}
+                </div>
+                <p className={s.muted}>{t.until(f.dateTime(approval.expires_at))}</p>
+              </>
             )}
-            {waiting && <p className="muted">الموافقة متاحة لحد {dateTime(approval.expires_at)}</p>}
           </section>
         )}
 
-        <section aria-labelledby="cp-src">
-          <h3 id="cp-src">من معلوماتك</h3>
+        <section>
+          <h3>{t.sources}</h3>
           {panel.sources.length ? (
-            <ul className="sources">
-              {panel.sources.map((s) => (
-                <li key={`${s.kind}-${s.id}`}>
+            <ul className={s.sources}>
+              {panel.sources.map((x) => (
+                <li key={`${x.kind}-${x.id}`}>
                   <details>
                     <summary>
-                      <span className="tag">{KIND[s.kind] ?? s.kind}</span>
-                      <span className="name">{s.kind === "note" ? "ملاحظة من عندك" : s.title}</span>
-                      {s.used && <span className="used">في المسودة</span>}
+                      <Tag>{t.kind[x.kind] ?? x.kind}</Tag>
+                      <bdi>{x.kind === "note" ? t.ownNote : x.title}</bdi>
+                      {x.used && <Tag tone="success" icon="check">{t.used}</Tag>}
                     </summary>
-                    <p>{s.text ?? "افتح قاعدة المعرفة عشان تشوف النص."}</p>
+                    <p dir="auto">{x.text ?? t.noText}</p>
                   </details>
                 </li>
               ))}
             </ul>
           ) : (
-            <p className="muted">
-              مفيش معلومة عندك تخص السؤال ده. <Link href="/knowledge">ضيفها في قاعدة المعرفة</Link>
+            <p className={s.muted}>
+              {t.noSources} <Link href="/knowledge">{t.addSource}</Link>
             </p>
           )}
         </section>
 
         {customer && (
-          <section aria-labelledby="cp-who">
-            <h3 id="cp-who">الشخص</h3>
-            <p>
-              {customer.conversations > 1 ? `${num(customer.conversations)} محادثات معاه` : "أول محادثة معاه"}
-              {customer.firstSeen && customer.conversations > 1 && `، من ${dateTime(customer.firstSeen)}`}
-            </p>
-            {Object.keys(customer.categories).length > 0 && customer.conversations > 1 && (
-              <div className="row" style={{ gap: 6 }}>
-                {Object.entries(customer.categories).map(([k, n]) => (
-                  <span key={k} className={`tag ${k}`}>
-                    {CATEGORY[k] ?? k} {num(n)}
-                  </span>
+          <section>
+            <h3>{t.person}</h3>
+            <p>{customer.conversations > 1 ? t.times(customer.conversations, customer.firstSeen && f.shortDay(customer.firstSeen)) : t.first}</p>
+            {customer.conversations > 1 && (
+              <div className={s.tags}>
+                {Object.entries(customer.categories).map(([id, n]) => (
+                  <Tag key={id} tone={categoryTone(id)}>
+                    {c.category[id] ?? id} {f.num(n)}
+                  </Tag>
                 ))}
               </div>
             )}
             {customer.earlier.length > 0 && (
-              <ul className="earlier">
+              <ul className={s.earlier}>
                 {customer.earlier.map((e, i) => (
                   <li key={i}>
-                    <span className="muted">{timeAgo(e.at)}</span> {e.last ?? "من غير نص"}
+                    <small>{f.shortDay(e.at)}</small> <bdi>{e.last ?? t.noText2}</bdi>
                   </li>
                 ))}
               </ul>

@@ -1,27 +1,12 @@
 import { processConversation } from "@/lib/agent";
-import {
-  findConversation,
-  getChannel,
-  getDraft,
-  lastInboundMessage,
-  logAction,
-  updateConversation,
-  updateDraft,
-  dropPendingDraft,
-} from "@/lib/db";
-import {
-  draftKey,
-  resolveUnknown,
-  SendConflictError,
-  sendOnce,
-  textKey,
-  UnknownSendError,
-  type Resolution,
-} from "@/lib/outbound";
+import { findConversation, getChannel, getDraft, lastInboundMessage, logAction, updateConversation } from "@/lib/db";
+import { dropPendingDraft } from "@/lib/drafts";
+import { resolveUnknown, SendConflictError, UnknownSendError, type Resolution } from "@/lib/outbound";
 import { REASON } from "@/modules/conversations/rules";
-import { platformOf } from "@/modules/integrations";
-import { AppError, ConflictError, isGone, NotFoundError } from "@/shared/errors";
-import type { ConversationRow, WorkspaceRow } from "@/shared/types";
+import { AppError, ConflictError, NotFoundError } from "@/shared/errors";
+import type { ConversationRow, Role, WorkspaceRow } from "@/shared/types";
+import { decideInInbox } from "./decisions";
+import { hideComment, sendDecidedReply } from "./deliver";
 
 /**
  * What a person does from the inbox: approve or write a reply, settle an unknown one, close,
@@ -42,8 +27,11 @@ export class CommentGoneError extends AppError {
   }
 }
 
-/** Sends the owner's reply (an approved draft, edited or not, or their own text). */
-export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, text: string, draftId?: string, actor: string | null = null) {
+/**
+ * Sends the owner's reply (an approved draft, edited or not, or their own text). Sending a
+ * draft is a decision on what the agent proposed, so it is checked and recorded as one.
+ */
+export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, text: string, draftId?: string, actor: string | null = null, role: Role = "member") {
   const conv = await ownConversation(ws, conversationId);
   const body = text.trim();
   if (!body) throw new AppError(400, "الرد فاضي");
@@ -52,28 +40,19 @@ export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, t
   if (draft && (draft.conversation_id !== conv.id || draft.status !== "pending")) throw new ConflictError("المسودة دي اتعاملت خلاص");
 
   const target = await lastInboundMessage(conv.id);
-  try {
-    // Two people (or two clicks) approving at once: the database lets one through.
-    const out = await sendOnce({
-      ws, channel, conv, target, kind: "owner_reply", text: body, draftId: draft?.id, actor,
-      key: draft ? draftKey(draft.id) : textKey(conv.id, target?.id ?? null, body),
-      stillWanted: draft ? async () => (await getDraft(draft.id)).status === "pending" : undefined,
-    });
-    if (out.status === "unknown") throw new UnknownSendError();
-    if (out.status === "superseded") throw new SendConflictError("المسودة دي اتغيرت أو اتقفلت. حدّث الصفحة وشوف آخر نسخة.");
-    if (out.status === "already_sent") throw new SendConflictError("الرد ده اتبعت قبل كده");
-    if (out.status === "busy") throw new SendConflictError("فيه رد تاني في المحادثة دي بيتبعت أو لسه مش متأكدين منه. افتحها وشوف حصل إيه.");
-    return { ok: true as const, id: out.id };
-  } catch (err) {
-    if (err instanceof SendConflictError) throw err;
-    if (conv.kind === "comment" && isGone(err)) {
-      if (draft) await updateDraft(draft.id, { status: "rejected", error: String(err), decided_at: new Date().toISOString() });
-      await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: REASON.deletedOnPlatform });
-      throw new CommentGoneError();
-    }
-    if (draft) await updateDraft(draft.id, { status: "failed", error: String(err) });
-    throw err;
-  }
+  const ended = draft ? await decideInInbox({ ws, channel, conv, msg: target }, draft, body, { id: actor, role }) : async () => {};
+  // Two people (or two clicks) sending at once: the database lets one through.
+  const out = await sendDecidedReply({ ws, channel, conv, target, actor }, body, draft).catch(async (error) => {
+    await ended({ error });
+    throw error;
+  });
+  await ended(out.status);
+  if (out.status === "sent") return { ok: true as const, id: out.id };
+  if (out.status === "gone") throw new CommentGoneError();
+  if (out.status === "unknown") throw new UnknownSendError();
+  if (out.status === "superseded") throw new SendConflictError("المسودة دي اتغيرت أو اتقفلت. حدّث الصفحة وشوف آخر نسخة.");
+  if (out.status === "already_sent") throw new SendConflictError("الرد ده اتبعت قبل كده");
+  throw new SendConflictError("فيه رد تاني في المحادثة دي بيتبعت أو لسه مش متأكدين منه. افتحها وشوف حصل إيه.");
 }
 
 /** The owner settles a reply whose outcome is unknown (see outbound.ts). */
@@ -107,15 +86,10 @@ export async function markSpam(ws: WorkspaceRow, conversationId: string) {
 }
 
 /** Hides a spam comment on the platform and drops it from the inbox. */
-export async function hideSpam(ws: WorkspaceRow, conversationId: string) {
+export async function hideSpam(ws: WorkspaceRow, conversationId: string, actor: string | null = null) {
   const conv = await ownConversation(ws, conversationId);
   if (conv.kind !== "comment") throw new AppError(400, "الكومنتات بس هي اللي ينفع تتخفي");
-  const channel = await getChannel(conv.channel_id);
-  const last = await lastInboundMessage(conv.id);
-  await platformOf(channel).hideComment(channel, last?.external_id ?? conv.thread_key);
-  await setConversationDone(ws, conv.id);
-  await updateConversation(conv.id, { status: "ignored", decision_reason: REASON.hiddenByOwner });
-  await logAction(ws, "hide_comment", conv.id, { platform: channel.platform });
+  await hideComment({ ws, channel: await getChannel(conv.channel_id), conv, target: await lastInboundMessage(conv.id), actor });
 }
 
 /** Writes a fresh draft for a conversation (the "write another reply" button). */

@@ -5,7 +5,7 @@ import type { WorkspaceRules } from "@/modules/knowledge/item";
 import type { Snippet } from "@/modules/knowledge/retrieve";
 import type { Turn } from "@/modules/memory/conversation";
 import type { CustomerMemory } from "@/modules/memory/customer";
-import type { ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
+import type { ChannelRow, ConversationRow, MessageRow, Platform, WorkspaceRow } from "@/shared/types";
 
 /**
  * What a tool call is about. Our own code fills it with rows it loaded; a tool takes its
@@ -28,6 +28,10 @@ export interface ToolScope {
   classification: Classification | null;
   /** A person asked for a draft, or this is old: nothing is sent, whatever the settings say. */
   draftOnly: boolean;
+  /** Set by the tool engine, after it has used the approval up. Anything a caller puts here is ignored. */
+  approval?: { id: string; by: string | null; draftId: string | null } | null;
+  /** The agent run this is part of. Set by the tool engine. */
+  runId?: string | null;
   /** Whether the owner answered or closed the conversation since the work began. */
   ownerActed: () => Promise<boolean>;
 }
@@ -35,6 +39,12 @@ export interface ToolScope {
 /** A scope is only good when all its parts belong to one workspace. */
 export const belongsTogether = ({ ws, channel, conv, msg }: Pick<ToolScope, "ws" | "channel" | "conv" | "msg">) =>
   channel.workspace_id === ws.id && conv.workspace_id === ws.id && msg.workspace_id === ws.id && conv.channel_id === channel.id && msg.conversation_id === conv.id;
+
+const COMMENT_REPLY = { facebook: "reply_to_facebook_comment", instagram: "reply_to_instagram_comment" } as const satisfies Record<Platform, string>;
+
+/** The one tool that answers in this place. */
+export const replyToolFor = (channel: Pick<ChannelRow, "platform">, conv: Pick<ConversationRow, "kind">) =>
+  conv.kind === "message" ? ("reply_to_private_message" as const) : COMMENT_REPLY[channel.platform];
 
 /** The message as the model sees it. */
 export const modelInput = ({ channel, conv, msg, history }: ToolScope): CommentInput => ({

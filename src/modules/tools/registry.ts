@@ -15,7 +15,7 @@ export class ToolRegistry {
     if (this.tools.has(t.name)) throw bad("is already registered");
     if (!t.description.trim()) throw bad("needs a description");
     if (!t.permissions.length) throw bad("must say which permissions it needs");
-    if (t.risk === "high" && (!t.policy || (t.approval as string) === "never")) throw bad("is high risk, so it needs a policy and can't skip approval");
+    if (t.risk === "high" && (!t.action || (t.approval as string) === "never")) throw bad("is high risk, so it must say what kind of action it is and can't skip approval");
     if (!isStrict(z.toJSONSchema(t.input, { io: "input" }))) throw bad("must take strict objects only");
     this.tools.set(t.name, Object.freeze({ ...t }));
   }

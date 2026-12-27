@@ -169,7 +169,7 @@ describe("claims and history", () => {
     const { conv, draft } = await world.conversation(ws, ch, { draft: "تسلم" });
     await sendOwnerReply(ws, conv.id, "تسلم يا غالي", draft!.id, ME);
     expect(await only("outbound_actions")).toMatchObject({ kind: "owner_reply", actor_user_id: ME, draft_id: draft!.id, text: "تسلم يا غالي", status: "sent" });
-    expect((await only("action_log")).detail).toMatchObject({ actor: ME, draft: draft!.id });
+    expect((await world.rows("action_log")).find((l) => l.kind === "owner_reply")!.detail).toMatchObject({ actor: ME, draft: draft!.id });
     expect(await only("drafts")).toMatchObject({ text: "تسلم", final_text: "تسلم يا غالي", status: "sent" });
   });
 

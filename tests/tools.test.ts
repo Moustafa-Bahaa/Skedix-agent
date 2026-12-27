@@ -13,13 +13,13 @@ import { REASON } from "../src/modules/conversations/rules";
 import { tools } from "../src/modules/tools/catalog";
 import { executeTool, type ToolCall } from "../src/modules/tools/engine";
 import { ToolRegistry } from "../src/modules/tools/registry";
-import { maySendReply } from "../src/modules/tools/reply-policy";
+import { authorize } from "../src/modules/tools/gate";
 import type { ToolScope } from "../src/modules/tools/scope";
 import { defineTool, type AnyTool, type Permission } from "../src/modules/tools/tool";
 import type { ChannelRow, ConversationRow, MessageRow, Platform, WorkspaceRow } from "../src/shared/types";
 
 type Row = Record<string, unknown>;
-const ALL = new Set<Permission>(["conversation:read", "conversation:write", "customer:read", "knowledge:read", "memory:read", "reply:draft", "reply:send", "owner:notify"]);
+const ALL = new Set<Permission>(["conversation:read", "conversation:write", "customer:read", "knowledge:read", "memory:read", "reply:draft", "reply:send", "owner:notify", "content:moderate"]);
 const calls = () => world.rows("tool_executions");
 const conv = async () => (await world.rows("conversations"))[0];
 
@@ -33,6 +33,7 @@ async function ready(o: { platform?: Platform; kind?: "comment" | "message"; tex
   const call = (tool: string, input: unknown = {}, more: Partial<ToolCall> = {}, registry = tools) => executeTool(registry, { tool, input, scope, granted: ALL, ...more });
   return { ws, ch, scope, call, ok: scope.brand.praiseReplies[0] };
 }
+const gate = (scope: ToolScope, text: string) => authorize(tools.get("reply_to_instagram_comment")!, scope, { text });
 const probe = (o: Partial<AnyTool> = {}) =>
   ({ name: "probe", description: "d", input: z.strictObject({}), output: z.object({ n: z.number() }), permissions: ["conversation:read"], risk: "low", approval: "never", run: async () => ({ output: { n: 1 }, detail: "x" }), ...o }) as AnyTool;
 
@@ -45,7 +46,7 @@ describe("the registry", () => {
   it("has every tool, fully described, as plain data", () => {
     const all = tools.describe();
     expect(all.map((t) => t.name).sort()).toEqual([
-      "escalate_conversation", "generate_reply_draft", "get_conversation", "get_customer", "mark_conversation_handled", "read_post", "recall_memory", "reply_to_facebook_comment",
+      "escalate_conversation", "generate_reply_draft", "get_conversation", "get_customer", "hide_comment", "mark_conversation_handled", "read_post", "recall_memory", "reply_to_facebook_comment",
       "reply_to_instagram_comment", "reply_to_private_message", "request_approval", "search_brand_knowledge", "send_telegram_notification",
     ]);
     for (const t of JSON.parse(JSON.stringify(all))) {
@@ -55,7 +56,7 @@ describe("the registry", () => {
       expect(t.output, t.name).toBeTruthy();
       expect(["low", "medium", "high"]).toContain(t.risk);
     }
-    expect(all.filter((t) => t.risk === "high").map((t) => t.name)).toEqual(["reply_to_facebook_comment", "reply_to_instagram_comment", "reply_to_private_message"]);
+    expect(all.filter((t) => t.risk === "high").map((t) => t.name)).toEqual(["reply_to_facebook_comment", "reply_to_instagram_comment", "reply_to_private_message", "hide_comment"]);
   });
 
   it("refuses a tool that breaks a rule", () => {
@@ -64,7 +65,7 @@ describe("the registry", () => {
     refuse({ description: " " }, /description/);
     refuse({ permissions: [] as never }, /permissions/);
     refuse({ risk: "high", approval: "never" } as never, /high risk/);
-    refuse({ risk: "high", approval: "always" } as never, /policy/);
+    refuse({ risk: "high", approval: "always" } as never, /action/);
     refuse({ input: z.object({ a: z.string() }) }, /strict/);
     refuse({ input: z.strictObject({ a: z.object({ b: z.string() }) }) }, /strict/);
     refuse({ input: z.any() }, /strict/);
@@ -149,7 +150,7 @@ describe("the engine", () => {
     for (const t of tools.describe()) {
       for (const k of ["conversation_id", "workspace_id", "channel_id", "chat_id", "url", "sql"]) expect(await call(t.name, { [k]: "x" }), `${t.name} ${k}`).toMatchObject({ ok: false, error: { code: "invalid_input" } });
       const valid: Row = { search_brand_knowledge: { query: "x" }, request_approval: { text: "t", model: "m", confidence: 1, reason: "r" }, mark_conversation_handled: { as: "done", reason: "r" }, escalate_conversation: { reason: "r" } };
-      const input = valid[t.name] ?? (t.risk === "high" ? { text: "x" } : {});
+      const input = valid[t.name] ?? (t.name.startsWith("reply_to") ? { text: "x" } : {});
       for (const p of t.permissions) expect(await call(t.name, input, { granted: new Set([...ALL].filter((x) => x !== p)) }), t.name).toMatchObject({ ok: false, error: { code: "permission_denied" } });
     }
     expect((await conv()).status).toBe("new");
@@ -241,7 +242,7 @@ describe("replying", () => {
       expect(await call(right, { text: ok })).toMatchObject({ ok: true, output: { status: "sent" } });
       expect(world.sent.map((s) => s.text)).toEqual([ok]);
       expect((await conv()).status).toBe("auto_replied");
-      expect((await calls()).at(-1)).toMatchObject({ tool: right, risk: "high", status: "succeeded", detail: "sent" });
+      expect((await calls()).at(-1)).toMatchObject({ tool: right, risk: "high", status: "succeeded", detail: expect.stringMatching(/^sent \(praise/) });
     }
   });
 
@@ -254,16 +255,16 @@ describe("replying", () => {
 
   it("the gate: the owner's own words, under the settings as they are now, and nothing else", async () => {
     const { scope, ok, ws } = await ready();
-    expect(await maySendReply(scope, ok)).toEqual({ verdict: "allow" });
-    const no = { verdict: "deny" };
-    expect(await maySendReply(scope, "أي كلام من الموديل")).toMatchObject(no);
-    expect(await maySendReply({ ...scope, draftOnly: true }, ok)).toMatchObject(no);
-    expect(await maySendReply({ ...scope, classification: null }, ok)).toMatchObject(no);
-    expect(await maySendReply({ ...scope, ws: { ...ws, auto_reply_enabled: false } }, ok)).toMatchObject(no);
-    expect(await maySendReply({ ...scope, msg: { ...scope.msg, text: "بكام؟" } }, ok)).toMatchObject(no);
-    expect(await maySendReply({ ...scope, classification: { ...scope.classification!, category: "complaint" } }, ok)).toMatchObject(no);
+    expect(await gate(scope, ok)).toMatchObject({ verdict: "allow" });
+    const no = { verdict: "ask" };
+    expect(await gate(scope, "أي كلام من الموديل")).toMatchObject(no);
+    expect(await gate({ ...scope, draftOnly: true }, ok)).toMatchObject({ verdict: "deny" });
+    expect(await gate({ ...scope, classification: null }, ok)).toMatchObject(no);
+    expect(await gate({ ...scope, ws: { ...ws, auto_reply_enabled: false } }, ok)).toMatchObject(no);
+    expect(await gate({ ...scope, msg: { ...scope.msg, text: "بكام؟" } }, ok)).toMatchObject(no);
+    expect(await gate({ ...scope, classification: { ...scope.classification!, category: "complaint" } }, ok)).toMatchObject(no);
     await world.patch("workspaces", ws.id, { auto_reply_enabled: false }); // switched off during the run
-    expect(await maySendReply(scope, ok)).toMatchObject(no);
+    expect(await gate(scope, ok)).toMatchObject(no);
   });
 
   it("the owner's words with a link in them need a person", async () => {

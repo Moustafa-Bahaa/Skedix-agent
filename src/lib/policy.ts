@@ -1,5 +1,8 @@
 import type { Classification } from "@/modules/conversations/classification";
 import { personalizeReply } from "@/modules/conversations/rules";
+import { evaluate, type ActionRequest } from "@/modules/policy/engine";
+import { PolicySettings, type ActionType, type Autonomy } from "@/modules/policy/settings";
+import type { Platform } from "@/shared/types";
 import { approvedAnswer, type BrandProfile } from "./brand";
 import { findLinks, plainText } from "./links";
 import { fold } from "./words";
@@ -11,16 +14,23 @@ export type Decision =
   | { action: "ignore"; reason: string };
 
 export interface PolicyContext {
-  autoReplyEnabled: boolean;
+  autonomy: Autonomy;
+  /** The workspace's own rules. Null: they could not be read, so nothing happens by itself. */
+  settings?: PolicySettings | null;
   autoRepliesLastHour: number;
   replyConfidence?: number;
-  /** The comment itself, for checks that need the words (clear spam). */
+  /** The comment itself, for checks that need the words. */
   text?: string;
+  /** What would be sent, once that is known. */
+  outgoing?: string | null;
+  action?: ActionType;
+  platform?: Platform;
+  kind?: "comment" | "message";
   /** The owner lets the AI close what it is sure is spam (Settings). Off by default. */
   aiMayCloseSpam?: boolean;
   /** The restricted topic the message touches, if any. */
   restrictedTopic?: string | null;
-  /** The workspace's rules could not be read, so nobody knows whether it touches one. */
+  /** The workspace's restricted topics could not be read, so nobody knows whether it touches one. */
   rulesUnread?: boolean;
 }
 
@@ -29,6 +39,10 @@ export function verifiedAnswer(brand: BrandProfile, faqId: string | null): strin
   const faq = brand.faqs.find((f) => f.id === faqId);
   return faq ? approvedAnswer(faq) : null;
 }
+
+/** What a person has approved for this answer: the FAQ behind it and the facts that were found. Never an earlier reply or a note. */
+export const approvedText = (brand: BrandProfile, cls: Pick<Classification, "category" | "faqId"> | null, facts: { title: string; text: string }[]) =>
+  [cls?.category === "faq" ? (verifiedAnswer(brand, cls.faqId) ?? "") : "", ...facts.map((f) => `${f.title}\n${f.text}`)].join("\n");
 
 /**
  * The words an automatic reply may use, and no others: the approved faq answer as written,
@@ -64,46 +78,39 @@ export function unverifiedFact(reply: string, verified: string): string | null {
   return null;
 }
 
+/** The facts the policy engine needs, from what we know about a message. */
+export function actionRequest(cls: Classification | null, brand: BrandProfile, ctx: PolicyContext): ActionRequest {
+  return {
+    action: ctx.action ?? "reply",
+    platform: ctx.platform ?? "facebook",
+    kind: ctx.kind ?? "comment",
+    autonomy: ctx.autonomy,
+    classification: cls,
+    message: ctx.text ?? "",
+    outgoing: ctx.outgoing ?? null,
+    asksBusinessFact: Boolean(ctx.text && asksForBusinessFact(ctx.text)),
+    restrictedTopic: ctx.restrictedTopic ?? null,
+    rulesUnread: ctx.rulesUnread ?? false,
+    answerKnown: verifiedAnswer(brand, cls?.faqId ?? null) !== null,
+    replyConfidence: ctx.replyConfidence,
+    actionsLastHour: ctx.autoRepliesLastHour,
+    limits: brand.autoReply,
+  };
+}
+
 /**
- * The single place that decides what the agent may do on its own.
- * Default is always "needs_approval"; automatic replies need every check to pass.
+ * What to do with a message: triage of spam first, then the policy engine
+ * (modules/policy/engine.ts), which decides whether it may be answered by itself.
  */
 export function decide(cls: Classification, brand: BrandProfile, ctx: PolicyContext): Decision {
-  // Only obvious spam is closed silently; a short or odd comment the model calls spam
-  // (a name, one word, a joke) waits for the owner instead of disappearing.
   // The owner decides what spam is. The AI only closes spam when the owner turned that on
   // and it is confident; otherwise a suspected spam comment waits, tagged.
   if (cls.category === "spam") {
     if (ctx.aiMayCloseSpam && cls.confidence >= 0.9) return { action: "ignore", reason: "spam (ai)" };
     return { action: "needs_approval", reason: "might be spam: owner decides" };
   }
-  if (cls.category === "complaint" || cls.category === "job_request" || cls.isHostile) {
-    return { action: "notify_only", reason: "complaint, job request or hostile comment: owner handles it" };
-  }
-  if (ctx.restrictedTopic) return { action: "notify_only", reason: `restricted topic (${ctx.restrictedTopic}): owner handles it` };
-  if (ctx.rulesUnread) return { action: "needs_approval", reason: "the restricted topics could not be checked" };
-  if (cls.mentionsMoneyOrPromise) {
-    return { action: "needs_approval", reason: "mentions money, deadlines or a promise" };
-  }
-  if (ctx.text && asksForBusinessFact(ctx.text)) {
-    return { action: "needs_approval", reason: "asks about price, availability or guarantees" };
-  }
-
-  const rules = brand.autoReply;
-  const allowed = (rules.categories as string[]).includes(cls.category);
-  if (!ctx.autoReplyEnabled) return { action: "needs_approval", reason: "auto-reply is turned off" };
-  if (!allowed) return { action: "needs_approval", reason: `category "${cls.category}" needs approval` };
-  if (cls.category === "faq" && !cls.faqId) return { action: "needs_approval", reason: "faq without a matching answer" };
-  if (cls.category === "faq" && !verifiedAnswer(brand, cls.faqId)) return { action: "needs_approval", reason: "faq answer is missing or not filled in" };
-  if (cls.category === "praise" && ctx.text && /[?؟]/.test(ctx.text)) return { action: "needs_approval", reason: "praise with a question in it" };
-  if (cls.confidence < rules.minConfidence) return { action: "needs_approval", reason: "low classification confidence" };
-  if (ctx.replyConfidence !== undefined && ctx.replyConfidence < rules.minConfidence) {
-    return { action: "needs_approval", reason: "low reply confidence" };
-  }
-  if (ctx.autoRepliesLastHour >= rules.maxPerHour) {
-    return { action: "needs_approval", reason: "hourly auto-reply limit reached" };
-  }
-  return { action: "auto_reply", reason: `${cls.category} within auto-reply rules` };
+  const d = evaluate(actionRequest(cls, brand, ctx), ctx.settings === undefined ? PolicySettings.parse({}) : ctx.settings);
+  return { action: d.effect === "allow" ? "auto_reply" : d.effect === "escalate" ? "notify_only" : "needs_approval", reason: d.reason };
 }
 
 /**

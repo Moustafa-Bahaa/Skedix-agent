@@ -2,6 +2,7 @@ import type { z } from "zod";
 import { ToolRegistry } from "../registry";
 import type { ToolResult } from "../tool";
 import { escalate, markHandled, notifyOwner, requestApproval } from "./inbox";
+import { hideComment } from "./moderation";
 import { generateReplyDraft, getConversation, getCustomer, readPost, recallMemory, searchBrandKnowledge } from "./reading";
 import { replyToFacebookComment, replyToInstagramComment, replyToPrivateMessage } from "./replies";
 
@@ -16,6 +17,7 @@ const CATALOG = [
   replyToFacebookComment,
   replyToInstagramComment,
   replyToPrivateMessage,
+  hideComment,
   requestApproval,
   notifyOwner,
   markHandled,

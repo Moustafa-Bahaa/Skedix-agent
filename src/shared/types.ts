@@ -1,6 +1,6 @@
 /**
  * The words every module shares: workspaces, channels, conversations, messages, drafts,
- * replies on their way out, and what the platforms tell us. Types only, no behaviour.
+ * replies on their way out, and what the platforms tell us. No behaviour.
  * The *Row types mirror the database columns (supabase/migrations).
  */
 
@@ -14,6 +14,8 @@ export interface WorkspaceRow {
   name: string;
   brand: Record<string, unknown>;
   auto_reply_enabled: boolean;
+  /** See modules/policy/settings.ts, which reads it. */
+  policy?: Record<string, unknown>;
   telegram_chat_id: string | null;
   telegram_link_code: string | null;
   created_at: string;
@@ -126,6 +128,39 @@ export interface DraftSource {
   kind: string;
   title: string;
   version: number | null;
+}
+
+// ---------- Approvals (see modules/approvals) ----------
+
+export const APPROVAL_STATUSES = ["pending", "approved", "rejected", "expired", "cancelled", "executed", "execution_failed"] as const;
+export type ApprovalStatus = (typeof APPROVAL_STATUSES)[number];
+
+/** One exact action, put in front of a person. */
+export interface ApprovalRow {
+  id: string;
+  workspace_id: string;
+  conversation_id: string;
+  message_id: string | null;
+  draft_id: string | null;
+  agent_execution_id: string | null;
+  tool: string;
+  input: Record<string, unknown>;
+  content: string | null;
+  fingerprint: string;
+  reason: string;
+  risk: "low" | "medium" | "high";
+  risk_reasons: string[];
+  permissions: string[];
+  status: ApprovalStatus;
+  expires_at: string;
+  decided_by: string | null;
+  decided_at: string | null;
+  note: string | null;
+  execution_started_at: string | null;
+  executed_at: string | null;
+  error: string | null;
+  error_code: string | null;
+  created_at: string;
 }
 
 // ---------- Knowledge and memory ----------

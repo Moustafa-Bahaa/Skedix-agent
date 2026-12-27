@@ -1,54 +1,55 @@
 "use client";
 
 import { useState } from "react";
+import { useLocale, useText } from "@/i18n/client";
+import { errorText } from "@/i18n/text/errors";
+import { site } from "@/i18n/text/site";
+import { request, type RequestError } from "@/ui/request";
 import s from "./home.module.css";
 
 export default function WaitlistForm({ id }: { id: string }) {
+  const t = useText(site).form;
+  const locale = useLocale();
   const [state, setState] = useState<"idle" | "busy" | "done" | "already">("idle");
   const [err, setErr] = useState<string | null>(null);
 
   async function submit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (state === "busy") return;
     const f = new FormData(e.currentTarget);
     setState("busy");
     setErr(null);
-    const res = await fetch("/api/waitlist", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ email: f.get("email"), page: f.get("page") || undefined, website: f.get("website") || undefined }),
-    }).catch(() => null);
-    const body = (await res?.json().catch(() => ({}))) as { already?: boolean; error?: string };
-    if (!res?.ok) {
+    try {
+      const r = await request<{ already?: boolean }>("/api/waitlist", { email: f.get("email"), page: f.get("page") || undefined, website: f.get("website") || undefined });
+      setState(r.already ? "already" : "done");
+    } catch (x) {
       setState("idle");
-      setErr(body?.error ?? "حصلت مشكلة، جرّب تاني");
-      return;
+      setErr(errorText(locale, x as RequestError));
     }
-    setState(body.already ? "already" : "done");
   }
 
   if (state === "done" || state === "already") {
     return (
       <p className={s.thanks} role="status">
-        {state === "done" ? "تمام، اسمك في القايمة. أول ما الاشتراكات تفتح هنبعتلك على الإيميل ده." : "الإيميل ده في القايمة من قبل كده. هنبعتلك أول ما نفتح."}
+        {t[state]}
       </p>
     );
   }
-
   return (
     <form className={s.form} onSubmit={submit} aria-describedby={`${id}-note`}>
       <div className={s.fields}>
         <label className={s.field}>
-          <span>إيميلك</span>
+          <span>{t.email}</span>
           <input name="email" type="email" required autoComplete="email" dir="ltr" placeholder="you@example.com" />
         </label>
         <label className={s.field}>
-          <span>لينك صفحتك، لو حابب</span>
+          <span>{t.page}</span>
           <input name="page" type="text" dir="ltr" placeholder="instagram.com/yourbrand" />
         </label>
         <input name="website" type="text" tabIndex={-1} autoComplete="off" className={s.hp} aria-hidden="true" />
       </div>
       <button className={s.cta} type="submit" disabled={state === "busy"}>
-        {state === "busy" ? "بنسجل…" : "عايز أجربه أول ما ينزل"}
+        {state === "busy" ? t.working : t.submit}
       </button>
       {err && (
         <p className={s.err} role="alert">
@@ -56,7 +57,7 @@ export default function WaitlistForm({ id }: { id: string }) {
         </p>
       )}
       <p id={`${id}-note`} className={s.note}>
-        مش هنبعتلك حاجة غير رسالة واحدة لما الاشتراكات تفتح.
+        {t.note}
       </p>
     </form>
   );

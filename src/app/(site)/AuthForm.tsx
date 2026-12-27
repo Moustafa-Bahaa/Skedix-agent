@@ -1,83 +1,90 @@
 "use client";
 
 import { useState } from "react";
+import { useText } from "@/i18n/client";
+import { auth } from "@/i18n/text/auth";
 import { browserClient } from "@/lib/supabase/browser";
+import { Button } from "@/ui/Button";
+import { Check, Input } from "@/ui/Field";
+import { Notice } from "@/ui/Notice";
+import s from "./auth.module.css";
 
-/** Email + password sign in / sign up, and Google. */
+type Reason = keyof (typeof auth)["ar"]["errors"];
+
+/** Supabase says why with a code; older versions only in words. */
+function reasonOf(e: { code?: string; message?: string; status?: number; name?: string }): Reason {
+  const m = e.message ?? "";
+  if (e.code === "invalid_credentials" || m.includes("Invalid login")) return "credentials";
+  if (e.code === "user_already_exists" || e.code === "email_exists" || m.includes("registered")) return "exists";
+  if (e.code === "email_not_confirmed" || m.includes("not confirmed")) return "unconfirmed";
+  if (e.code === "weak_password") return "weak";
+  if (e.status === 429 || e.code?.startsWith("over_")) return "often";
+  if (e.name === "AuthRetryableFetchError" || /fetch|network/i.test(m)) return "network";
+  return "other";
+}
+
+/** Email and password, or Google. */
 export default function AuthForm({ mode, next }: { mode: "login" | "signup"; next: string }) {
+  const t = useText(auth);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ kind: "bad" | "ok"; text: string } | null>(null);
+  const [seen, setSeen] = useState(false);
+  const [busy, setBusy] = useState<"email" | "google" | null>(null);
+  const [err, setErr] = useState<Reason | null>(null);
+  const [sent, setSent] = useState(false);
   const callback = () => `${window.location.origin}/auth/callback?next=${encodeURIComponent(next)}`;
 
-  async function submit(e: React.FormEvent) {
-    e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    const sb = browserClient();
+  /** `work` answers true when it is leaving the page: the button then stays busy until it has. */
+  async function run(which: "email" | "google", work: () => Promise<boolean>) {
+    setBusy(which);
+    setErr(null);
+    setSent(false);
     try {
+      if (await work()) return;
+    } catch (e) {
+      setErr(reasonOf(e as Error));
+    }
+    setBusy(null);
+  }
+
+  const withEmail = () =>
+    run("email", async () => {
+      const sb = browserClient();
       if (mode === "login") {
         const { error } = await sb.auth.signInWithPassword({ email, password });
         if (error) throw error;
         window.location.assign(next);
-      } else {
-        const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: callback() } });
-        if (error) throw error;
-        if (data.session) window.location.assign("/onboarding");
-        else setMsg({ kind: "ok", text: "بعتنالك إيميل تأكيد. افتح اللينك اللي فيه وهتدخل على طول." });
+        return true;
       }
-    } catch (err) {
-      const m = (err as Error).message;
-      setMsg({
-        kind: "bad",
-        text: m.includes("Invalid login") ? "الإيميل أو الباسورد مش صح." : m.includes("registered") ? "الإيميل ده عنده حساب، سجّل دخول." : m,
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function google() {
-    setBusy(true);
-    const { error } = await browserClient().auth.signInWithOAuth({ provider: "google", options: { redirectTo: callback() } });
-    if (error) {
-      setMsg({ kind: "bad", text: error.message });
-      setBusy(false);
-    }
-  }
+      const { data, error } = await sb.auth.signUp({ email, password, options: { emailRedirectTo: callback() } });
+      if (error) throw error;
+      if (data.session) window.location.assign("/onboarding");
+      else setSent(true);
+      return Boolean(data.session);
+    });
+  const withGoogle = () =>
+    run("google", async () => {
+      const { error } = await browserClient().auth.signInWithOAuth({ provider: "google", options: { redirectTo: callback() } });
+      if (error) throw error;
+      return true;
+    });
 
   return (
-    <form className="stack" onSubmit={submit}>
-      <button type="button" className="btn" onClick={google} disabled={busy}>
-        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 12h8" />
-        </svg>
-        {mode === "login" ? "ادخل بحساب جوجل" : "اعمل حساب بجوجل"}
-      </button>
-      <div className="or">أو بالإيميل</div>
-      <label className="field">
-        <span>الإيميل</span>
-        <input className="input ltr" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
-      </label>
-      <label className="field">
-        <span>الباسورد</span>
-        <input
-          className="input ltr"
-          type="password"
-          autoComplete={mode === "login" ? "current-password" : "new-password"}
-          minLength={8}
-          required
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-        {mode === "signup" && <small>8 حروف على الأقل.</small>}
-      </label>
-      {msg && <div className={`notice ${msg.kind}`}>{msg.text}</div>}
-      <button className="btn primary" disabled={busy}>
-        {mode === "login" ? "ادخل" : "اعمل حساب"}
-      </button>
+    <form className={s.form} onSubmit={(e) => (e.preventDefault(), void withEmail())}>
+      <Button wide busy={busy === "google"} disabled={busy !== null} onClick={withGoogle}>
+        {t[mode].google}
+      </Button>
+      <div className={s.or}>{t.or}</div>
+      <Input label={t.email} type="email" dir="ltr" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+      <Input label={t.password} hint={mode === "signup" ? t.passwordHint : undefined} type={seen ? "text" : "password"} dir="ltr" autoComplete={mode === "login" ? "current-password" : "new-password"} minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} />
+      <Check checked={seen} onChange={(e) => setSeen(e.target.checked)}>
+        {t.show}
+      </Check>
+      {err && <Notice tone="error">{t.errors[err]}</Notice>}
+      {sent && <Notice tone="success">{t.sent}</Notice>}
+      <Button type="submit" tone="primary" wide busy={busy === "email"} disabled={busy !== null}>
+        {busy === "email" ? t.working : t[mode].submit}
+      </Button>
     </form>
   );
 }

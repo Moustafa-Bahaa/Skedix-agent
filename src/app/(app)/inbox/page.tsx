@@ -87,7 +87,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   );
 
   return (
-    <div className={cx(s.board, open && s.hasThread)}>
+    <main id="content" tabIndex={-1} className={cx(s.board, open && s.hasThread)}>
       <AutoRefresh />
       <section className={s.list} aria-label={t.list}>
         <div className={s.head}>
@@ -125,13 +125,13 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
       </section>
 
       {open ?? (
-        <main id="content" tabIndex={-1} className={cx(s.thread, s.none)}>
+        <section className={cx(s.thread, s.none)}>
           {sp.c && <Notice tone="warning">{t.gone}</Notice>}
           <Empty icon="message-square" title={t.chooseTitle(counts.wait)}>
             {t.chooseHint(counts.wait)}
           </Empty>
-        </main>
+        </section>
       )}
-    </div>
+    </main>
   );
 }

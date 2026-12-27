@@ -2,7 +2,8 @@
 
 import { usePathname } from "next/navigation";
 import { useRef } from "react";
-import { useText } from "@/i18n/client";
+import { LANGUAGES, useSetLanguage } from "@/app/LanguageSwitch";
+import { useLocale, useText } from "@/i18n/client";
 import { shell } from "@/i18n/text/shell";
 import { cx } from "@/ui/cx";
 import { Icon } from "@/ui/Icon";
@@ -40,6 +41,8 @@ export function Notifications({ conversations, approvals, broken }: Waiting) {
 
 export function Profile({ email }: { email: string | null }) {
   const t = useText(shell);
+  const locale = useLocale();
+  const setLanguage = useSetLanguage();
   const out = useRef<HTMLFormElement>(null);
   return (
     <>
@@ -49,6 +52,7 @@ export function Profile({ email }: { email: string | null }) {
         trigger={<span className={s.iconButton}><Avatar name={email} size="sm" /></span>}
         items={[
           { id: "h", heading: <span dir="ltr">{email}</span> },
+          ...LANGUAGES.map((l) => ({ id: l.id, label: l.name, icon: "languages" as const, on: l.id === locale, onSelect: () => setLanguage(l.id) })),
           { id: "p", label: t.privacy, icon: "shield", href: "/privacy" },
           { id: "t", label: t.terms, icon: "file-text", href: "/terms" },
           { id: "d", label: t.dataDeletion, icon: "trash-2", href: "/data-deletion" },

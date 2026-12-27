@@ -37,7 +37,7 @@ export const Stats = ({ items }: { items: StatProps[] }) => (
           {i.about && <span className={s.sr}>: {i.about}</span>}
         </dt>
         <dd>{i.value}</dd>
-        {i.note && <small>{i.note}</small>}
+        {i.note && <dd className={s.statNote}>{i.note}</dd>}
       </div>
     ))}
   </dl>

@@ -4,6 +4,7 @@ import { text } from "..";
 export const common = text(
   {
     product: "Skedix Agent",
+    description: "صندوق وارد واحد لكومنتات ورسايل صفحاتك، مع ردود جاهزة من الذكاء الاصطناعي",
     save: "احفظ",
     saving: "بيتحفظ...",
     saved: "اتحفظ.",
@@ -38,6 +39,7 @@ export const common = text(
   },
   {
     product: "Skedix Agent",
+    description: "One inbox for your pages' comments and messages, with replies ready from AI",
     save: "Save",
     saving: "Saving...",
     saved: "Saved.",

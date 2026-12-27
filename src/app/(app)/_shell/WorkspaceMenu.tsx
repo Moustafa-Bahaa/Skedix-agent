@@ -37,10 +37,11 @@ export default function WorkspaceMenu({ current, options }: { current: Workspace
 
   return (
     <Menu
-      label={`${t.workspace}: ${current.name}`} align="start" className={s.workspace}
+      label={t.workspaces} named align="start" className={s.workspace}
       trigger={
         <>
           <span className={s.wsMark} aria-hidden="true"><bdi>{initial(current.name)}</bdi></span>
+          <span className={s.sr}>{t.workspace}: </span>
           <span className={s.wsName}>
             <b><bdi>{current.name}</bdi></b>
             <small>{role[current.role]}</small>

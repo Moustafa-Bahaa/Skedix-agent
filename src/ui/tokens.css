@@ -137,16 +137,6 @@
   --duration-fast: .12s;
   --duration: .18s;
   --ease: cubic-bezier(.2, 0, 0, 1);
-
-  /*
-   * Older names, still written inside a few screens (Thread, Backlog, BrandForm, QuickReplies,
-   * captions, Channels). Each goes away when its screen is redone. Don't use them in new code.
-   */
-  --line: var(--color-border);
-  --line-soft: var(--color-border-soft);
-  --ink-2: var(--color-text-secondary);
-  --ok: var(--color-success);
-  --bad: var(--color-error);
 }
 
 :root:lang(en) { --tracking-tight: -.011em; }

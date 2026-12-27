@@ -1,0 +1,14 @@
+.page { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-5); padding: var(--space-6) var(--space-4); }
+.top { display: flex; align-items: center; justify-content: space-between; width: 100%; max-width: 420px; }
+.brand { display: flex; align-items: center; gap: var(--space-2-5); color: var(--color-text); font-weight: var(--weight-semibold); }
+.brand:hover { color: var(--color-text); }
+.mark { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--radius-md); background: var(--color-primary); color: var(--color-on-primary); }
+.box { display: flex; flex-direction: column; gap: var(--space-5); width: 100%; max-width: 420px; padding: var(--space-8); border: 1px solid var(--color-border); border-radius: var(--radius-xl); background: var(--color-surface); box-shadow: var(--shadow-sm); }
+.box h1 { font-size: var(--text-xl); }
+.box p { color: var(--color-text-muted); font-size: var(--text-sm); }
+.form { display: flex; flex-direction: column; gap: var(--space-4); }
+.or { display: flex; align-items: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-xs); }
+.or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--color-border); }
+.legal { display: flex; gap: var(--space-4); font-size: var(--text-xs); }
+.legal a { color: var(--color-text-muted); }
+@media (max-width: 480px) { .box { padding: var(--space-5); } }

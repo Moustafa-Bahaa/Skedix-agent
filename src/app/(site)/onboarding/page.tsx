@@ -1,29 +1,30 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { getText } from "@/i18n/server";
+import { auth } from "@/i18n/text/auth";
 import { currentUser } from "@/lib/auth";
 import { listMyWorkspaces } from "@/lib/db";
+import AuthFrame from "../AuthFrame";
 import WorkspaceForm from "./WorkspaceForm";
 
-export const metadata: Metadata = { title: "مساحة شغل جديدة · Skedix Agent" };
+export const generateMetadata = async (): Promise<Metadata> => ({ title: `${(await getText(auth)).onboarding.page} · Skedix Agent` });
 export const dynamic = "force-dynamic";
 
 export default async function OnboardingPage({ searchParams }: { searchParams: Promise<{ new?: string }> }) {
   const user = await currentUser();
   if (!user) redirect("/login");
-  const sp = await searchParams;
-  const mine = await listMyWorkspaces(user.id);
+  const [sp, mine, words] = await Promise.all([searchParams, listMyWorkspaces(user.id), getText(auth)]);
   if (mine.length && !sp.new) redirect("/inbox");
+  const t = words.onboarding;
   return (
-    <main className="auth">
-      <div className="panel">
-        <div>
-          <h1>{mine.length ? "مساحة شغل جديدة" : "خلّينا نبدأ"}</h1>
-          <p className="muted">
-            كل مساحة شغل فيها صفحات براند واحد وطريقة كلامه. لو بتدير صفحات لأكتر من عميل، اعمل لكل عميل مساحة لوحده.
-          </p>
-        </div>
-        <WorkspaceForm />
-      </div>
-    </main>
+    <AuthFrame title={mine.length ? t.another : t.first} hint={t.hint}>
+      <WorkspaceForm />
+      {mine.length > 0 && (
+        <p>
+          <Link href="/inbox">{t.back}</Link>
+        </p>
+      )}
+    </AuthFrame>
   );
 }

@@ -94,9 +94,9 @@ export default function Conversation({ panel, unreadUpTo, ...thread }: Props) {
 
   return (
     <>
-      <main id="content" tabIndex={-1} className={s.thread} aria-label={conv.contactName ?? undefined}>
+      <section className={s.thread} aria-label={conv.contactName ?? c.noName}>
         <Thread {...thread} {...{ text, busy, err, sent, notFound }} reply={reply} run={run} setText={(x) => (setText(x), setSent(false))} openCopilot={() => setOpen(true)} askHide={() => setHiding(true)} />
-      </main>
+      </section>
       {open && <button type="button" className={s.veil} aria-label={t.copilot.title} onClick={() => setOpen(false)} />}
       <aside className={cx(s.copilot, open && s.copilotOpen)} aria-label={t.copilot.title}>
         <Copilot panel={panel} conv={conv} me={thread.me} busy={busy} run={run} onUse={write} onClose={() => setOpen(false)} askHide={() => setHiding(true)} />

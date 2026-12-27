@@ -43,23 +43,23 @@
 .row time { flex: none; font-size: var(--text-xs); color: var(--color-text-muted); }
 .snippet { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); color: var(--color-text-secondary); text-align: start; }
 .row small { font-size: var(--text-xs); color: var(--color-text-muted); }
-.older { margin: var(--space-3) var(--space-4); width: auto; flex: none; }
+.rows .older { margin: var(--space-3) var(--space-4); width: auto; flex: none; }
 .end { padding: var(--space-4); text-align: center; font-size: var(--text-xs); color: var(--color-text-muted); }
 .bulk { display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-4); border-block-start: 1px solid var(--color-border); background: var(--color-surface); box-shadow: var(--shadow-up); }
 
 /* ---- The conversation ---- */
 .thread { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
-.thread:focus { outline: none; }
+.board:focus { outline: none; }
 .none { align-items: center; justify-content: center; padding: var(--space-6); background: var(--color-surface-sunk); }
 .threadHead { display: flex; align-items: center; gap: var(--space-3); min-height: 68px; padding: var(--space-2-5) var(--space-5); border-block-end: 1px solid var(--color-border); }
 .who { flex: 1 1 160px; min-width: 0; }
-.who h1 { font-size: var(--text-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.who h1 { font-size: var(--text-md); padding-block-end: .15em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-0-5) var(--space-2); font-size: var(--text-xs); color: var(--color-text-muted); }
 .headActions { display: flex; align-items: center; gap: var(--space-2); }
 .assignee { width: 128px; }
 .dots { display: inline-flex; align-items: center; justify-content: center; width: var(--control-height-sm); height: var(--control-height-sm); border-radius: var(--radius-sm); color: var(--color-text-secondary); }
 .dots:hover { background: var(--color-fill); }
-.back, .copilotButton { display: none; }
+.threadHead .back, .threadHead .copilotButton { display: none; }
 .messages { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-3); padding: var(--space-5); background: var(--color-surface-sunk); }
 .messages:focus-visible { outline-offset: -2px; }
 .post { align-self: center; max-width: 560px; padding: var(--space-2) var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); font-size: var(--text-xs); color: var(--color-text-muted); overflow-wrap: anywhere; }
@@ -79,7 +79,7 @@
 .copilot { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-inline-start: 1px solid var(--color-border); background: var(--color-surface); }
 .copilotHead { display: flex; align-items: center; justify-content: space-between; min-height: 68px; padding: 0 var(--space-5); border-block-end: 1px solid var(--color-border); }
 .copilotHead h2 { font-size: var(--text-md); }
-.closer { display: none; }
+.copilotHead .closer { display: none; }
 .copilotBody { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-5); font-size: var(--text-sm); }
 .copilotBody section { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2-5); }
 .copilotBody section > p { overflow-wrap: anywhere; }
@@ -104,8 +104,8 @@
 /* No room for three: the copilot slides over. */
 @media (max-width: 1380px) {
   .board.hasThread { grid-template-columns: 320px minmax(0, 1fr); }
-  .copilotButton { display: inline-flex; }
-  .closer { display: inline-flex; }
+  .threadHead .copilotButton { display: inline-flex; }
+  .copilotHead .closer { display: inline-flex; }
   .copilot { position: fixed; z-index: 41; inset-block: 0; inset-inline-end: 0; width: min(380px, 100vw); visibility: hidden; translate: 100% 0; box-shadow: var(--shadow-lg); transition: translate var(--duration) var(--ease), visibility var(--duration) var(--ease); }
   :global([dir="rtl"]) .copilot { translate: -100% 0; }
   .copilotOpen, :global([dir="rtl"]) .copilotOpen { visibility: visible; translate: 0 0; }
@@ -124,7 +124,7 @@
   .bulk { position: sticky; z-index: 20; inset-block-end: calc(var(--tabbar-height) + env(safe-area-inset-bottom)); }
   .thread { min-height: calc(100dvh - var(--topbar-height) - var(--tabbar-height) - env(safe-area-inset-bottom)); }
   .threadHead { position: sticky; z-index: 20; inset-block-start: var(--topbar-height); gap: var(--space-2); padding: var(--space-2) var(--space-3); background: var(--color-surface); }
-  .back { display: inline-flex; }
+  .threadHead .back { display: inline-flex; }
   .who { flex: 1 1 0; }
   .headActions { flex: 1 1 100%; }
   .assignee { flex: 1; width: auto; }

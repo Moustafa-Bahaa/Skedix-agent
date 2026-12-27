@@ -42,6 +42,17 @@ describe("languages", () => {
   });
   it("know their direction, and nothing else is a language", () => expect([dirOf("ar"), dirOf("en"), isLocale("en"), isLocale("fr"), isLocale(undefined)]).toEqual(["rtl", "ltr", true, false, false]));
 
+  it("no screen has words of its own: they are all in i18n/text", () => {
+    /** The legal pages have both languages in them by law; the rest is data, not words for the reader. */
+    const known = ["app/legal.tsx", "app/(site)/privacy/page.tsx", "app/(site)/terms/page.tsx", "app/(site)/data-deletion/page.tsx", "app/manifest.ts"];
+    const data = /ATTACHMENT = "|لينك\\nlink|name: "العربية"|\[،,|، "|join\("، "\)/;
+    const src = path.join(process.cwd(), "src");
+    const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => /^(app|ui)\/.*\.tsx?$/.test(f) && !f.startsWith("app/api/") && !known.includes(f));
+    expect(files.length).toBeGreaterThan(60);
+    const plain = (f: string) => readFileSync(path.join(src, f), "utf8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/[^\n]*/g, "");
+    expect(files.flatMap((f) => plain(f).split("\n").filter((l) => /[ء-ي]/.test(l) && !data.test(l)).map((l) => `${f}: ${l.trim()}`))).toEqual([]);
+  });
+
   const dir = path.join(process.cwd(), "src/i18n/text");
   const files = readdirSync(dir).filter((f) => f.endsWith(".ts"));
   it.each(files)("%s: English has no Arabic in it, and nothing is empty", async (f) => {

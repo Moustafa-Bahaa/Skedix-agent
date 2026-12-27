@@ -11,7 +11,7 @@ export type MenuItem =
   | { id: string; heading: React.ReactNode };
 
 /** A button that opens a list of actions. Arrows, Home, End, Escape and Tab do what they do everywhere. */
-export function Menu({ label, trigger, items, align = "end", up, className }: { label: string; trigger: React.ReactNode; items: MenuItem[]; align?: "start" | "end"; up?: boolean; className?: string }) {
+export function Menu({ label, trigger, items, align = "end", up, className, named }: { label: string; /** The button already says what it is, in its own words. */ named?: boolean; trigger: React.ReactNode; items: MenuItem[]; align?: "start" | "end"; up?: boolean; className?: string }) {
   const [open, setOpen] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -45,7 +45,7 @@ export function Menu({ label, trigger, items, align = "end", up, className }: { 
 
   return (
     <div ref={root} className={cx(s.menuRoot, className)} onKeyDown={keys}>
-      <button ref={button} type="button" className={s.menuButton} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={label} onClick={() => setOpen(!open)}>
+      <button ref={button} type="button" className={s.menuButton} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={named ? undefined : label} onClick={() => setOpen(!open)}>
         {trigger}
       </button>
       {open && (

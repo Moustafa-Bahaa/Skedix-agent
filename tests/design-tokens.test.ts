@@ -8,7 +8,7 @@ import { BRAND } from "../src/ui/brand";
 const read = (f: string) => readFileSync(path.join(process.cwd(), "src", f), "utf8");
 const plain = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
 const tokens = new Map([...plain(read("ui/tokens.css")).split("@media")[0].split(":root:lang")[0].matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
-const sheets = ["app/globals.css", "app/(site)/home/home.module.css", "ui/ui.module.css"];
+const sheets = ["app/globals.css", "app/(site)/home/home.module.css", "ui/ui.module.css", "app/(app)/_shell/shell.module.css", "app/(app)/overview/overview.module.css"];
 
 /** A colour by its token, through any token it points to. */
 function color(name: string): string {
@@ -62,7 +62,7 @@ describe("one source", () => {
       const css = plain(read(f)).replace(/url\("data:[^"]*"\)/g, "");
       expect(css.match(/#[0-9a-f]{3,8}\b|\brgba?\(|\bhsla?\(/gi) ?? [], f).toEqual([]);
       expect(css.match(/font-size:\s*[\d.]+[a-z]+|font-weight:\s*\d+|line-height:\s*[\d.]+|border-radius:\s*[\d.]+px/g) ?? [], f).toEqual([]);
-      expect(css.match(/box-shadow:(?!\s*(?:var\(|none|inset))[^;]*/g) ?? [], f).toEqual([]);
+      expect(css.match(/box-shadow:(?!\s*(?:var\(|none|inset|0 0 0 ))[^;]*/g) ?? [], f).toEqual([]);
     }
   });
   it("every token that is used exists", () => {

@@ -1,42 +1,37 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getText } from "@/i18n/server";
+import { shell } from "@/i18n/text/shell";
 import { requirePage } from "@/lib/auth";
-import { Icon, NAV } from "../SideNav";
-import { PageHead } from "../ui";
+import { Card } from "@/ui/Card";
+import { Icon } from "@/ui/Icon";
+import { Page, PageHead } from "@/ui/Page";
+import { NAV } from "../_shell/nav";
+import s from "../_shell/shell.module.css";
 
-export const metadata: Metadata = { title: "المزيد · Skedix Agent" };
+export const generateMetadata = async (): Promise<Metadata> => ({ title: `${(await getText(shell)).nav.more.label} · Skedix Agent` });
 
 /** What doesn't fit in the phone's bottom bar. */
 export default async function MorePage() {
-  const { ws, user } = await requirePage();
+  const [{ ws }, t] = await Promise.all([requirePage(), getText(shell)]);
   return (
-    <div className="main">
-      <div className="panel page">
-        <PageHead title="المزيد" hint={ws.name} />
-        <nav className="more" aria-label="كل الأقسام">
-          {NAV.map((n) => (
-            <Link key={n.href} href={n.href}>
-              <Icon d={n.icon} size={22} />
-              {n.label}
-            </Link>
-          ))}
+    <Page>
+      <PageHead title={t.nav.more.label} hint={<bdi>{ws.name}</bdi>} />
+      <Card flush as="div">
+        <nav aria-label={t.allSections}>
+          <ul className={s.more}>
+            {NAV.map((n) => (
+              <li key={n.id}>
+                <Link href={n.href}>
+                  <Icon name={n.icon} size={21} />
+                  <span>{t.nav[n.id].label}</span>
+                  <Icon name="chevron-right" size={17} />
+                </Link>
+              </li>
+            ))}
+          </ul>
         </nav>
-        <section className="section" aria-label="حسابك">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <span className="muted ltr">{user.email}</span>
-            <form action="/auth/signout" method="post">
-              <button className="btn small" type="submit">
-                اخرج
-              </button>
-            </form>
-          </div>
-          <div className="row muted" style={{ gap: 16 }}>
-            <a href="/privacy">الخصوصية</a>
-            <a href="/terms">الشروط</a>
-            <a href="/data-deletion">حذف البيانات</a>
-          </div>
-        </section>
-      </div>
-    </div>
+      </Card>
+    </Page>
   );
 }

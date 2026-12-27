@@ -1,0 +1,63 @@
+.app { display: grid; grid-template-columns: 244px minmax(0, 1fr); min-height: 100dvh; }
+.skip { position: fixed; z-index: 80; inset-block-start: var(--space-2); inset-inline-start: var(--space-2); padding: var(--space-2) var(--space-4); border-radius: var(--radius-md); background: var(--color-primary); color: var(--color-on-primary); translate: 0 -200%; }
+.skip:focus { translate: 0; color: var(--color-on-primary); }
+
+.side { position: sticky; inset-block-start: 0; height: 100dvh; display: flex; flex-direction: column; gap: var(--space-4); padding: var(--space-4) var(--space-3); background: var(--color-surface); border-inline-end: 1px solid var(--color-border); overflow-y: auto; }
+.brand { display: flex; align-items: center; gap: var(--space-2-5); height: 28px; padding: 0 var(--space-2); color: var(--color-text); font-weight: var(--weight-semibold); font-size: var(--text-md); }
+.brand:hover { color: var(--color-text); }
+.mark { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--radius-md); background: var(--color-primary); color: var(--color-on-primary); font-size: var(--text-md); }
+
+.workspace > button { padding: var(--space-2) var(--space-2-5); border: 1px solid var(--color-border-strong); background: var(--color-surface); }
+.workspace > button:hover { background: var(--color-surface-sunk); border-color: var(--color-border-strong-hover); }
+.workspace svg { color: var(--color-text-muted); }
+.wsMark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 30px; height: 30px; border-radius: var(--radius-sm); background: var(--color-primary-soft); color: var(--color-primary); font-weight: var(--weight-semibold); }
+.wsName { flex: 1; min-width: 0; line-height: var(--leading-snug); }
+.wsName b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-sm); }
+.wsName small { display: block; font-size: var(--text-xs); color: var(--color-text-muted); }
+
+.nav { display: flex; flex-direction: column; gap: var(--space-0-5); }
+.link { display: flex; align-items: center; gap: var(--space-3); min-height: 40px; padding: 0 var(--space-3); border-radius: var(--radius-md); color: var(--color-text-secondary); }
+.link > span:first-of-type { flex: 1; min-width: 0; }
+.link svg { color: var(--color-text-muted); }
+.link:hover { background: var(--color-fill); color: var(--color-text); }
+.link.on { background: var(--color-primary-soft); color: var(--color-primary); font-weight: var(--weight-semibold); }
+.link.on svg { color: var(--color-primary); }
+
+.body { display: flex; flex-direction: column; min-width: 0; }
+.top { position: sticky; z-index: 30; inset-block-start: 0; display: flex; align-items: center; gap: var(--space-2); height: var(--topbar-height); padding: 0 var(--space-6); background: var(--color-bg); border-block-end: 1px solid var(--color-border); }
+.search { display: flex; align-items: center; gap: var(--space-2); flex: 0 1 420px; height: 38px; margin-inline-end: auto; padding: 0 var(--space-3); border: 1px solid var(--color-control); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text-muted); }
+.search:focus-within { border-color: var(--color-primary); outline: 1px solid var(--color-primary); }
+.search input[type="search"] { flex: 1; min-width: 0; border: 0; background: transparent; outline: none; font: inherit; font-size: var(--text-base); color: var(--color-text); }
+.search input::placeholder { color: var(--color-text-muted); opacity: 1; }
+.iconButton { position: relative; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: var(--radius-md); color: var(--color-text-secondary); }
+.iconButton:hover { background: var(--color-fill); }
+.bellDot { position: absolute; inset-block-start: 8px; inset-inline-end: 9px; width: 9px; height: 9px; border-radius: var(--radius-full); background: var(--color-primary); border: 2px solid var(--color-bg); box-sizing: content-box; margin: -2px; }
+.bellBad { background: var(--color-error); }
+
+.onPhone { display: none; }
+.tabbar { display: none; }
+
+@media (max-width: 1180px) and (min-width: 901px) { .app { grid-template-columns: 212px minmax(0, 1fr); } }
+@media (max-width: 900px) {
+  .app { display: block; padding-block-end: calc(var(--tabbar-height) + env(safe-area-inset-bottom)); }
+  .side { display: none; }
+  .onPhone { display: block; flex: 1; min-width: 0; }
+  .onPhone .workspace { width: fit-content; max-width: 100%; }
+  .onPhone .workspace > button { border-color: transparent; background: transparent; padding: var(--space-1); }
+  .top { padding: 0 var(--space-3); gap: var(--space-0-5); }
+  .search { display: none; }
+  .iconButton { width: 44px; height: 44px; }
+  .tabbar { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; inset-inline: 0; inset-block-end: 0; z-index: 30; height: calc(var(--tabbar-height) + env(safe-area-inset-bottom)); padding-block-end: env(safe-area-inset-bottom); background: var(--color-surface); border-block-start: 1px solid var(--color-border); }
+  .tabbar a { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-1); font-size: var(--text-2xs); color: var(--color-text-muted); }
+  .tabbar a.on { color: var(--color-primary); font-weight: var(--weight-semibold); }
+  .tabIcon { position: relative; display: inline-flex; }
+  .tabIcon > span { position: absolute; inset-block-start: -6px; inset-inline-start: 13px; min-width: 18px; height: 18px; padding: 0 var(--space-1); box-shadow: 0 0 0 2px var(--color-surface); }
+}
+
+.more { list-style: none; margin: 0; padding: 0; }
+.more a { display: flex; align-items: center; gap: var(--space-3); min-height: 54px; padding: 0 var(--space-5); color: var(--color-text); border-block-end: 1px solid var(--color-border-soft); }
+.more li:last-child a { border-block-end: 0; }
+.more a:hover { background: var(--color-surface-sunk); }
+.more a > span:first-of-type { flex: 1; }
+.more svg { color: var(--color-text-muted); }
+.more svg:first-child { color: var(--color-primary); }

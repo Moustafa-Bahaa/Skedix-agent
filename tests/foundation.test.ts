@@ -174,6 +174,8 @@ describe("the week in numbers", () => {
     const now = new Date("2026-12-23T12:00:00Z");
     const row = (status: string, decision_reason: string | null = null) =>
       ({ status, kind: "comment", category: "praise", decision_reason, last_inbound_at: now.toISOString(), created_at: now.toISOString() }) as Parameters<typeof summarize>[0][number];
+    expect(summarize([], now, 30)).toMatchObject({ week: 0, capped: false, days: { length: 30 } });
+    expect(summarize(Array(1000).fill(row("new")), now).capped).toBe(true);
     const o = summarize([row("auto_replied"), row("done", "auto: no words to answer"), row("done", "handled by owner"), row("replied"), row("needs_owner"), row("new")], now);
     expect(o).toMatchObject({ week: 6, today: 6, handledForYou: 2, youAnswered: 2, waiting: 1, byCategory: [{ key: "praise", count: 6 }] });
   });

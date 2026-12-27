@@ -5,7 +5,7 @@
  */
 export const BUSINESS = {
   nameAr: process.env.BUSINESS_NAME_AR?.trim() || "Skedix",
-  nameEn: process.env.BUSINESS_NAME_EN?.trim() || "Skedix",
+  nameEn: (process.env.BUSINESS_LEGAL_NAME || process.env.BUSINESS_NAME_EN)?.trim() || "Skedix",
   addressAr: process.env.BUSINESS_ADDRESS_AR?.trim() || "",
   phone: process.env.BUSINESS_PHONE?.trim() || "",
 };

@@ -25,6 +25,9 @@ const DEFAULTS: Record<string, () => Row> = {
     message_id: null, status: "running", stage: "received", outcome: null, reason: null, steps: [], model_calls: 0, input_tokens: 0, output_tokens: 0,
     error: null, error_kind: null, cancel_requested: false, finished_at: null,
   }),
+  tool_executions: () => ({
+    conversation_id: null, agent_execution_id: null, risk: null, status: "running", error_code: null, error: null, detail: null, ms: null, finished_at: null,
+  }),
   inbound_events: () => ({
     status: "received", result: null, event: null, raw: null, conversation_id: null, message_id: null, attempts: 1, claimed_until: null,
     next_attempt_at: now(), error: null, error_kind: null, retryable: true, occurred_at: null, processed_at: null,

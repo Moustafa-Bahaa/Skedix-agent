@@ -1,56 +1,35 @@
-import type { CommentInput } from "@/lib/ai/comments";
-import { brandOf, type BrandProfile } from "@/lib/brand";
-import { listMessages } from "@/lib/db";
+import { brandOf } from "@/lib/brand";
+import { recentMessages } from "@/lib/db";
+import { belongsTogether, type ToolScope } from "@/modules/tools/scope";
 import { AppError } from "@/shared/errors";
-import type { ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
 import type { Facts } from "./state";
 
 /** What the agent can be asked to do. A new kind of task is a new member here, with a planner in planners.ts. */
 export type AgentTask = AnswerMessageTask;
 
 /** Someone wrote (a comment or a private message): understand it, and answer it as far as the owner allows. */
-export interface AnswerMessageTask {
+export interface AnswerMessageTask extends Pick<ToolScope, "ws" | "channel" | "conv" | "msg" | "draftOnly" | "ownerActed"> {
   type: "answer_message";
-  ws: WorkspaceRow;
-  channel: ChannelRow;
-  conv: ConversationRow;
-  msg: MessageRow;
-  /** A person asked for a draft, or this is old: nothing is sent, whatever the settings say. */
-  draftOnly: boolean;
-  /** Whether the owner answered or closed the conversation since the run began. */
-  ownerActed: () => Promise<boolean>;
 }
 
-/** Everything one run works from. Tools take their targets from here, never from what the planner or the model says. */
-export interface RunContext extends Omit<AnswerMessageTask, "type"> {
-  brand: BrandProfile;
-  history: { fromPage: boolean; text: string }[];
-}
+/** Everything one run works from, as it was when the run began. */
+export type RunContext = Omit<ToolScope, "classification">;
 
 /** A task is only valid when all its parts belong to one workspace. */
-export function assertTogether({ ws, channel, conv, msg }: AgentTask) {
-  if (channel.workspace_id !== ws.id || conv.workspace_id !== ws.id || conv.channel_id !== channel.id || msg.conversation_id !== conv.id) {
-    throw new AppError(409, "the conversation, its channel and the workspace don't belong together");
-  }
+export function assertTogether(task: AgentTask) {
+  if (!belongsTogether(task)) throw new AppError(409, "the conversation, its channel and the workspace don't belong together");
 }
 
 /** Gathers what a run needs from our own database. What costs a platform call is left to a tool, if it is needed. */
-export async function buildContext(task: AgentTask): Promise<{ ctx: RunContext; facts: Facts }> {
+export async function buildContext({ type: _, ...task }: AgentTask): Promise<RunContext> {
   const { ws, conv, msg } = task;
-  const history =
-    conv.kind === "message"
-      ? (await listMessages(conv.id)).filter((m) => m.id !== msg.id).map((m) => ({ fromPage: m.direction === "out", text: m.text }))
-      : [];
-  const needsPost = conv.kind === "comment" && !conv.post_text && Boolean(conv.post_id);
-  return { ctx: { ...task, brand: brandOf(ws), history }, facts: needsPost ? {} : { postText: conv.post_text } };
+  const earlier = conv.kind === "message" ? (await recentMessages(conv.id, 50)).filter((m) => m.id !== msg.id) : [];
+  return { ...task, brand: brandOf(ws), history: earlier.map((m) => ({ fromPage: m.direction === "out", text: m.text })) };
 }
 
-/** The message as the model sees it. */
-export const modelInput = (ctx: RunContext, facts: Facts): CommentInput => ({
-  platform: ctx.channel.platform,
-  kind: ctx.conv.kind,
-  text: ctx.msg.text,
-  authorName: ctx.msg.author_name ?? ctx.conv.contact_name,
-  postText: facts.postText,
-  history: ctx.history,
-});
+/** The context with what the run has learned since: what the tools and the model work from. */
+export function scopeOf(ctx: RunContext, { classification, results }: Facts): ToolScope {
+  const post = results.read_post;
+  const postText = ctx.conv.post_text ?? (post?.ok ? post.output.postText : null);
+  return { ...ctx, conv: { ...ctx.conv, post_text: postText }, classification: classification ?? null };
+}

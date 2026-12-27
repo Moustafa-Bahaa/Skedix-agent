@@ -61,6 +61,10 @@ const CLOSED_BY_OWNER: string[] = [REASON.doneByOwner, REASON.spamByOwner, REASO
 export const settledByOwner = (c: Pick<ConversationRow, "status" | "decision_reason">) =>
   c.status === "replied" || CLOSED_BY_OWNER.includes(c.decision_reason ?? "");
 
+/** Reasons that say what the owner, the queue or the platform did. Only the code behind each may write them. */
+const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted];
+export const isReservedReason = (reason: string) => RESERVED.includes(reason) || reason.startsWith(REASON.working);
+
 /** Meta lets a page answer a private message normally only within 24 hours of the person's last message. */
 export function canReplyPrivately(lastInboundAt: string | null, now = Date.now()): boolean {
   return Boolean(lastInboundAt) && now - new Date(lastInboundAt as string).getTime() < 86400_000;

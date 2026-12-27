@@ -46,6 +46,26 @@ const fold = (t: string) =>
     .replace(/ة/g, "ه")
     .replace(/ى/g, "ي");
 
+/** The words of a text that say something, without "ال" (or "وال", "بال") and the shortest ones. */
+const keywords = (t: string) => new Set((fold(t).match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.replace(/^[وفبك]?ال(?=..)/, "")).filter((w) => w.length > 2));
+
+/** The approved answers whose question (or answer) shares the most words with `query`, best first. */
+export function searchFaqs(brand: BrandProfile, query: string, limit = 5): { id: string; question: string; answer: string }[] {
+  const wanted = [...keywords(query)];
+  return brand.faqs
+    .flatMap((f) => {
+      const answer = verifiedAnswer(brand, f.id);
+      if (!answer) return [];
+      const asked = keywords([f.question, ...f.examples].join(" "));
+      const said = keywords(answer);
+      const score = wanted.reduce((n, w) => n + (asked.has(w) ? 3 : said.has(w) ? 1 : 0), 0);
+      return score ? [{ score, hit: { id: f.id, question: f.question, answer } }] : [];
+    })
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit)
+    .map((x) => x.hit);
+}
+
 const BUSINESS_WORDS =
   /سعر|اسعار|بكام|بكم|تمنه|تمنها|ثمن|تكلف|جنيه|دولار|ريال|درهم|دينار|خصم|تخفيض|مجان|ببلاش|ضمان|مضمون|استرجاع|استرداد|متوفر|متاح|توصيل|الشحن|اوعدك|نوعدك|\b(?:price|prices|cost|costs|how much|discount|free|refund|guarantee|guaranteed|warranty|available|in stock|delivery|shipping|egp|usd|sar|aed)\b|[$€£]/g;
 

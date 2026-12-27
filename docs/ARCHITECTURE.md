@@ -38,9 +38,14 @@ app/  (الشاشات والـ API)
 | `modules/agent/state.ts` | مراحل التنفيذ والنهايات الممكنة |
 | `modules/agent/context.ts` | بيجمع اللي المهمة محتاجاه، ويتأكد إن كله من نفس مساحة العمل |
 | `modules/agent/planners.ts` | بيختار الخطوة الجاية بقواعد ثابتة |
-| `modules/agent/thoughts.ts` | الأسئلة اللي بتروح للموديل: تصنيف وكتابة |
-| `modules/agent/tools.ts` | كل حاجة المساعد يقدر يعملها، ومفيش غيرها |
-| `modules/agent/authorize.ts` | البوابة قبل أي رد تلقائي |
+| `modules/agent/thoughts.ts` | سؤال التصنيف اللي بيروح للموديل. كتابة المسودة بقت أداة |
+| `modules/agent/permissions.ts` | صلاحيات كل نوع مهمة |
+| `modules/tools/tool.ts` | تعريف الأداة، وشكل النتيجة، وأكواد الأخطاء |
+| `modules/tools/registry.ts` | سجل الأدوات، وبيرفض أي أداة تعريفها ناقص |
+| `modules/tools/engine.ts` | الطريق الوحيد لتشغيل أداة |
+| `modules/tools/catalog/` | الأدوات نفسها |
+| `modules/tools/reply-policy.ts` | البوابة قبل أي رد تلقائي |
+| `lib/tool-log.ts` | جدول `tool_executions` |
 | `lib/agent-log.ts` | جدول `agent_executions` |
 | `modules/integrations/` | واجهة المنصات (`SocialPlatform`) واختيار المنصة المناسبة لكل حساب |
 | `lib/agent.ts` | القواعد الثابتة قبل المساعد (سبام، ردود سريعة)، والطابور، وإعادة المحاولة |
@@ -102,8 +107,8 @@ order by created_at desc;
 
 1. القواعد الثابتة بتشتغل الأول. لو ردت أو قفلت، المساعد مبيشتغلش.
 2. الموديل بيصنّف ويكتب بس. الخطوة الجاية بيختارها `planners.ts`.
-3. المساعد مبيلمسش المنصة غير بأداة من `tools.ts`. الأداة بتاخد المحادثة والحساب من السياق، مش من المدخلات.
-4. أي أداة الناس بتشوف أثرها لازم يبقى ليها `authorize`، والمشروع مش هيتبني من غيرها.
+3. المساعد مبيلمسش المنصة غير بأداة من `modules/tools`. الأداة بتاخد المحادثة والحساب من السياق، مش من المدخلات.
+4. أي أداة الناس بتشوف أثرها خطورتها `high`، ولازم يبقى ليها `policy`. من غيرها المشروع مش هيتبني، والسجل هيرفضها.
 5. البوابة بتقرا الإعدادات وعدد الردود من جديد وقت الإرسال، وبتقبل كلام صاحب الصفحة المعتمد بس.
 6. لو التنفيذ مش متسجل، مفيش حاجة بتتبعت.
 
@@ -131,6 +136,39 @@ from agent_executions order by created_at desc limit 20;
 
 الصفوف بتتمسح بعد 30 يوم، ومفيهاش كلام الناس ولا نص الردود.
 
+## مسار الأداة
+
+```
+بحث في السجل -> فحص المدخلات -> الصلاحيات والعزل -> السياسة -> الموافقة -> تنفيذ -> فحص النتيجة -> تسجيل
+```
+
+1. المحرك عمره ما بيرمي خطأ. بيرجّع `ok: true` ومعاها `output`، أو `ok: false` ومعاها `error` فيه `code` و`stage` و`retryable`.
+2. الأداة بتاخد المحادثة والحساب من `ToolScope`، ومفيش مدخل بيغيّرهم.
+3. الصلاحيات بيحددها كودنا حسب نوع المهمة. تشغيل "مسودة بس" مبياخدش `reply:send`.
+4. المحرك مفيهوش طريقة تقول "أنا معايا موافقة". الموافقة بتحصل من صندوق الوارد، وهو اللي بيبعت.
+5. الأسباب المحجوزة، زي "صاحب الصفحة قفلها"، بتترفض لو جت من أداة.
+
+| الخطورة | معناها | التسجيل |
+|---|---|---|
+| `low` | قراية أو تجهيز | بعد ما تخلص |
+| `medium` | بتغيّر صندوق الوارد أو بتنبه صاحب الصفحة | قبل وبعد |
+| `high` | الناس بره بتشوفها | قبل وبعد، ولو التسجيل فشل مبتتنفذش |
+
+الأدوات: `get_conversation`, `get_customer`, `search_brand_knowledge`, `read_post`, `generate_reply_draft`, `reply_to_facebook_comment`, `reply_to_instagram_comment`, `reply_to_private_message`, `request_approval`, `send_telegram_notification`, `mark_conversation_handled`, `escalate_conversation`.
+
+أول تلاتة مسجلين ومتجربين، بس مخطط الرد الحالي مش محتاجهم.
+
+عشان تشوف اللي اترفض أو فشل آخر يوم:
+
+```sql
+select created_at, tool, status, stage, error_code, error, ms
+from tool_executions
+where status in ('refused', 'failed') and created_at > now() - interval '1 day'
+order by created_at desc;
+```
+
+الصفوف بتتمسح بعد 30 يوم، ومفيهاش كلام الناس ولا نص الردود. نص أي رد اتبعت موجود في `outbound_actions`.
+
 ## الأخطاء
 
 - `AppError` وولاده: رسالتهم مكتوبة للمستخدم، وبتظهرله زي ما هي.
@@ -150,6 +188,13 @@ from agent_executions order by created_at desc limit 20;
 
 1. ضيف نوعها في `AgentTask`. المشروع مش هيتبني غير لما تضيف مخطط ليها في `PLANNERS`.
 2. ضيف الأدوات أو الأسئلة الناقصة.
+
+**أداة جديدة:**
+
+1. اكتبها بـ`defineTool` في `modules/tools/catalog/`: اسم، ووصف، ومدخلات (`z.strictObject`)، ومخرجات، وصلاحيات، وخطورة، والموافقة.
+2. ضيفها في `CATALOG`. مفيش حاجة تتغير في `runtime.ts` ولا `engine.ts`.
+3. لو محتاجة صلاحية جديدة، ضيفها في `Permission` وفي `permissions.ts`.
+4. خلي مخطط يطلبها.
 
 **موديل جديد:**
 

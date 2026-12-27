@@ -5,6 +5,7 @@ import { tidyExecutions } from "@/lib/agent-log";
 import { isCronAuthorized } from "@/lib/cron-auth";
 import { listAllWorkspaces } from "@/lib/db";
 import { purgeOldEvents } from "@/lib/event-log";
+import { tidyToolCalls } from "@/lib/tool-log";
 import { runWeeklyReportIfDue } from "@/modules/analytics/weekly-report";
 import { resumeWorkspaceEvents } from "@/modules/events/engine";
 
@@ -18,7 +19,7 @@ export const maxDuration = 300;
  * 1. finishes sends and private messages whose run was cut off (sends nothing);
  * 2. tries again the conversations that failed in the last 2 days;
  * 3. writes the weekly report when it is due (Saturday 10:00 Cairo by default).
- * Then it marks agent runs that were cut off, and drops event and run records older than 30 days.
+ * Then it marks agent runs and tool calls that were cut off, and drops event, run and tool records older than 30 days.
  */
 export async function GET(req: NextRequest) {
   if (!isCronAuthorized(req.headers.get("authorization"), scheduleConfig().cronSecret)) {
@@ -34,6 +35,7 @@ export async function GET(req: NextRequest) {
     out[ws.slug] = { events, recovered, retried, report };
   }
   await tidyExecutions().catch((err: Error) => console.error("[cron] agent runs not tidied:", err.message));
+  await tidyToolCalls().catch((err: Error) => console.error("[cron] tool calls not tidied:", err.message));
   await purgeOldEvents().catch((err: Error) => console.error("[cron] old events not removed:", err.message));
   console.log("[cron] daily", JSON.stringify(out));
   return NextResponse.json(out);

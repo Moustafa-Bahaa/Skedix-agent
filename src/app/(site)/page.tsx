@@ -1,3 +1,4 @@
+import { BusinessLine } from "@/app/BusinessInfo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
@@ -121,6 +122,7 @@ export default async function Home() {
 
       <footer className={s.foot}>
         <span>Skedix Agent</span>
+        <BusinessLine />
         <nav aria-label="روابط قانونية">
           <a href="/privacy">الخصوصية</a>
           <a href="/terms">الشروط</a>

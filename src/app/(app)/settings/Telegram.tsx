@@ -2,60 +2,68 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useText } from "@/i18n/client";
+import { common } from "@/i18n/text/common";
+import { settings } from "@/i18n/text/settings";
+import { Button } from "@/ui/Button";
+import { Card } from "@/ui/Card";
+import { Item, Items } from "@/ui/Items";
+import { Notice } from "@/ui/Notice";
+import { request } from "@/ui/request";
+import { Status, Tag } from "@/ui/Tag";
+import { useAct } from "@/ui/useAct";
+import s from "./settings.module.css";
 
 export default function Telegram({ ready, connected, canEdit }: { ready: boolean; connected: boolean; canEdit: boolean }) {
+  const t = useText(settings).telegram;
+  const c = useText(common);
   const router = useRouter();
-  const [busy, setBusy] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const { act, busy, err } = useAct();
+  const [link, setLink] = useState<string | null>(null);
 
   async function connect() {
-    setBusy(true);
-    setErr(null);
-    // Points the bot at this app first; safe to repeat.
-    await fetch("/api/telegram/setup", { method: "POST" }).catch(() => {});
-    const res = await fetch("/api/telegram/link", { method: "POST" });
-    const json = await res.json().catch(() => ({}));
-    setBusy(false);
-    if (!res.ok) return setErr(json.error ?? "حصل خطأ");
-    window.open(json.url, "_blank", "noopener");
-  }
-
-  async function stop() {
-    setBusy(true);
-    await fetch("/api/telegram/link", { method: "DELETE" });
-    setBusy(false);
-    router.refresh();
+    // Points the bot at this app first; safe to repeat, and the link says if it isn't ready.
+    await request("/api/telegram/setup").catch(() => undefined);
+    const r = await act<{ url: string }>("connect", "/api/telegram/link", null, { still: true });
+    if (r) setLink(r.url);
   }
 
   return (
-    <section className="section" aria-labelledby="tg-title">
-      <div className="row">
-        <div>
-          <h2 id="tg-title">تنبيهات تليجرام</h2>
-          <p className="muted">أول ما ييجي طلب شغل أو شكوى، هيوصلك تنبيه على تليجرام. مجاني.</p>
-        </div>
+    <>
+      <Card title={t.title} hint={t.hint} action={ready && <Status tone={connected ? "success" : "neutral"}>{connected ? t.on : t.off}</Status>}>
+        {!ready && <Notice tone="warning">{t.notReady}</Notice>}
+        {!canEdit && ready && <Notice>{c.onlyAdmins}</Notice>}
         {canEdit && ready && (
-          <div className="row spacer">
+          <div className={s.line}>
             {connected ? (
+              <Button tone="danger" busy={busy === "stop"} onClick={() => act("stop", "/api/telegram/link", null, { method: "DELETE", done: t.stopped })}>
+                {t.stop}
+              </Button>
+            ) : link ? (
               <>
-                <span className="tag question">متوصل</span>
-                <button className="btn small" disabled={busy} onClick={stop}>
-                  وقّف التنبيهات
-                </button>
+                <Notice>{t.steps}</Notice>
+                {/* A press on a link always opens; a window opened after waiting for the server is often blocked. */}
+                <a href={link} target="_blank" rel="noopener noreferrer">
+                  {t.open}
+                </a>
+                <Button size="sm" icon="refresh-cw" onClick={() => router.refresh()}>
+                  {t.refresh}
+                </Button>
               </>
             ) : (
-              <button className="btn" disabled={busy} onClick={connect}>
-                اربط تليجرام
-              </button>
+              <Button tone="primary" icon="send" busy={busy === "connect"} onClick={connect}>
+                {busy ? t.connecting : t.connect}
+              </Button>
             )}
           </div>
         )}
-      </div>
-      {!ready && <p className="muted">بوت تليجرام لسه متظبطش على السيرفر.</p>}
-      {connected === false && ready && canEdit && (
-        <p className="muted">هيفتحلك البوت، دوس Start، وبعدها حدّث الصفحة.</p>
-      )}
-      {err && <div className="notice bad">{err}</div>}
-    </section>
+        {err && <Notice tone="error">{err}</Notice>}
+      </Card>
+      <Card flush as="div">
+        <Items>
+          <Item title={t.email} more={t.emailHint} side={<Tag>{c.unavailable}</Tag>} />
+        </Items>
+      </Card>
+    </>
   );
 }

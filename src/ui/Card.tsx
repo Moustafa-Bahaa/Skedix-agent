@@ -1,9 +1,9 @@
 import { cx } from "./cx";
 import s from "./ui.module.css";
 
-export function Card({ title, hint, action, children, className, flush, as: As = "section" }: { title?: React.ReactNode; hint?: React.ReactNode; action?: React.ReactNode; children?: React.ReactNode; className?: string; /** The content reaches the edges: a list, a table. */ flush?: boolean; as?: "section" | "div" | "form" }) {
+export function Card({ title, hint, action, children, className, flush, as: As = "section", onSubmit }: { onSubmit?: React.FormEventHandler; title?: React.ReactNode; hint?: React.ReactNode; action?: React.ReactNode; children?: React.ReactNode; className?: string; /** The content reaches the edges: a list, a table. */ flush?: boolean; as?: "section" | "div" | "form" }) {
   return (
-    <As className={cx(s.card, flush && s.flush, className)}>
+    <As className={cx(s.card, flush && s.flush, className)} onSubmit={onSubmit}>
       {(title || action) && (
         <header className={s.cardHead}>
           <div>

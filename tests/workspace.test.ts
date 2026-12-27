@@ -181,9 +181,9 @@ describe("the next step", () => {
     expect(acts(input({ status: "replied" }, { hasDraft: true }))).toEqual([]);
   });
   it("a closed conversation needs no one", () => {
-    expect(escalation(input({ category: "complaint" }))).toContain("شكوى");
+    expect(escalation(input({ category: "complaint" }))).toBe("complaint");
     expect(escalation(input({ category: "complaint", status: "replied" }))).toBeNull();
-    expect(escalation(input({}, { classification: { isHostile: true } as Classification }))).toContain("متضايق");
+    expect(escalation(input({}, { classification: { isHostile: true } as Classification }))).toBe("hostile");
   });
 });
 

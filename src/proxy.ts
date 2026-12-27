@@ -36,7 +36,7 @@ function hasAuthCookie(req: NextRequest) {
 
 function deny(req: NextRequest) {
   if (req.nextUrl.pathname.startsWith("/api/")) {
-    return NextResponse.json({ error: "Sign in first" }, { status: 401 });
+    return NextResponse.json({ error: "Sign in first", code: "sign_in_required" }, { status: 401 });
   }
   const url = req.nextUrl.clone();
   url.pathname = "/login";

@@ -39,7 +39,7 @@ const AUTO_RECONCILE_MS = 60 * 60_000;
 export class SendConflictError extends ConflictError {}
 export class UnknownSendError extends SendConflictError {
   constructor() {
-    super("الاتصال بميتا اتقطع ومش عارفين الرد وصل ولا لأ. متبعتوش تاني، وافتح المحادثة وأكّد حصل إيه.");
+    super("الاتصال بميتا اتقطع ومش عارفين الرد وصل ولا لأ. متبعتوش تاني، وافتح المحادثة وأكّد حصل إيه.", "send_unknown");
   }
 }
 
@@ -73,7 +73,7 @@ async function insist<T>(fn: () => Promise<T>): Promise<T> {
 async function deliver(channel: ChannelRow, conv: ConversationRow, targetId: string, text: string) {
   if (conv.kind === "message") {
     if (!canReplyPrivately(conv.last_inbound_at)) {
-      throw new AppError(422, "مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.");
+      throw new AppError(422, "مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.", "reply_window_closed");
     }
     return platformOf(channel).sendPrivateMessage(channel, targetId, text);
   }
@@ -279,7 +279,7 @@ export type Resolution = "check" | "was_sent" | "not_sent";
 export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, how: Resolution, actor: string | null) {
   const a = await openAction(conv.id);
   if (!a) return { settled: true };
-  if (a.status !== "unknown") throw new SendConflictError("فيه رد بيتبعت دلوقتي، استنى دقايق وجرّب تاني");
+  if (a.status !== "unknown") throw new SendConflictError("فيه رد بيتبعت دلوقتي، استنى دقايق وجرّب تاني", "send_in_progress");
   if (how === "check") return { settled: await reconcile(ws, channel, a) };
   if (how === "was_sent") return { settled: await confirmSent(ws, channel, a, null, actor) };
   const moved = await moveAction(a.id, "unknown", { status: "failed", resolved_by: actor, error: "a person confirmed it was not posted" });

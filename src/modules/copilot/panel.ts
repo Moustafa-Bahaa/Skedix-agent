@@ -1,7 +1,7 @@
 import { brandOf } from "@/lib/brand";
 import { rawOfMessages } from "@/lib/event-log";
 import { latestApproval } from "@/modules/approvals/view";
-import { advise, escalation, type Advice } from "@/modules/conversations/advice";
+import { advise, escalation, type Advice, type Urgent } from "@/modules/conversations/advice";
 import type { Classification } from "@/modules/conversations/classification";
 import { searchKnowledge } from "@/modules/knowledge/retrieve";
 import { customerMemory } from "@/modules/memory/customer";
@@ -11,7 +11,7 @@ import type { ApprovalRow, ChannelRow, ConversationRow, DraftRow, MessageRow, Wo
 /** What the copilot shows beside a conversation. All of it is already known: no model, no platform call. */
 export interface Panel {
   classification: Classification | null;
-  escalation: string | null;
+  escalation: Urgent | null;
   advice: Advice[];
   approval: Pick<ApprovalRow, "status" | "reason" | "risk" | "risk_reasons" | "expires_at" | "error" | "error_code"> | null;
   sources: { id: string; kind: string; title: string; text: string | null; used: boolean }[];

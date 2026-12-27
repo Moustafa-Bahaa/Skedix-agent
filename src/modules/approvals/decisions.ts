@@ -34,7 +34,7 @@ export interface Person {
 }
 
 const now = () => new Date().toISOString();
-const forbidden = () => new AppError(403, "الإجراء ده محتاج موافقة صاحب المساحة أو أدمن");
+const forbidden = () => new AppError(403, "الإجراء ده محتاج موافقة صاحب المساحة أو أدمن", "approval_role_required");
 
 /** Ends what ran out of time or was cut off. Called before listing or deciding, and once a day. */
 export async function tidyApprovals(ws: WorkspaceRow) {
@@ -58,7 +58,7 @@ async function openRequest(ws: WorkspaceRow, id: string, by: Person): Promise<Ap
   return a;
 }
 
-const decided = (a: ApprovalRow) => new ConflictError(a.status === "expired" ? "الطلب ده انتهى وقته" : "الطلب ده اتقرر فيه خلاص");
+const decided = (a: ApprovalRow) => (a.status === "expired" ? new ConflictError("الطلب ده انتهى وقته", "approval_expired") : new ConflictError("الطلب ده اتقرر فيه خلاص", "approval_already_decided"));
 
 /**
  * Approves and carries out. `fingerprint` is the one the person was shown: if the action is
@@ -68,7 +68,7 @@ const decided = (a: ApprovalRow) => new ConflictError(a.status === "expired" ? "
 export async function approve(ws: WorkspaceRow, id: string, fingerprint: string, by: Person, registry: ToolRegistry = tools): Promise<ApprovalRow> {
   const a = await openRequest(ws, id, by);
   if (a.status !== "pending" && (a.status !== "approved" || a.execution_started_at)) throw decided(a);
-  if (a.fingerprint !== fingerprint) throw new ConflictError("الإجراء ده اتغير عن اللي شفته. حدّث الصفحة وراجعه تاني");
+  if (a.fingerprint !== fingerprint) throw new ConflictError("الإجراء ده اتغير عن اللي شفته. حدّث الصفحة وراجعه تاني", "approval_changed");
   if (a.status === "pending") {
     const moved = await moveApproval(ws.id, id, "pending", { status: "approved", decided_by: by.id, decided_at: now() }, { fresh: true });
     if (!moved) throw decided((await findApproval(ws.id, id)) ?? a);
@@ -179,7 +179,7 @@ export async function decideInInbox(place: Place, draft: DraftRow, text: string,
   }
   if (open && !mayDecide(ws, by.role, open.risk)) throw forbidden();
   // A "no" ends the request first and the draft a moment later: in between, the draft still looks open.
-  if (!open && text === draft.text && (await wasRejected(draft.id))) throw new ConflictError("المسودة دي اتعاملت خلاص");
+  if (!open && text === draft.text && (await wasRejected(draft.id))) throw new ConflictError("المسودة دي اتعاملت خلاص", "draft_already_handled");
 
   let row: ApprovalRow | null;
   if (open && open.fingerprint === fingerprintOf(place, tool, input) && Date.parse(open.expires_at) > Date.now()) {
@@ -192,7 +192,7 @@ export async function decideInInbox(place: Place, draft: DraftRow, text: string,
     }
     row = await insertApproval({ ...approvalRow(place, { tool, input, content: text, reason: "sent by a person from the inbox", risk, permissions: ["reply:send"], draftId: draft.id }), ...mine });
   }
-  if (!row) throw new ConflictError("الرد ده حد تاني بيتعامل معاه دلوقتي");
+  if (!row) throw new ConflictError("الرد ده حد تاني بيتعامل معاه دلوقتي", "send_in_progress");
   const mineRow = row;
   await audit(ws, "approval_approved", mineRow, by.id);
 

@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export async function POST() {
   try {
     const { ws } = await requireApi({ admin: true });
-    if (!telegramReady()) return NextResponse.json({ error: "بوت تليجرام لسه متظبطش" }, { status: 400 });
+    if (!telegramReady()) return NextResponse.json({ error: "بوت تليجرام لسه متظبطش", code: "telegram_not_ready" }, { status: 400 });
     const code = randomCode(12);
     await updateWorkspace(ws.id, { telegram_link_code: code });
     return NextResponse.json({ url: telegramConnectLink(code) });

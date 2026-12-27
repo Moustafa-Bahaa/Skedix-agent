@@ -29,7 +29,7 @@ export async function assist(ws: WorkspaceRow, conversationId: string, actor: st
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
   if (!conv || !channel) throw new NotFoundError();
   const msg = await lastInboundMessage(conv.id);
-  if (!msg) throw new AppError(400, "مفيش رسالة نساعدك فيها");
+  if (!msg) throw new AppError(400, "مفيش رسالة نساعدك فيها", "nothing_to_answer");
   const brand = brandOf(ws);
   const [history, knowledge, rules, customer, notes] = await Promise.all([
     conversationMemory(conv, msg),

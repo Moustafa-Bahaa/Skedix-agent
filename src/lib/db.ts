@@ -146,7 +146,7 @@ export async function upsertChannel(c: Omit<ChannelRow, "id" | "created_at" | "s
     await db().from("channels").select("*").eq("platform", c.platform).eq("external_id", c.external_id).maybeSingle(),
   ) as ChannelRow | null;
   if (existing && existing.workspace_id !== c.workspace_id && existing.status === "active") {
-    throw new ConflictError(`${c.name} متربطة بالفعل في مساحة عمل تانية`);
+    throw new ConflictError(`${c.name} متربطة بالفعل في مساحة عمل تانية`, "channel_elsewhere", { name: c.name });
   }
   if (existing) {
     check(

@@ -42,7 +42,7 @@ export async function POST(req: NextRequest) {
   try {
     const { ws } = await requireApi({ admin: true });
     const parsed = Body.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Bad request" }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Bad request", code: "invalid_request" }, { status: 400 });
     const b = parsed.data;
     const clean = (xs?: string[]) => xs?.map((x) => x.trim()).filter(Boolean);
     const brand = b.brand

@@ -49,10 +49,10 @@ export async function requirePage(): Promise<Ctx> {
 /** For API routes: 401 without a session, 403 without a workspace or the needed role. */
 export async function requireApi(opts: { admin?: boolean } = {}): Promise<Ctx> {
   const user = await currentUser();
-  if (!user) throw new AppError(401, "Sign in first");
+  if (!user) throw new AppError(401, "Sign in first", "sign_in_required");
   const ctx = await resolve(user);
-  if (!ctx) throw new AppError(403, "No workspace");
-  if (opts.admin && ctx.role === "member") throw new AppError(403, "Only the owner or an admin can do this");
+  if (!ctx) throw new AppError(403, "No workspace", "no_workspace");
+  if (opts.admin && ctx.role === "member") throw new AppError(403, "Only the owner or an admin can do this", "admin_required");
   traceWorkspace(ctx.ws.id);
   return ctx;
 }
@@ -65,8 +65,8 @@ export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T
   throw new AppError(400, `${i.path.join(".") || "body"}: ${i.message}`);
 }
 
-/** Turns thrown errors into JSON responses with the right status. */
+/** Turns thrown errors into JSON: `error` in words, `code` that never changes (shared/errors.ts), and what the words name. */
 export function apiError(err: unknown) {
-  const { status, message } = publicError(err, "api");
-  return NextResponse.json({ error: message }, { status });
+  const { status, message, code, params } = publicError(err, "api");
+  return NextResponse.json({ error: message, code, ...(params ? { params } : {}) }, { status });
 }

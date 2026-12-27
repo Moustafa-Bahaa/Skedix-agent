@@ -56,7 +56,7 @@ function appSecretProof(token: string) {
 }
 
 export function channelToken(ch: Pick<ChannelRow, "access_token" | "name">): string {
-  if (!ch.access_token) throw new PlatformError(`${ch.name} محتاجة تتربط تاني من الإعدادات`, { permission: true });
+  if (!ch.access_token) throw new PlatformError(`${ch.name} محتاجة تتربط تاني من الإعدادات`, { permission: true }, { name: ch.name });
   return decryptSecret(ch.access_token, tokenEncryptionKey());
 }
 

@@ -21,7 +21,7 @@ export const POST = traced("import", async (req: NextRequest) => {
   try {
     const { ws } = await requireApi({ admin: true });
     const parsed = Body.safeParse((await req.json().catch(() => ({}))) ?? {});
-    if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: "Bad request", code: "invalid_request" }, { status: 400 });
     const { posts } = parsed.data;
     await limitRate("import", ws.id);
     const deadline = Date.now() + 45_000;

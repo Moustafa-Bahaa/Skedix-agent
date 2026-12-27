@@ -127,7 +127,7 @@ describe("errors", () => {
   });
 
   it("publicError shows app errors as they are", () => {
-    expect(publicError(new AppError(409, "اتبعت قبل كده"), "x")).toEqual({ status: 409, message: "اتبعت قبل كده" });
+    expect(publicError(new AppError(409, "اتبعت قبل كده"), "x")).toEqual({ status: 409, message: "اتبعت قبل كده", code: "conflict", params: undefined });
     expect(publicError(new Error("secret host db.internal"), "x").message).not.toContain("secret");
     expect(publicError("text", "x").status).toBe(500);
   });

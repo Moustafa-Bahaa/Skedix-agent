@@ -51,7 +51,7 @@ describe("everything else needs a session", () => {
     it(`${path} answers 401 JSON without a session`, async () => {
       const res = await proxy(req(path));
       expect(res.status).toBe(401);
-      expect(await res.json()).toEqual({ error: "Sign in first" });
+      expect(await res.json()).toEqual({ error: "Sign in first", code: "sign_in_required" });
     });
   }
 });

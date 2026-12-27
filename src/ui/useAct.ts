@@ -2,7 +2,9 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useRef, useState } from "react";
-import { request } from "./request";
+import { useLocale } from "@/i18n/client";
+import { errorText } from "@/i18n/text/errors";
+import { request, RequestError } from "./request";
 import { useToast } from "./Toast";
 
 export interface ActOptions {
@@ -22,6 +24,7 @@ export interface ActOptions {
 export function useAct() {
   const router = useRouter();
   const say = useToast();
+  const locale = useLocale();
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const working = useRef(false);
@@ -38,7 +41,7 @@ export function useAct() {
         if (o.done) say("success", o.done);
         return out;
       } catch (e) {
-        const why = (e as Error).message;
+        const why = errorText(locale, e instanceof RequestError ? e : { code: "internal" });
         if (o.toastError) say("error", why);
         else setErr(why);
         return null;
@@ -48,7 +51,7 @@ export function useAct() {
         if (!o.still) router.refresh(); // after a failure too: someone else may have changed it
       }
     },
-    [router, say],
+    [router, say, locale],
   );
   return { act, busy, err, setErr };
 }

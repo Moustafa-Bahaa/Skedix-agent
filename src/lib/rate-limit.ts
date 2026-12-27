@@ -31,7 +31,7 @@ export async function limitRate(what: keyof typeof LIMITS, who: string): Promise
   }
   if (hits <= max) return;
   log.warn("[limit] reached", { what, hits });
-  throw new AppError(429, "طلبات كتير في وقت قصير. استنى شوية وجرّب تاني.");
+  throw new AppError(429, "طلبات كتير في وقت قصير. استنى شوية وجرّب تاني.", "rate_limited");
 }
 
 /** Someone who isn't signed in, by address. Only a one-way code of it is kept. The host puts the real address first. */

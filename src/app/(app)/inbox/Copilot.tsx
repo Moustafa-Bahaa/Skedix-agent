@@ -8,6 +8,8 @@ import type { Act } from "@/modules/conversations/advice";
 import type { Sentiment } from "@/modules/conversations/classification";
 import { explain } from "@/modules/policy/explain";
 import { dateTime, num, percent } from "../format";
+import { useText } from "@/i18n/client";
+import { advice as adviceWords$ } from "@/i18n/text/advice";
 import { RiskTag } from "../ui";
 import { CATEGORY, timeAgo } from "./labels";
 import type { ThreadProps } from "./Thread";
@@ -40,6 +42,7 @@ const STEP: Record<Act, { label: string; body?: object; href?: string }> = {
 };
 
 export default function Copilot({ panel, conv, me, busy, act, onUse, onClose }: CopilotProps) {
+  const adviceWords = useText(adviceWords$);
   const [help, setHelp] = useState<AssistResult | null>(null);
   const [failed, setFailed] = useState(false);
   const { classification: c, approval, customer } = panel;
@@ -68,7 +71,7 @@ export default function Copilot({ panel, conv, me, busy, act, onUse, onClose }: 
       <div className="body">
         {panel.escalation && (
           <p className="notice warn" role="note">
-            {panel.escalation}
+            {adviceWords.urgent[panel.escalation]}
           </p>
         )}
 
@@ -78,7 +81,7 @@ export default function Copilot({ panel, conv, me, busy, act, onUse, onClose }: 
             <ul className="steps">
               {panel.advice.map((a) => (
                 <li key={a.act}>
-                  <span>{a.why}</span>
+                  <span>{adviceWords.why[a.why]}</span>
                   {STEP[a.act].href ? (
                     <Link className="btn small" href={STEP[a.act].href!}>
                       {STEP[a.act].label}

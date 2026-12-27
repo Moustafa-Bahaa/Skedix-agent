@@ -18,10 +18,10 @@ async function own(ws: WorkspaceRow, id: string): Promise<ConversationRow> {
 /** Gives it to a member of this workspace, or to nobody. */
 export async function assign(ws: WorkspaceRow, conversationId: string, to: string | null, actor: string) {
   const conv = await own(ws, conversationId);
-  if (to && (!isUuid(to) || !(await memberRole(ws.id, to)))) throw new AppError(400, "الشخص ده مش في الفريق");
+  if (to && (!isUuid(to) || !(await memberRole(ws.id, to)))) throw new AppError(400, "الشخص ده مش في الفريق", "assignee_not_member");
   if ((conv.assigned_to ?? null) === to) return;
   await setAssignee(ws.id, conv.id, to).catch((err) => {
-    throw missing(err) ? new AppError(503, "التوزيع على الفريق لسه مش جاهز على السيرفر") : err;
+    throw missing(err) ? new AppError(503, "التوزيع على الفريق لسه مش جاهز على السيرفر", "assignment_unavailable") : err;
   });
   await logAction(ws, "assigned", conv.id, { actor, from: conv.assigned_to ?? null, to }).catch((e) => log.error("[audit]", e));
 }

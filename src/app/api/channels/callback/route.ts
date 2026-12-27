@@ -28,14 +28,14 @@ export const GET = traced("connect", async (req: NextRequest) => {
     const { ws } = await requireApi({ admin: true });
     const p = req.nextUrl.searchParams;
     const [state, wsId] = (req.cookies.get(OAUTH_COOKIE)?.value ?? "").split(".");
-    if (!state || state !== p.get("state") || wsId !== ws.id) return back({ error: "انتهت مهلة الربط، جرب تاني" });
-    if (p.get("error")) return back({ error: "الربط اتلغى من فيسبوك" });
+    if (!state || state !== p.get("state") || wsId !== ws.id) return back({ error: "انتهت مهلة الربط، جرب تاني", code: "connect_expired" });
+    if (p.get("error")) return back({ error: "الربط اتلغى من فيسبوك", code: "connect_cancelled" });
     const code = p.get("code");
-    if (!code) return back({ error: "فيسبوك مرجعش كود الربط" });
+    if (!code) return back({ error: "فيسبوك مرجعش كود الربط", code: "connect_no_code" });
 
     const userToken = await exchangeCode(code, `${req.nextUrl.origin}/api/channels/callback`);
     const pages = await listManagedPages(userToken);
-    if (!pages.length) return back({ error: "مفيش صفحات اختارتها، أو الصلاحيات ناقصة" });
+    if (!pages.length) return back({ error: "مفيش صفحات اختارتها، أو الصلاحيات ناقصة", code: "connect_no_pages" });
 
     const key = tokenEncryptionKey();
     let connected = 0;
@@ -70,8 +70,9 @@ export const GET = traced("connect", async (req: NextRequest) => {
         problems.push(`${page.name}: ${publicError(err, "connect").message}`);
       }
     }
-    return back(problems.length ? { connected: String(connected), error: problems.join(" | ").slice(0, 400) } : { connected: String(connected) });
+    return back(problems.length ? { connected: String(connected), error: problems.join(" | ").slice(0, 400), code: "connect_partial" } : { connected: String(connected) });
   } catch (err) {
-    return back({ error: publicError(err, "connect").message.slice(0, 300) });
+    const { message, code } = publicError(err, "connect");
+    return back({ error: message.slice(0, 300), code });
   }
 });

@@ -23,7 +23,7 @@ async function ownConversation(ws: WorkspaceRow, id: string): Promise<Conversati
 /** The comment was deleted (or hidden) on the platform, so it can't be answered any more. */
 export class CommentGoneError extends AppError {
   constructor() {
-    super(410, "الكومنت ده اتمسح من على المنصة، فاتقفل هنا");
+    super(410, "الكومنت ده اتمسح من على المنصة، فاتقفل هنا", "comment_gone");
   }
 }
 
@@ -34,10 +34,10 @@ export class CommentGoneError extends AppError {
 export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, text: string, draftId?: string, actor: string | null = null, role: Role = "member") {
   const conv = await ownConversation(ws, conversationId);
   const body = text.trim();
-  if (!body) throw new AppError(400, "الرد فاضي");
+  if (!body) throw new AppError(400, "الرد فاضي", "reply_empty");
   const channel = await getChannel(conv.channel_id);
   const draft = draftId ? await getDraft(draftId) : null;
-  if (draft && (draft.conversation_id !== conv.id || draft.status !== "pending")) throw new ConflictError("المسودة دي اتعاملت خلاص");
+  if (draft && (draft.conversation_id !== conv.id || draft.status !== "pending")) throw new ConflictError("المسودة دي اتعاملت خلاص", "draft_already_handled");
 
   const target = await lastInboundMessage(conv.id);
   const ended = draft ? await decideInInbox({ ws, channel, conv, msg: target }, draft, body, { id: actor, role }) : async () => {};
@@ -50,9 +50,9 @@ export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, t
   if (out.status === "sent") return { ok: true as const, id: out.id };
   if (out.status === "gone") throw new CommentGoneError();
   if (out.status === "unknown") throw new UnknownSendError();
-  if (out.status === "superseded") throw new SendConflictError("المسودة دي اتغيرت أو اتقفلت. حدّث الصفحة وشوف آخر نسخة.");
-  if (out.status === "already_sent") throw new SendConflictError("الرد ده اتبعت قبل كده");
-  throw new SendConflictError("فيه رد تاني في المحادثة دي بيتبعت أو لسه مش متأكدين منه. افتحها وشوف حصل إيه.");
+  if (out.status === "superseded") throw new SendConflictError("المسودة دي اتغيرت أو اتقفلت. حدّث الصفحة وشوف آخر نسخة.", "draft_changed");
+  if (out.status === "already_sent") throw new SendConflictError("الرد ده اتبعت قبل كده", "already_sent");
+  throw new SendConflictError("فيه رد تاني في المحادثة دي بيتبعت أو لسه مش متأكدين منه. افتحها وشوف حصل إيه.", "send_in_progress");
 }
 
 /** The owner settles a reply whose outcome is unknown (see outbound.ts). */
@@ -88,7 +88,7 @@ export async function markSpam(ws: WorkspaceRow, conversationId: string) {
 /** Hides a spam comment on the platform and drops it from the inbox. */
 export async function hideSpam(ws: WorkspaceRow, conversationId: string, actor: string | null = null) {
   const conv = await ownConversation(ws, conversationId);
-  if (conv.kind !== "comment") throw new AppError(400, "الكومنتات بس هي اللي ينفع تتخفي");
+  if (conv.kind !== "comment") throw new AppError(400, "الكومنتات بس هي اللي ينفع تتخفي", "comments_only");
   await hideComment({ ws, channel: await getChannel(conv.channel_id), conv, target: await lastInboundMessage(conv.id), actor });
 }
 
@@ -96,7 +96,7 @@ export async function hideSpam(ws: WorkspaceRow, conversationId: string, actor: 
 export async function redraft(ws: WorkspaceRow, conversationId: string) {
   const conv = await ownConversation(ws, conversationId);
   const msg = await lastInboundMessage(conv.id);
-  if (!msg) throw new AppError(400, "مفيش رسالة نرد عليها");
+  if (!msg) throw new AppError(400, "مفيش رسالة نرد عليها", "nothing_to_answer");
   const channel = await getChannel(conv.channel_id);
   return processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg, { draftOnly: true });
 }

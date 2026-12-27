@@ -17,7 +17,7 @@ export const POST = traced("plan", async (req: NextRequest) => {
   try {
     const { ws } = await requireApi();
     const parsed = Body.safeParse(await req.json().catch(() => ({})));
-    if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: "Bad request", code: "invalid_request" }, { status: 400 });
     await limitRate("plan", ws.id);
     const posts = await getRecentPosts(await listChannels(ws.id), 30);
     const { data, model } = await draftWeeklyPlan(brandOf(ws), posts, parsed.data.ideas);

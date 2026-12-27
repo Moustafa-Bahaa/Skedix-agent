@@ -1,3 +1,4 @@
+import { errorText } from "../src/i18n/text/errors";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cx } from "../src/ui/cx";
 import { request, RequestError } from "../src/ui/request";
@@ -22,13 +23,19 @@ describe("calls from the browser to our API", () => {
     answer(409, '{"error":"حد سبقك","code":"conflict"}');
     expect(await failure(request("/api/x", {}))).toMatchObject({ message: "حد سبقك", status: 409, code: "conflict" });
   });
+  it("are explained in the person's language, with what they name", async () => {
+    answer(422, '{"error":"وصلت لأقصى عدد (200)","code":"knowledge_limit","params":{"max":200}}');
+    const e = await failure(request("/api/x", {}));
+    expect([errorText("en", e!), errorText("ar", e!)]).toEqual([expect.stringMatching(/maximum \(200\)/), expect.stringMatching(/أقصى عدد \(200\)/)]);
+    expect(errorText("en", { code: "brand_new", message: "As the server said" })).toBe("As the server said");
+  });
   it("still say something when the answer isn't JSON, or never comes", async () => {
     answer(502, "<html>");
-    expect((await failure(request("/api/x", {})))?.message).toBeTruthy();
+    expect(errorText("en", (await failure(request("/api/x", {})))!)).toMatch(/our side/);
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
     const e = await failure(request("/api/x", {}));
     expect(e).toMatchObject({ status: 0, code: "network" });
-    expect(e?.message).not.toContain("fetch");
+    expect(errorText("ar", e!)).toMatch(/الإنترنت/);
   });
 });
 

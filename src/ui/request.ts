@@ -1,10 +1,14 @@
-/** Our API said no, or never answered. `message` is written for the person; `code` never changes. */
+/**
+ * Our API said no, or never answered. `code` never changes (shared/errors.ts), so the screens word it
+ * themselves in the person's language (errorText); `message` is the server's own sentence.
+ */
 export class RequestError extends Error {
   constructor(
     message: string,
     /** 0: no answer at all. */
     readonly status: number,
     readonly code: string | null = null,
+    readonly params: Record<string, string | number> | null = null,
   ) {
     super(message);
   }
@@ -17,9 +21,9 @@ export async function request<T = unknown>(url: string, body?: unknown, method: 
   try {
     res = await fetch(url, { method, ...(sends ? { headers: { "content-type": "application/json" }, body: JSON.stringify(body) } : {}) });
   } catch {
-    throw new RequestError("مفيش اتصال بالإنترنت، أو الموقع مش بيرد. جرّب تاني.", 0, "network");
+    throw new RequestError("", 0, "network");
   }
-  const json = (await res.json().catch(() => ({}))) as { error?: string; code?: string };
-  if (!res.ok) throw new RequestError(json.error ?? "حصلت مشكلة، جرّب تاني", res.status, json.code ?? null);
+  const json = (await res.json().catch(() => ({}))) as { error?: string; code?: string; params?: Record<string, string | number> };
+  if (!res.ok) throw new RequestError(json.error ?? "", res.status, json.code ?? (json.error ? null : "internal"), json.params ?? null);
   return json as T;
 }

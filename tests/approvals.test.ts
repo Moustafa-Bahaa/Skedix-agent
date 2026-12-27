@@ -5,6 +5,7 @@ import { minutesAgo, newWorld, world } from "./helpers/world";
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
 import { processConversation } from "../src/lib/agent";
+import { moveApproval } from "../src/lib/approval-store";
 import { insertDraft } from "../src/lib/drafts";
 import { recoverSends } from "../src/lib/outbound";
 import { decide } from "../src/lib/policy";
@@ -329,6 +330,13 @@ describe("once", () => {
     expect(world.sent).toHaveLength(0);
   });
 
+  it("a request only moves from the state it is in", async () => {
+    const { ws, a } = await asked();
+    await reject(ws, a.id, null, me);
+    for (const from of ["pending", "approved"] as const) expect(await moveApproval(ws.id, a.id, from, { status: "approved" }, { fresh: true })).toBeNull();
+    expect((await rows())[0].status).toBe("rejected");
+  });
+
   it("a call that lost the race doesn't touch the one being carried out", async () => {
     const { ws, a } = await asked();
     await world.patch("approval_requests", a.id, { status: "approved", decided_by: ME, execution_started_at: new Date().toISOString() });
@@ -350,6 +358,17 @@ describe("who", () => {
     expect(await approve(ws, a.id, a.fingerprint, { ...she, role: "admin" })).toMatchObject({ status: "executed", decided_by: HER });
   });
 
+  it("neither softer words nor riskier ones get a member past the limit", async () => {
+    const policy = { approvers: { low: "member", medium: "member", high: "admin" } };
+    const { ws, a, conv: c } = await asked({ policy });
+    expect(a.risk).toBe("medium");
+    const send = (text: string) => sendOwnerReply(ws, c.id, text, a.draft_id!, HER, "member");
+    await expect(send("السعر 500 جنيه")).rejects.toMatchObject({ status: 403 }); // the new words are high risk
+    await world.patch("approval_requests", a.id, { risk: "high" }); // for a reason the words alone don't show
+    await expect(send("تمام")).rejects.toMatchObject({ status: 403 });
+    expect([world.sent.length, (await rows()).length]).toEqual([0, 1]);
+  });
+
   it("is checked again when it is carried out: someone who left can't have approved", async () => {
     const { ws, a } = await asked();
     expect(await approve(ws, a.id, a.fingerprint, { id: HER, role: "owner" })).toMatchObject({ status: "execution_failed", error: "whoever approved it may no longer do that" });
@@ -361,7 +380,8 @@ describe("who", () => {
     const other = (await world.insert("workspaces", { slug: "other", name: "O", brand: {}, auto_reply_enabled: true })) as unknown as WorkspaceRow;
     expect(await listApprovals(other, null)).toEqual([]);
     for (const p of [() => approve(other, a.id, a.fingerprint, me), () => reject(other, a.id, null, me), () => cancel(other, a.id, null, me), () => approve(other, "x", a.fingerprint, me)]) await expect(p()).rejects.toMatchObject({ status: 404 });
-    await tidyApprovals(other);
+    await world.patch("approval_requests", a.id, { expires_at: minutesAgo(1) });
+    expect(await tidyApprovals(other)).toEqual({ expired: 0, interrupted: 0 });
     expect((await rows())[0].status).toBe("pending");
   });
 });

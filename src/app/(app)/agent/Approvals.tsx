@@ -7,7 +7,7 @@ import { explain } from "@/modules/policy/explain";
 import type { ApprovalRow } from "@/shared/types";
 import { dateTime } from "../format";
 import { Empty, RiskTag } from "../ui";
-import { useAct } from "../useAct";
+import { useAct } from "@/ui/useAct";
 import { APPROVAL, toolLabel } from "./labels";
 
 const WHERE = { facebook: "فيسبوك", instagram: "إنستجرام" };

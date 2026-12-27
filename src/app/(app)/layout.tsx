@@ -1,6 +1,7 @@
 import { requirePage } from "@/lib/auth";
 import { countWaiting } from "@/lib/db";
 import { pendingApprovals } from "@/modules/approvals/view";
+import { ToastProvider } from "@/ui/Toast";
 import SideNav, { TabBar } from "./SideNav";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
 
@@ -12,7 +13,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const badges = { waiting: waiting.all, approvals };
 
   return (
-    <div className="app">
+    <ToastProvider closeLabel="اقفل">
+      <div className="app">
       <aside className="side" aria-label="القائمة الجانبية">
         <div className="brand-mark">
           <div className="logo" aria-hidden="true">
@@ -45,5 +47,6 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       {children}
       <TabBar {...badges} />
     </div>
+    </ToastProvider>
   );
 }

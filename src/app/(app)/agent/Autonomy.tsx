@@ -4,7 +4,7 @@ import { useState } from "react";
 import type { CommentCategory } from "@/modules/conversations/rules";
 import { CATEGORY_LABEL } from "@/modules/conversations/rules";
 import type { Autonomy as Level, CustomRule, OPTIONAL_RULES, PolicySettings } from "@/modules/policy/settings";
-import { useAct } from "../useAct";
+import { useAct } from "@/ui/useAct";
 
 type Optional = (typeof OPTIONAL_RULES)[number];
 
@@ -45,7 +45,7 @@ export default function Autonomy({ level: saved, settings: stored, canEdit }: { 
   };
 
   async function save() {
-    if (!(await act("save", "/api/policy", { autonomy: level, settings: s }, "PUT"))) return;
+    if (!(await act("save", "/api/policy", { autonomy: level, settings: s }, { method: "PUT" }))) return;
     setBase({ level, s });
     setDone(true);
   }

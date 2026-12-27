@@ -8,7 +8,7 @@ import { BRAND } from "../src/ui/brand";
 const read = (f: string) => readFileSync(path.join(process.cwd(), "src", f), "utf8");
 const plain = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
 const tokens = new Map([...plain(read("ui/tokens.css")).split("@media")[0].split(":root:lang")[0].matchAll(/(--[\w-]+):\s*([^;]+);/g)].map((m) => [m[1], m[2].trim()]));
-const sheets = ["app/globals.css", "app/(site)/home/home.module.css"];
+const sheets = ["app/globals.css", "app/(site)/home/home.module.css", "ui/ui.module.css"];
 
 /** A colour by its token, through any token it points to. */
 function color(name: string): string {
@@ -52,7 +52,7 @@ describe("contrast (WCAG 2.2 AA)", () => {
     const css = sheets.map((f) => plain(read(f))).join("\n");
     const fields = [...css.matchAll(/([^{}]*(?:\.input|\.search|\.field input)[^{}]*)\{([^}]*)\}/g)].filter((m) => /border(?:-color)?:/.test(m[2]) && !/disabled/.test(m[1]) && !/border: 0/.test(m[2]));
     expect(fields.length).toBeGreaterThan(4);
-    for (const [, name, body] of fields) expect(body, name.trim()).toMatch(/--color-(?:control|primary|text-muted)\)/);
+    for (const [, name, body] of fields) expect(body, name.trim()).toMatch(/--color-(?:control|primary|text-muted|error)\)/);
   });
 });
 

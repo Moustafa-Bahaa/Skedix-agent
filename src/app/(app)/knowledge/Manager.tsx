@@ -5,7 +5,7 @@ import type { listDocuments, listKnowledge } from "@/modules/knowledge/manage";
 import type { DocumentRow, MemoryRow } from "@/shared/types";
 import { day } from "../format";
 import { Empty } from "../ui";
-import { useAct } from "../useAct";
+import { useAct } from "@/ui/useAct";
 
 type Item = Awaited<ReturnType<typeof listKnowledge>>[number];
 type Doc = Awaited<ReturnType<typeof listDocuments>>[number];
@@ -69,11 +69,11 @@ export function Items({ items, rules, canEdit }: { items: Item[]; rules: boolean
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!f) return;
-    const r = f.id ? await act("save", `/api/knowledge/${f.id}`, { version: f.version, item: toInput(f) }, "PUT") : await act("save", "/api/knowledge", toInput(f));
+    const r = f.id ? await act("save", `/api/knowledge/${f.id}`, { version: f.version, item: toInput(f) }, { method: "PUT" }) : await act("save", "/api/knowledge", toInput(f));
     if (r) setF(null);
   }
   async function remove(k: Item) {
-    if (window.confirm(`تمسح «${k.title}»؟`)) await act(k.id, `/api/knowledge/${k.id}`, null, "DELETE");
+    if (window.confirm(`تمسح «${k.title}»؟`)) await act(k.id, `/api/knowledge/${k.id}`, null, { method: "DELETE" });
   }
 
   return (
@@ -231,7 +231,7 @@ export function Documents({ documents, canEdit }: { documents: Doc[]; canEdit: b
     e.preventDefault();
     if (!f) return;
     const document = { title: f.title, content: f.content, sourceRef: f.source, validFrom: f.from, validUntil: f.until };
-    const r = f.id ? await act("save", `/api/knowledge/documents/${f.id}`, { version: f.version, document }, "PUT") : await act("save", "/api/knowledge/documents", document);
+    const r = f.id ? await act("save", `/api/knowledge/documents/${f.id}`, { version: f.version, document }, { method: "PUT" }) : await act("save", "/api/knowledge/documents", document);
     if (r) setF(null);
   }
 
@@ -279,7 +279,7 @@ export function Documents({ documents, canEdit }: { documents: Doc[]; canEdit: b
                   {canEdit ? "افتح وعدّل" : "افتح"}
                 </button>
                 {canEdit && (
-                  <button type="button" className="btn small quiet danger" disabled={busy !== null} onClick={() => window.confirm(`تمسح «${d.title}»؟`) && act(d.id, `/api/knowledge/documents/${d.id}`, null, "DELETE")}>
+                  <button type="button" className="btn small quiet danger" disabled={busy !== null} onClick={() => window.confirm(`تمسح «${d.title}»؟`) && act(d.id, `/api/knowledge/documents/${d.id}`, null, { method: "DELETE" })}>
                     امسح
                   </button>
                 )}
@@ -330,7 +330,7 @@ export function Notes({ notes, canEdit }: { notes: MemoryRow[]; canEdit: boolean
               <span>{n.text}</span>
               {n.expires_at && <span className="muted">لحد {day(n.expires_at)}</span>}
               {canEdit && (
-                <button type="button" className="btn small quiet danger spacer" disabled={busy !== null} onClick={() => act(n.id, `/api/memory/${n.id}`, null, "DELETE")}>
+                <button type="button" className="btn small quiet danger spacer" disabled={busy !== null} onClick={() => act(n.id, `/api/memory/${n.id}`, null, { method: "DELETE" })}>
                   امسح
                 </button>
               )}

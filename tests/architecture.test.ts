@@ -165,7 +165,7 @@ describe("dependency boundaries", () => {
   });
 
   it("requests to other services have a time limit and a line in the log", () => {
-    expect(files.filter((f) => /\bfetch\(/.test(text.get(f)!) && !inside(f, "app"))).toEqual(["lib/external.ts"]);
+    expect(files.filter((f) => /\bfetch\(/.test(text.get(f)!) && !inside(f, "app"))).toEqual(["lib/external.ts", "ui/request.ts"]); // ui/request.ts: the browser, to our own API
   });
 
   it("whoever costs money is counted: every route that asks the model has a limit", () => {
@@ -219,9 +219,13 @@ describe("dependency boundaries", () => {
 
   it("browser code takes nothing but types, pure rules and public values from the server side", () => {
     const client = files.filter((f) => /^["']use client["']/.test(text.get(f)!.trimStart()));
-    const allowed = ["app", "modules/conversations/rules.ts", "modules/policy/explain.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
+    const allowed = ["app", "ui", "modules/conversations/rules.ts", "modules/policy/explain.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
     expect(client.length).toBeGreaterThan(10);
     expect(broken((i) => client.includes(i.from) && !i.typeOnly && text.has(i.to) && !inside(i.to, ...allowed))).toEqual([]);
+  });
+
+  it("the shared parts of the interface know nothing about the product", () => {
+    expect(broken((i) => inside(i.from, "ui") && text.has(i.to) && !inside(i.to, "ui"))).toEqual([]);
   });
 
   it("there are no import cycles", () => {

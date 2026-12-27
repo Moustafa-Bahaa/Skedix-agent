@@ -179,7 +179,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
                 title={t.hint}
               >
                 <span>{t.label}</span>
-                <span className="n">{counts[t.id].toLocaleString("ar-EG")}</span>
+                <span className="n">{counts[t.id].toLocaleString("ar-EG-u-nu-latn")}</span>
               </Link>
             ))}
           </nav>

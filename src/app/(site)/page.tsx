@@ -80,7 +80,7 @@ export default async function Home() {
             {STEPS.map((x, i) => (
               <li key={x.t}>
                 <span className={s.stepNo} aria-hidden="true">
-                  {(i + 1).toLocaleString("ar-EG")}
+                  {(i + 1).toLocaleString("ar-EG-u-nu-latn")}
                 </span>
                 <h3>{x.t}</h3>
                 <p>{x.d}</p>

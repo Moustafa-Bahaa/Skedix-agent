@@ -43,8 +43,8 @@ describe("dependency boundaries", () => {
     expect(broken((i) => inside(i.from, "shared") && text.has(i.to) && !inside(i.to, "shared"))).toEqual([]);
   });
 
-  it("the conversation rules stay pure: only shared/ and each other, and zod", () => {
-    expect(broken((i) => inside(i.from, "modules/conversations") && !inside(i.to, "shared", "modules/conversations") && i.to !== "zod")).toEqual([]);
+  it("the conversation rules stay pure: only shared/, the names of things, each other, and zod", () => {
+    expect(broken((i) => inside(i.from, "modules/conversations") && !inside(i.to, "shared", "modules/conversations", "i18n/text/common.ts") && i.to !== "zod")).toEqual([]);
   });
 
   it("the code under lib/, modules/, config/ and shared/ never imports a screen or a route", () => {
@@ -108,7 +108,7 @@ describe("dependency boundaries", () => {
   });
 
   it("the policy engine is pure, and every tool call passes through it", () => {
-    expect(broken((i) => inside(i.from, "modules/policy") && !i.typeOnly && !inside(i.to, "modules/policy", "modules/conversations", "shared", "lib/words.ts") && i.to !== "zod")).toEqual([]);
+    expect(broken((i) => inside(i.from, "modules/policy") && !i.typeOnly && !inside(i.to, "modules/policy", "modules/conversations", "shared", "lib/words.ts", "i18n/text/common.ts") && i.to !== "zod")).toEqual([]);
     expect(files.filter((f) => /\bevaluate\(/.test(text.get(f)!)).sort()).toEqual(["lib/policy.ts", "modules/policy/engine.ts", "modules/tools/gate.ts"]);
     expect(broken((i) => i.to === "modules/tools/gate.ts")).toEqual(["modules/tools/engine.ts -> modules/tools/gate.ts"]);
     expect(text.get("modules/policy/engine.ts")!).not.toMatch(/Date\.|Math\.random|await |async /);
@@ -219,13 +219,14 @@ describe("dependency boundaries", () => {
 
   it("browser code takes nothing but types, pure rules and public values from the server side", () => {
     const client = files.filter((f) => /^["']use client["']/.test(text.get(f)!.trimStart()));
-    const allowed = ["app", "ui", "modules/conversations/rules.ts", "modules/policy/explain.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
+    const allowed = ["app", "ui", "i18n", "modules/conversations/rules.ts", "modules/policy/explain.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
     expect(client.length).toBeGreaterThan(10);
     expect(broken((i) => client.includes(i.from) && !i.typeOnly && text.has(i.to) && !inside(i.to, ...allowed))).toEqual([]);
   });
 
   it("the shared parts of the interface know nothing about the product", () => {
-    expect(broken((i) => inside(i.from, "ui") && text.has(i.to) && !inside(i.to, "ui"))).toEqual([]);
+    expect(broken((i) => inside(i.from, "ui") && text.has(i.to) && !inside(i.to, "ui", "i18n"))).toEqual([]);
+    expect(broken((i) => inside(i.from, "i18n") && !i.typeOnly && text.has(i.to) && !inside(i.to, "i18n"))).toEqual([]);
   });
 
   it("there are no import cycles", () => {

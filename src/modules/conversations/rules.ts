@@ -1,3 +1,4 @@
+import { common } from "@/i18n/text/common";
 import type { ConversationRow, ConversationStatus } from "@/shared/types";
 
 /**
@@ -81,12 +82,5 @@ export const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
 export const COMMENT_CATEGORIES = ["praise", "faq", "question", "complaint", "job_request", "spam", "other"] as const;
 export type CommentCategory = (typeof COMMENT_CATEGORIES)[number];
 
-export const CATEGORY_LABEL: Record<string, string> = {
-  praise: "مدح",
-  faq: "سؤال متكرر",
-  question: "سؤال",
-  complaint: "شكوى",
-  job_request: "طلب شغل",
-  spam: "سبام",
-  other: "حاجة تانية",
-};
+/** In Arabic, for what we send the owner outside the app. Screens take theirs from i18n/text/common.ts. */
+export const CATEGORY_LABEL = common.ar.category;

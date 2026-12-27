@@ -12,9 +12,9 @@ export function timeAgo(iso: string, now = Date.now()): string {
   if (s < 3600) return `${Math.floor(s / 60)} د`;
   if (s < 86400) return `${Math.floor(s / 3600)} س`;
   if (s < 172800) return "أمس";
-  return new Date(iso).toLocaleDateString("ar-EG", { day: "numeric", month: "short" });
+  return new Date(iso).toLocaleDateString("ar-EG-u-nu-latn", { day: "numeric", month: "short" });
 }
 
 export function clockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString("ar-EG", { hour: "numeric", minute: "2-digit", timeZone: "Africa/Cairo" });
+  return new Date(iso).toLocaleTimeString("ar-EG-u-nu-latn", { hour: "numeric", minute: "2-digit", timeZone: "Africa/Cairo" });
 }

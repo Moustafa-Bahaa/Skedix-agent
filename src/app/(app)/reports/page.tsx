@@ -34,7 +34,7 @@ export default async function ReportsPage() {
         {reports.map((r) => (
           <section className="section" key={r.id}>
             <span className="muted">
-              من {new Date(r.period_start).toLocaleDateString("ar-EG")} لـ {new Date(r.period_end).toLocaleDateString("ar-EG")}
+              من {new Date(r.period_start).toLocaleDateString("ar-EG-u-nu-latn")} لـ {new Date(r.period_end).toLocaleDateString("ar-EG-u-nu-latn")}
             </span>
             <h2>{r.report.headline}</h2>
             <div className="grid2">

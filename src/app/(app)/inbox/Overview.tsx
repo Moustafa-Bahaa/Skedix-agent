@@ -3,7 +3,7 @@ import type { Overview as Data } from "@/modules/analytics/overview";
 import { num } from "../format";
 import { CATEGORY } from "./labels";
 
-const WEEKDAY = new Intl.DateTimeFormat("ar-EG", { weekday: "short", timeZone: "UTC" });
+const WEEKDAY = new Intl.DateTimeFormat("ar-EG-u-nu-latn", { weekday: "short", timeZone: "UTC" });
 const dayLabel = (key: string) => WEEKDAY.format(new Date(`${key}T12:00:00Z`));
 
 /** The week at a glance: what came in, and who handled it. */
@@ -52,7 +52,7 @@ export default function Overview({
             <span className="ov-big">{num(data.handledForYou)}</span>
             <span>
               من {num(data.week)} كومنت ورسالة اتقفلوا من غير ما تلمسهم
-              {share ? <em> ({num(share)}٪)</em> : null}
+              {share ? <em> ({num(share)}%)</em> : null}
             </span>
           </h2>
         ) : (

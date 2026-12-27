@@ -37,6 +37,8 @@ export interface PlatformFailure {
   refused?: boolean;
   /** The connection lacks a permission, or has expired: the account must be connected again. */
   permission?: boolean;
+  /** We asked too much in too short a time: the platform wants to be left alone for a while. */
+  rateLimited?: boolean;
 }
 
 /** A social platform refused a call, or never answered it. */
@@ -45,12 +47,14 @@ export class PlatformError extends AppError {
   readonly gone: boolean;
   readonly refused: boolean;
   readonly permission: boolean;
+  readonly rateLimited: boolean;
   constructor(message: string, f: PlatformFailure = {}) {
     super(502, message);
     this.certainlyNotSent = f.certainlyNotSent ?? true;
     this.gone = f.gone ?? false;
     this.refused = f.refused ?? false;
     this.permission = f.permission ?? false;
+    this.rateLimited = f.rateLimited ?? false;
   }
 }
 

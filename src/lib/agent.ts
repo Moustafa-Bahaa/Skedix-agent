@@ -1,14 +1,18 @@
 import { runAgent } from "@/modules/agent/runtime";
 import { personalizeReply, pick, REASON, settledByOwner } from "@/modules/conversations/rules";
 import type { NormalizedEvent } from "@/modules/events/event";
+import { classifyFailure } from "@/modules/events/failures";
 import { proposeReply, replyRisk } from "@/modules/approvals/requests";
 import { platformOf } from "@/modules/integrations";
+import { retryDelay } from "@/modules/jobs/job";
+import { enqueueQuietly } from "@/modules/jobs/queue";
 import { isGone } from "@/shared/errors";
 import type { ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
 import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
 import {
   countAutoRepliesSince,
   getChannel,
+  findConversation,
   getConversation,
   insertMessage,
   lastInboundMessage,
@@ -150,6 +154,7 @@ export async function processBacklog(
       if (r.status !== "in_progress") await settleMessageEvent(msg.id, r.status);
     } catch (err) {
       await failMessageEvent(msg.id, err);
+      await retryLater(ws, conv.id, msg.id, err);
       console.error(`[backlog] conversation ${conv.id} failed:`, err);
     }
   }
@@ -348,24 +353,36 @@ export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadlin
 
 // ---------- Daily jobs ----------
 
-/** Tries again the conversations that failed in the last 2 days (for example an AI rate limit). */
+/**
+ * Runs the agent again on a message it failed on (the "run_agent" job, and the daily retry).
+ * Without `messageId`: on the latest one. Leaves it alone when someone dealt with it meanwhile.
+ */
+export async function retryConversation(ws: WorkspaceRow, conversationId: string, messageId?: string): Promise<string> {
+  const conv = await findConversation(ws.id, conversationId);
+  if (conv?.status !== "error") return "dealt with already";
+  const [msg, channel] = await Promise.all([lastInboundMessage(conv.id), getChannel(conv.channel_id)]);
+  if (!msg || (messageId && msg.id !== messageId)) return "there is a newer message";
+  if (channel.status !== "active") return "the channel is not connected";
+  // One worker takes it; if that one is cut off, the conversation is "new" and gets recovered.
+  if (!(await claimStatus(conv.id, "error", { status: "new", decision_reason: null }))) return "dealt with already";
+  const r = await processConversation(ws, channel, conv, msg);
+  if (r.status !== "in_progress") await settleMessageEvent(msg.id, r.status);
+  return r.status;
+}
+
+/** After the agent failed on a message: a job tries again, if that can help. */
+export async function retryLater(ws: WorkspaceRow, conversationId: string, messageId: string, err: unknown) {
+  const f = classifyFailure(err);
+  if (!f.retryable) return;
+  await enqueueQuietly({ workspaceId: ws.id, type: "run_agent", payload: { conversationId, messageId }, runAt: new Date(Date.now() + retryDelay("run_agent", 1, f, Math.random())) });
+}
+
+/** Daily: whatever still failed in the last 2 days, also after its job gave up (for example a daily AI quota). */
 export async function retryFailed(ws: WorkspaceRow) {
   const since = new Date(Date.now() - 2 * DAY_MS).toISOString();
-  const failed = await listErroredConversationsSince(ws.id, since);
   const results: Array<{ id: string; status: string }> = [];
-  for (const conv of failed) {
-    try {
-      const msg = await lastInboundMessage(conv.id);
-      if (!msg) continue;
-      // One worker takes it; if that one is cut off, the conversation is "new" and gets recovered.
-      if (!(await claimStatus(conv.id, "error", { status: "new", decision_reason: null }))) continue;
-      const channel = await getChannel(conv.channel_id);
-      const r = await processConversation(ws, channel, conv, msg);
-      if (r.status !== "in_progress") await settleMessageEvent(msg.id, r.status);
-      results.push({ id: conv.id, status: r.status });
-    } catch (err) {
-      results.push({ id: conv.id, status: `error: ${(err as Error).message}` });
-    }
+  for (const { id } of await listErroredConversationsSince(ws.id, since)) {
+    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${(err as Error).message}`) });
   }
   return results;
 }

@@ -1,6 +1,6 @@
 import type { SocialPlatform } from "@/modules/integrations/platform";
 import { fetchCommentPage, fetchNewComments, fetchPageReplies, fetchUnansweredComments } from "./comments";
-import { channelPosts, fetchOwnMessages, getPostText, getSenderName, hideComment, replyToComment, sendPrivateMessage } from "./graph";
+import { channelPosts, fetchOwnMessages, getChannelInfo, getPostText, getSenderName, hideComment, replyToComment, sendPrivateMessage } from "./graph";
 
 /** Facebook and Instagram, both through the Graph API. */
 export const meta: SocialPlatform = {
@@ -13,6 +13,7 @@ export const meta: SocialPlatform = {
   senderName: getSenderName,
   postText: getPostText,
   posts: channelPosts,
+  channelInfo: getChannelInfo,
   replyToComment,
   sendPrivateMessage,
 };

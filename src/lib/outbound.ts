@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
+import { tellOwner } from "@/modules/notifications/owner";
 import { AppError, certainlyNotSent, ConflictError } from "@/shared/errors";
 import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
 import { markDraftExecuted, markDraftNotPosted } from "./approval-store";
@@ -19,7 +20,6 @@ import {
   updateDraft,
   usedExternalIds,
 } from "./db";
-import { sendTelegram } from "./telegram";
 
 /**
  * The only way a reply leaves Skedix.
@@ -138,7 +138,7 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
     await audit(ws, definite ? "send_failed" : "send_unknown", action, r.actor ?? null, String(err));
     if (definite) throw err;
     await markUnresolved(conv.id).catch(() => {});
-    if (r.kind !== "owner_reply") await tellOwner(ws, conv, action); // a person sending sees it on screen
+    if (r.kind !== "owner_reply") await tellUnknown(ws, conv.id); // a person sending sees it on screen
     return { status: "unknown" };
   }
 
@@ -157,11 +157,8 @@ export async function markUnresolved(conversationId: string) {
   await updateConversation(conversationId, { status: "needs_owner", error: null, decision_reason: REASON.sendUnknown });
 }
 
-async function tellOwner(ws: WorkspaceRow, conv: ConversationRow, a: ActionRow) {
-  if (!ws.telegram_chat_id) return;
-  const text = `رد على ${conv.contact_name ?? "حد"} مش عارفين وصل ولا لأ، لأن الاتصال بميتا اتقطع.\nافتح المحادثة في Skedix وأكّد حصل إيه.\n\n${a.text.slice(0, 500)}`;
-  await sendTelegram(ws.telegram_chat_id, text).catch((e) => console.error("[telegram]", (e as Error).message));
-}
+const tellUnknown = (ws: WorkspaceRow, conversationId: string) =>
+  tellOwner(ws, { about: "send_unknown", conversationId }).catch((e) => console.error("[telegram]", (e as Error).message));
 
 async function audit(ws: WorkspaceRow, kind: string, a: ActionRow, actor: string | null, detail: string | null) {
   await logAction(ws, kind, a.conversation_id, { action: a.id, attempt: a.attempts, kind: a.kind, actor, detail }).catch((e) => console.error("[audit]", e));
@@ -253,7 +250,7 @@ export async function recoverSends(ws: WorkspaceRow, channel: ChannelRow, deadli
       if (!moved) continue;
       await markUnresolved(a.conversation_id);
       await audit(ws, "send_unknown", moved, null, "interrupted while sending");
-      await tellOwner(ws, await getConversation(a.conversation_id), moved);
+      await tellUnknown(ws, a.conversation_id);
     } catch (err) {
       console.error(`[send] interrupted reply ${a.id} not marked:`, err);
     }

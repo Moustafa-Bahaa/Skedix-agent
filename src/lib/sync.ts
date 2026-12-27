@@ -1,17 +1,19 @@
 import { REASON } from "@/modules/conversations/rules";
 import { enqueue, handleEvent, resumeEvents, seenComments } from "@/modules/events/engine";
+import { classifyFailure, type Failure } from "@/modules/events/failures";
 import { platformOf } from "@/modules/integrations";
 import { PlatformError } from "@/shared/errors";
 import type { ChannelRow, IncomingComment, SyncGap, WorkspaceRow } from "@/shared/types";
 import { markAnsweredOnPlatform, processBacklog, releaseWaiting } from "./agent";
 import { listAllWorkspaces, listChannels, listOpenComments, saveSync, updateChannel, updateConversation } from "./db";
+import { restingChannels } from "./job-store";
 import { recoverSends } from "./outbound";
 
 /**
  * Comment sync: reads new comments from the Graph API and runs each one through
  * the agent, exactly like a webhook event. It keeps the inbox complete while Meta
  * only sends webhooks for people with a role on the app (unpublished app).
- * Runs from /api/cron/sync on a timer and from the open inbox. Overlapping runs are
+ * Runs as a job (modules/jobs) whenever /api/cron/sync is called, and from the open inbox. Overlapping runs are
  * safe: a comment already stored is skipped before the agent sees it.
  */
 
@@ -48,6 +50,8 @@ export interface SyncResult {
   /** Events an earlier run had written down but not finished. */
   events?: { resumed: number; interrupted: number };
   error?: string;
+  /** The same error, for whoever decides when to try again. */
+  failure?: Failure;
 }
 
 /** Open threads this recent are checked for answers written outside Skedix. */
@@ -198,10 +202,12 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
   await step("send recovery", recoverSends(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
   const events = await step("event recovery", resumeEvents(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
   let error: string | undefined;
+  let failure: Failure | undefined;
   let lostAccess: string | null = null;
   const read = await readComments(ws, ch, deadline).catch((err) => {
     if (err instanceof PlatformError && err.permission) lostAccess = err.message.slice(0, 500);
     error = err instanceof Error ? err.message : String(err);
+    failure = classifyFailure(err);
     console.error(`[sync] ${ws.slug}/${label} failed:`, error);
     return { found: 0, handled: 0 };
   });
@@ -212,13 +218,15 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
   // Also works the queue with whatever time is left. A dedicated run
   // (/api/cron/sync?only=backlog) adds throughput; claims keep runs from overlapping.
   const backlog = await step("backlog", processBacklog(ws, ch, deadline));
-  return { channel: label, ...read, closed, backlog, ...(events?.resumed || events?.interrupted ? { events } : {}), ...(error ? { error } : {}) };
+  return { channel: label, ...read, closed, backlog, ...(events?.resumed || events?.interrupted ? { events } : {}), ...(error ? { error, failure } : {}) };
 }
 
+/** For an open inbox. A channel the platform asked us to leave alone is not read before its time. */
 export async function syncWorkspace(ws: WorkspaceRow, deadline = Date.now() + 45_000): Promise<SyncResult[]> {
   const out: SyncResult[] = [];
+  const resting = await restingChannels(ws.id).catch((err) => (console.error("[sync] resting channels not read:", err), new Set<string>()));
   for (const ch of await listChannels(ws.id)) {
-    if (ch.status !== "active") continue;
+    if (ch.status !== "active" || resting.has(ch.id)) continue;
     out.push(await syncChannel(ws, ch, deadline));
   }
   return out;

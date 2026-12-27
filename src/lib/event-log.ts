@@ -75,6 +75,12 @@ export async function retakeEvent(e: EventRow, patch: Partial<EventRow> = {}): P
   return rows[0] ?? null;
 }
 
+/** An event of the workspace that never reached the inbox, unless someone is on it right now. */
+export async function findUnfinishedEvent(workspaceId: string, id: string): Promise<EventRow | "busy" | null> {
+  const e = check(await table().select("*").eq("workspace_id", workspaceId).eq("id", id).is("message_id", null).in("status", ["received", "failed"]).eq("retryable", true).maybeSingle()) as EventRow | null;
+  return e?.claimed_until && Date.parse(e.claimed_until) > Date.now() ? "busy" : e;
+}
+
 /** Events of a workspace's channel that never reached the inbox and may be tried again now. */
 export async function listResumable(channel: ChannelRow, limit = 50): Promise<EventRow[]> {
   const rows = check(
@@ -106,12 +112,13 @@ const quietly = (what: string, run: Promise<unknown>) => run.then(() => {}, (err
 export const finishEvent = (id: string, result: string, link: { conversation_id?: string; message_id?: string } = {}) =>
   quietly(`outcome of ${id}`, (async () => check(await table().update({ ...link, ...done(result) }).eq("id", id)))());
 
-/** The event did not reach the inbox. It is tried again later, a limited number of times. */
-export function failIntake(e: EventRow, err: unknown): Promise<void> {
+/** The event did not reach the inbox. It is tried again later, a limited number of times: returns when, or null. */
+export async function failIntake(e: EventRow, err: unknown): Promise<string | null> {
   const f = classifyFailure(err);
   const next = f.retryable ? nextAttempt(e.attempts) : null;
   const patch = { ...failure({ ...f, retryable: Boolean(next) }), ...(next ? { next_attempt_at: next } : {}) };
-  return quietly(`failure of ${e.id}`, (async () => check(await table().update(patch).eq("id", e.id)))());
+  await quietly(`failure of ${e.id}`, (async () => check(await table().update(patch).eq("id", e.id)))());
+  return next;
 }
 
 /** The agent failed on it. The conversation is marked "error" and has its own retry (retryFailed). */

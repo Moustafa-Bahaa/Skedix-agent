@@ -38,6 +38,10 @@ const DEFAULTS: Record<string, () => Row> = {
     message_id: null, draft_id: null, agent_execution_id: null, content: null, risk_reasons: [], status: "pending", decided_by: null, decided_at: null, note: null,
     execution_started_at: null, executed_at: null, error: null, error_code: null,
   }),
+  jobs: () => ({
+    payload: {}, priority: 50, status: "queued", once: false, concurrency_key: null, attempts: 0, run_at: now(), locked_by: null, lease_until: null, cancel_requested: false,
+    result: null, error: null, error_kind: null, history: [], finished_at: null,
+  }),
   inbound_events: () => ({
     status: "received", result: null, event: null, raw: null, conversation_id: null, message_id: null, attempts: 1, claimed_until: null,
     next_attempt_at: now(), error: null, error_kind: null, retryable: true, occurred_at: null, processed_at: null,
@@ -57,6 +61,9 @@ const UNIQUE: { table: string; cols: string[]; where?: (r: Row) => boolean }[] =
   { table: "inbound_events", cols: ["channel_id", "type", "external_id"], where: has("external_id") },
   { table: "approval_requests", cols: ["draft_id"], where: (r) => open(r) && r.draft_id != null },
   { table: "approval_requests", cols: ["conversation_id", "tool"], where: (r) => open(r) && r.draft_id == null },
+  { table: "jobs", cols: ["dedupe_key"], where: (r) => r.status === "queued" || r.status === "running" },
+  { table: "jobs", cols: ["dedupe_key"], where: (r) => r.once === true },
+  { table: "jobs", cols: ["concurrency_key"], where: (r) => r.status === "running" && r.concurrency_key != null },
   { table: "outbound_actions", cols: ["idempotency_key"] },
   { table: "outbound_actions", cols: ["conversation_id"], where: (r) => r.status === "sending" || r.status === "unknown" },
 ];
@@ -169,7 +176,41 @@ export class FakePostgrest {
     return [doc];
   }
 
+  private enqueueJobs(rows: Row[]): Row[] {
+    return rows.flatMap((r) => {
+      try {
+        return [this.insert("jobs", { ...r, run_at: r.run_at ?? now() })];
+      } catch (e) {
+        if ((e as PgError).code === "23505") return []; // on conflict do nothing
+        throw e;
+      }
+    });
+  }
+
+  private claimJobs(a: Row): Row[] {
+    const all = this.t("jobs");
+    const t = Date.now();
+    for (const j of all.filter((r) => r.status === "running" && Date.parse(r.lease_until as string) < t)) {
+      const over = j.cancel_requested || Number(j.attempts) >= Number(j.max_attempts);
+      Object.assign(j, {
+        status: j.cancel_requested ? "cancelled" : over ? "failed" : "queued", finished_at: over ? now() : null, error: "the worker was cut off", error_kind: "interrupted", locked_by: null, lease_until: null,
+        run_at: now(), history: [...(j.history as unknown[]), { n: j.attempts, at: now(), outcome: "interrupted" }],
+      });
+    }
+    const rank = (j: Row) => Number(j.priority) - (t - Date.parse(j.run_at as string)) / 60_000;
+    const out: Row[] = [];
+    for (const j of all.filter((r) => r.status === "queued" && Date.parse(r.run_at as string) <= t).sort((x, y) => rank(x) - rank(y))) {
+      if (out.length >= Number(a.p_limit)) break;
+      if (j.concurrency_key && all.some((r) => r.status === "running" && r.concurrency_key === j.concurrency_key)) continue;
+      Object.assign(j, { status: "running", attempts: Number(j.attempts) + 1, locked_by: a.p_worker, lease_until: new Date(t + Number(a.p_lease_seconds) * 1000).toISOString() });
+      out.push(j);
+    }
+    return out;
+  }
+
   private rpc(name: string, a: Row): unknown {
+    if (name === "enqueue_jobs") return this.enqueueJobs(a.p_jobs as Row[]);
+    if (name === "claim_jobs") return this.claimJobs(a);
     if (name === "save_knowledge_document") return this.saveDocument(a);
     if (name !== "record_inbound_message") throw new PgError("PGRST202", `fake: function ${name}`);
     const dup = this.t("messages").find((m) => m.conversation_id === a.p_conversation && m.external_id === a.p_external_id);

@@ -163,6 +163,35 @@ export interface ApprovalRow {
   created_at: string;
 }
 
+// ---------- Jobs (see modules/jobs) ----------
+
+export const JOB_STATUSES = ["queued", "running", "succeeded", "failed", "cancelled"] as const;
+export type JobStatus = (typeof JOB_STATUSES)[number];
+
+export interface JobRow {
+  id: string;
+  workspace_id: string;
+  type: string;
+  payload: Record<string, unknown>;
+  priority: number;
+  status: JobStatus;
+  dedupe_key: string;
+  once: boolean;
+  concurrency_key: string | null;
+  attempts: number;
+  max_attempts: number;
+  run_at: string;
+  locked_by: string | null;
+  lease_until: string | null;
+  cancel_requested: boolean;
+  result: unknown;
+  error: string | null;
+  error_kind: string | null;
+  history: { n: number; at: string; outcome: string; ms?: number; error?: string }[];
+  created_at: string;
+  finished_at: string | null;
+}
+
 // ---------- Knowledge and memory ----------
 
 /** Something the workspace knows, written by a person (see modules/knowledge). */

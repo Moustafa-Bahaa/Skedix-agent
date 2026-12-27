@@ -43,6 +43,13 @@ export class World {
   readable = true;
   comments: MetaComment[] = [];
   telegram: string[] = [];
+  /** What Telegram answers instead of taking the message. */
+  telegramFault: { status: number; description: string } | null = null;
+  /** What Meta answers to every call instead of the real thing. */
+  metaFault: { code: number; message: string } | null = null;
+  /** Calls Meta got. */
+  metaCalls = 0;
+  account = { name: "page", username: "page" };
   /** Meta refuses to list posts and comments. */
   listFault = false;
   /** Return true to fail a database request before it runs. */
@@ -131,10 +138,16 @@ export class World {
       return realFetch(`${REAL}/${path}${url.search}`, { method, headers, body: init?.body });
     }
     if (url.hostname === "api.telegram.org") {
+      if (this.telegramFault) return Response.json({ ok: false, description: this.telegramFault.description }, { status: this.telegramFault.status });
       this.telegram.push(JSON.parse(String(init?.body)).text);
       return Response.json({ ok: true, result: {} });
     }
-    if (url.hostname === "graph.facebook.com") return this.meta(method, url, init);
+    if (url.hostname === "graph.facebook.com") {
+      this.metaCalls++;
+      if (this.metaFault) return Response.json({ error: this.metaFault }, { status: 400 });
+      if (/\/ACC$/.test(url.pathname) && !url.searchParams.has("ids")) return Response.json({ id: "ACC", ...this.account });
+      return this.meta(method, url, init);
+    }
     throw new Error(`unexpected request to ${url.origin}`);
   }
 

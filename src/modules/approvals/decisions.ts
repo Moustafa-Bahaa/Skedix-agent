@@ -1,9 +1,10 @@
 import { expireApprovals, failInterruptedApprovals, findApproval, insertApproval, listApprovalRows, moveApproval, pendingApprovalOf, wasRejected } from "@/lib/approval-store";
 import { brandOf } from "@/lib/brand";
-import { findConversation, findOwnChannel, getConversation, getDraft, lastInboundMessage, updateConversation, updateDraft } from "@/lib/db";
+import { findConversation, findOwnChannel, getConversation, getDraft, lastInboundMessage, pendingDraft, updateConversation, updateDraft } from "@/lib/db";
+import { dropDraft } from "@/lib/drafts";
 import type { SendOutcome } from "@/lib/outbound";
 import type { Classification } from "@/modules/conversations/classification";
-import { REASON, settledByOwner } from "@/modules/conversations/rules";
+import { canReplyPrivately, REASON, settledByOwner } from "@/modules/conversations/rules";
 import { dropQuietly, enqueueQuietly } from "@/modules/jobs/queue";
 import { mayDecide } from "@/modules/policy/settings";
 import { tools } from "@/modules/tools/catalog";
@@ -15,8 +16,10 @@ import { AppError, ConflictError, NotFoundError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import { isUuid } from "@/shared/text";
 import type { ApprovalRow, ApprovalStatus, DraftRow, Role, WorkspaceRow } from "@/shared/types";
+import { PERSON, type Person as Someone } from "./authority";
+import { needsApproval as forbidden } from "./deliver";
 import { fingerprintOf } from "./grants";
-import { approvalRow, audit, replyRisk, type Place } from "./requests";
+import { approvalRow, audit, proposeReply, replyRisk, type Place } from "./requests";
 
 /**
  * What people decide about proposed actions, and carrying them out:
@@ -34,7 +37,6 @@ export interface Person {
 }
 
 const now = () => new Date().toISOString();
-const forbidden = () => new AppError(403, "الإجراء ده محتاج موافقة صاحب المساحة أو أدمن", "approval_role_required");
 
 /** Ends what ran out of time or was cut off. Called before listing or deciding, and once a day. */
 export async function tidyApprovals(ws: WorkspaceRow) {
@@ -86,7 +88,7 @@ export async function approve(ws: WorkspaceRow, id: string, fingerprint: string,
 export async function resumeApproval(ws: WorkspaceRow, id: string): Promise<string> {
   await tidyApprovals(ws);
   const a = await findApproval(ws.id, id);
-  if (a?.status === "approved" && !a.execution_started_at) await carryOut(ws, a, a.decided_by, tools);
+  if (a?.status === "approved" && !a.execution_started_at) await carryOut(ws, a, null, tools);
   return (await findApproval(ws.id, id))?.status ?? "gone";
 }
 
@@ -144,6 +146,7 @@ async function carryOut(ws: WorkspaceRow, a: ApprovalRow, by: string | null, reg
     },
     granted: new Set(a.permissions as Permission[]),
     approvalId: a.id,
+    executor: by,
   });
   await settle(ended(r), r.approvalUsed);
 }
@@ -157,29 +160,53 @@ function ended(r: ToolResult) {
 
 // ---------- The inbox ----------
 
+/** The open request of a draft someone is about to act on. Undefined: it could not be read. */
+export async function openRequestOf(draft: DraftRow, by: Someone): Promise<ApprovalRow | null | undefined> {
+  try {
+    return await pendingApprovalOf(draft.id);
+  } catch (err) {
+    if (by.role === "member") throw err; // it may be why they are not allowed to
+    log.error("[approval] not read:", err); // who may decide anything decided: only the record is missing
+    return undefined;
+  }
+}
+
 /**
- * Someone presses "send" on a draft in the inbox: that is a decision too, on the words as
- * they are now. The same words approve the open request. Changed words end it, and are put
- * on record as an action of their own. Returns what to call when the sending is over.
+ * A reply that needs an admin first: it waits as a draft with a request of its own, in the name
+ * of whoever wrote it, and is sent by approving that. Asking again for the same words finds the
+ * request that is there. Returns the request's id.
  */
-export async function decideInInbox(place: Place, draft: DraftRow, text: string, by: { id: string | null; role: Role }) {
+export async function askApproval(place: Place, text: string, draft: DraftRow | null, open: ApprovalRow | null, author: string | null): Promise<string> {
+  const { conv } = place;
+  if (conv.kind === "message" && !canReplyPrivately(conv.last_inbound_at)) throw new AppError(422, "مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.", "reply_window_closed");
+  const there = draft ?? (await pendingDraft(conv.id));
+  if (there && there.text.trim() === text) {
+    const asked = open ?? (await pendingApprovalOf(there.id));
+    if (asked && Date.parse(asked.expires_at) > Date.now()) return asked.id;
+    if (await wasRejected(there.id)) throw new ConflictError("المسودة دي اتعاملت خلاص", "draft_already_handled");
+  }
+  const { draftId, approvalId } = await proposeReply(place, { text, model: PERSON, confidence: 1, reason: "written by a member: an admin decides", risk: replyRisk(place, text), createdBy: author });
+  if (approvalId) return approvalId;
+  // Without a request nobody would know that it waits.
+  await dropDraft(await getDraft(draftId));
+  throw new Error("the request for approval could not be recorded");
+}
+
+/**
+ * Someone who may decide presses "send" on a draft in the inbox: that is a decision too, on the
+ * words as they are now. The same words approve the open request. Changed words end it, and are
+ * put on record as an action of their own. Returns what to call when the sending is over.
+ * Whether they may was asked before this, and is asked again at the door (deliver.ts).
+ */
+export async function decideInInbox(place: Place, draft: DraftRow, text: string, by: Someone, author: string | null, open: ApprovalRow | null) {
   const { ws, conv } = place;
   const risk = replyRisk(place, text);
-  if (!mayDecide(ws, by.role, risk.level)) throw forbidden();
   const tool = replyToolFor(place.channel, conv);
   const input = { text };
-  const mine = { status: "approved" as const, decided_by: by.id, decided_at: now(), execution_started_at: now() };
+  const mine = { status: "approved" as const, decided_by: by.id, decided_at: now(), execution_started_at: now(), executed_by: by.id };
 
-  let open: ApprovalRow | null = null;
-  try {
-    open = await pendingApprovalOf(draft.id);
-  } catch (err) {
-    log.error("[approval] not read:", err); // the person decided; only the record is missing
-    return async () => {};
-  }
-  if (open && !mayDecide(ws, by.role, open.risk)) throw forbidden();
   // A "no" ends the request first and the draft a moment later: in between, the draft still looks open.
-  if (!open && text === draft.text && (await wasRejected(draft.id))) throw new ConflictError("المسودة دي اتعاملت خلاص", "draft_already_handled");
+  if (!open && text === draft.text && (await wasRejected(draft.id).catch(() => false))) throw new ConflictError("المسودة دي اتعاملت خلاص", "draft_already_handled");
 
   let row: ApprovalRow | null;
   if (open && open.fingerprint === fingerprintOf(place, tool, input) && Date.parse(open.expires_at) > Date.now()) {
@@ -190,7 +217,7 @@ export async function decideInInbox(place: Place, draft: DraftRow, text: string,
       const ended = await moveApproval(ws.id, open.id, "pending", late ? { status: "expired" } : { status: "cancelled", note: "the reply was changed before it was sent" });
       if (ended) await audit(ws, late ? "approval_expired" : "approval_cancelled", ended, by.id);
     }
-    row = await insertApproval({ ...approvalRow(place, { tool, input, content: text, reason: "sent by a person from the inbox", risk, permissions: ["reply:send"], draftId: draft.id }), ...mine });
+    row = await insertApproval({ ...approvalRow(place, { tool, input, content: text, reason: "sent by a person from the inbox", risk, permissions: ["reply:send"], draftId: draft.id, createdBy: author }), ...mine });
   }
   if (!row) throw new ConflictError("الرد ده حد تاني بيتعامل معاه دلوقتي", "send_in_progress");
   const mineRow = row;

@@ -49,6 +49,8 @@ const EXACT: Record<string, [ar: string, en: string]> = {
   "cut off while it was carried out": ["اتقطع وهو بيتنفذ", "It was cut off while being carried out"],
   "a person confirmed it was not posted": ["اتأكدنا إنه ماوصلش", "We made sure that it didn't arrive"],
   "the owner answered or closed it meanwhile": ["حد من الفريق رد أو قفلها في نفس الوقت", "Someone on the team answered or closed it at the same time"],
+  "written by a member: an admin decides": ["كتبه عضو في الفريق، ومحتاج موافقة أدمن", "Written by a team member, so an admin has to approve it"],
+  "the page moved to another workspace": ["الصفحة اتنقلت لمساحة شغل تانية", "The page moved to another workspace"],
   "spam (ai)": ["سبام مؤكد", "Certainly spam"],
 };
 

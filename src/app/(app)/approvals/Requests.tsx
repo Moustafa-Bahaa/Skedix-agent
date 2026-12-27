@@ -21,7 +21,7 @@ export type Shown = ApprovalView & { sources: Pick<DraftSource, "id" | "kind" | 
 
 const TONE: Record<ApprovalRow["status"], Tone> = { pending: "warning", approved: "info", executed: "success", execution_failed: "error", rejected: "neutral", expired: "neutral", cancelled: "neutral" };
 
-function Request({ view: v, result, onDecided }: { view: Shown; result: ApprovalRow | null; onDecided: (r: ApprovalRow) => void }) {
+function Request({ view: v, people, result, onDecided }: { view: Shown; people: Record<string, string>; result: ApprovalRow | null; onDecided: (r: ApprovalRow) => void }) {
   const t = useText(approvals);
   const c = useText(common);
   const r = useText(records);
@@ -92,7 +92,17 @@ function Request({ view: v, result, onDecided }: { view: Shown; result: Approval
             <dd>{a.risk_reasons.map((x) => explain(x, locale)).join(locale === "ar" ? "، " : ", ")}</dd>
           </div>
         )}
-        {open && (
+        {(["created_by", "decided_by", "executed_by"] as const).map((k) =>
+          a[k] || (k === "executed_by" && a.executed_at && a.created_by) ? (
+            <div key={k}>
+              <dt>{k === "created_by" ? t.wroteBy : k === "decided_by" ? (a.status === "rejected" ? t.reject : t.approvedBy) : t.sentBy}</dt>
+              <dd>
+                <bdi>{a[k] ? (people[a[k]] ?? t.someone) : t.bySkedix}</bdi>
+              </dd>
+            </div>
+          ) : null,
+        )}
+        {open && !a.created_by && (
           <div>
             <dt>{t.sources}</dt>
             <dd>{v.sources.length ? v.sources.map((x) => <Tag key={x.id} icon="book-open"><bdi>{x.title}</bdi></Tag>) : t.noSources}</dd>
@@ -155,7 +165,7 @@ function Request({ view: v, result, onDecided }: { view: Shown; result: Approval
 }
 
 /** What was decided here stays on screen with how it ended, after it leaves the queue. */
-export default function Requests({ views, empty }: { views: Shown[]; empty: React.ReactNode }) {
+export default function Requests({ views, people, empty }: { views: Shown[]; people: Record<string, string>; empty: React.ReactNode }) {
   const [decided, setDecided] = useState<{ view: Shown; result: ApprovalRow }[]>([]);
   const shown = [...views.filter((v) => !decided.some((d) => d.view.request.id === v.request.id)).map((view) => ({ view, result: null })), ...decided].sort((a, b) =>
     b.view.request.created_at.localeCompare(a.view.request.created_at),
@@ -164,7 +174,7 @@ export default function Requests({ views, empty }: { views: Shown[]; empty: Reac
   return (
     <ul className={s.requests}>
       {shown.map(({ view, result }) => (
-        <Request key={view.request.id} view={view} result={result} onDecided={(r) => setDecided((d) => [...d.filter((x) => x.view.request.id !== r.id), { view, result: r }])} />
+        <Request key={view.request.id} view={view} people={people} result={result} onDecided={(r) => setDecided((d) => [...d.filter((x) => x.view.request.id !== r.id), { view, result: r }])} />
       ))}
     </ul>
   );

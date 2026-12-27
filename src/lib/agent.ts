@@ -12,8 +12,8 @@ import type { ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow }
 import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
 import {
   countAutoRepliesSince,
-  getChannel,
   findConversation,
+  findOwnChannel,
   getConversation,
   insertMessage,
   lastInboundMessage,
@@ -233,6 +233,8 @@ export async function processConversation(
   msg: MessageRow,
   o: { draftOnly?: boolean } = {},
 ): Promise<{ status: string }> {
+  // `channel` may be from before the page was disconnected or went to another workspace.
+  if ((await findOwnChannel(ws.id, conv.channel_id))?.status !== "active") return { status: "not_connected" };
   if (!(await claimMessage(msg, SEND_LEASE_MS))) return { status: "in_progress" };
   try {
     if (await blockedByEarlierSend(ws, channel, conv, msg)) return { status: "earlier_send" };
@@ -340,7 +342,8 @@ export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadlin
     if (!msg) continue;
     const rule = matchQuickReply(msg.text, brand.quickReplies);
     if (!rule) continue;
-    const channel = await getChannel(conv.channel_id);
+    const channel = await findOwnChannel(ws.id, conv.channel_id);
+    if (channel?.status !== "active") continue;
     const r = await sendQuickReply(ws, channel, conv, msg, rule, brand);
     if (r.status === "auto_replied") {
       sent++;
@@ -361,9 +364,9 @@ export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadlin
 export async function retryConversation(ws: WorkspaceRow, conversationId: string, messageId?: string): Promise<string> {
   const conv = await findConversation(ws.id, conversationId);
   if (conv?.status !== "error") return "dealt with already";
-  const [msg, channel] = await Promise.all([lastInboundMessage(conv.id), getChannel(conv.channel_id)]);
+  const [msg, channel] = await Promise.all([lastInboundMessage(conv.id), findOwnChannel(ws.id, conv.channel_id)]);
   if (!msg || (messageId && msg.id !== messageId)) return "there is a newer message";
-  if (channel.status !== "active") return "the channel is not connected";
+  if (channel?.status !== "active") return "the channel is not connected";
   // One worker takes it; if that one is cut off, the conversation is "new" and gets recovered.
   if (!(await claimStatus(conv.id, "error", { status: "new", decision_reason: null }))) return "dealt with already";
   const r = await processConversation(ws, channel, conv, msg);

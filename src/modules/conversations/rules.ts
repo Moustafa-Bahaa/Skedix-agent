@@ -31,6 +31,8 @@ export const REASON = {
   doneByOwner: "handled by owner",
   spamByOwner: "spam by owner",
   hiddenByOwner: "hidden as spam by owner",
+  /** Written by the database (migration 0014) when the page goes to another workspace. */
+  pageMoved: "the page moved to another workspace",
   /** Prefix: the agent hit one of its limits; which one follows. */
   agentStopped: "agent: stopped, ",
   agentCancelled: "agent: cancelled",
@@ -57,7 +59,7 @@ export const BUCKETS = {
 };
 export type Bucket = keyof typeof BUCKETS | "all";
 
-const CLOSED_BY_OWNER: string[] = [REASON.doneByOwner, REASON.spamByOwner, REASON.hiddenByOwner];
+const CLOSED_BY_OWNER: string[] = [REASON.doneByOwner, REASON.spamByOwner, REASON.hiddenByOwner, REASON.pageMoved];
 
 /** The owner answered it (here or on the platform) or closed it: the agent gives way. */
 export const settledByOwner = (c: Pick<ConversationRow, "status" | "decision_reason">) =>

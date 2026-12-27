@@ -31,7 +31,7 @@ export type Claim = { ok: true; approval: ApprovalRow } | { ok: false; reason: s
  * Uses up an approval, once. It must be for exactly this action, still good, and given by
  * someone who may still give it: they could have lost the role since.
  */
-export async function claimApproval(id: string, target: Target, tool: string, input: unknown): Promise<Claim> {
+export async function claimApproval(id: string, target: Target, tool: string, input: unknown, executor: string | null = null): Promise<Claim> {
   const no = (reason: string): Claim => ({ ok: false, reason });
   const a = await findApproval(target.ws.id, id);
   if (!a) return no("there is no such approval");
@@ -39,6 +39,6 @@ export async function claimApproval(id: string, target: Target, tool: string, in
   if (a.tool !== tool || a.fingerprint !== fingerprintOf(target, tool, input)) return no("the action is not the one that was approved");
   const ws = await getWorkspace(target.ws.id);
   if (!ws || !a.decided_by || !mayDecide(ws, await memberRole(ws.id, a.decided_by), a.risk)) return no("whoever approved it may no longer do that");
-  const claimed = await moveApproval(target.ws.id, id, "approved", { execution_started_at: new Date().toISOString() }, { fresh: true });
+  const claimed = await moveApproval(target.ws.id, id, "approved", { execution_started_at: new Date().toISOString(), executed_by: executor }, { fresh: true });
   return claimed ? { ok: true, approval: claimed } : no("the approval has expired or was just used");
 }

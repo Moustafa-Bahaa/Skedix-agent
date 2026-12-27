@@ -30,6 +30,8 @@ interface Props {
   me: string;
   /** Whoever takes care of conversations. */
   team: { id: string; name: string }[];
+  /** What this person sends in bulk waits for an admin. */
+  asks: boolean;
   /** When the page was made: the times on it are told from here, so the browser says the same. */
   now: number;
   empty: React.ReactNode;
@@ -39,6 +41,8 @@ type BulkAction = "reply" | "done" | "spam";
 interface BulkResult {
   done: string[];
   gone: string[];
+  /** Not sent: waiting for an admin. */
+  pending?: string[];
   left: string[];
   failed: { id: string; error: string; code?: ErrorCode; params?: ErrorParams }[];
 }
@@ -46,7 +50,7 @@ const REPLY_MAX = 30;
 const CLOSE_MAX = 200;
 
 /** The conversations, older ones on request, and one action for several of them. */
-export default function List({ first, open, filters, me, team, now, empty }: Props) {
+export default function List({ first, open, filters, me, team, asks, now, empty }: Props) {
   const t = useText(inbox);
   const c = useText(common);
   const f = useFormat();
@@ -111,7 +115,8 @@ export default function List({ first, open, filters, me, team, now, empty }: Pro
     setNote(null);
     const r = await act<BulkResult>(action, "/api/conversations/bulk", action === "reply" ? { action, ids, text } : { action, ids });
     if (!r) return;
-    const parts = [t.bulkResult[action](r.done.length)];
+    const parts = r.pending?.length && !r.done.length ? [] : [t.bulkResult[action](r.done.length)];
+    if (r.pending?.length) parts.push(t.bulkResult.pending(r.pending.length));
     if (r.gone.length) parts.push(t.bulkResult.gone(r.gone.length));
     if (r.failed.length) parts.push(t.bulkResult.failed(r.failed.length, errorText(locale, { ...r.failed[0], message: r.failed[0].error })));
     if (r.left.length) parts.push(t.bulkResult.left(r.left.length));
@@ -220,7 +225,7 @@ export default function List({ first, open, filters, me, team, now, empty }: Pro
       )}
       <Confirm open={asking} tone="primary" title={t.bulkConfirmTitle(n)} confirm={t.bulkSend(n)} cancel={c.cancel} onConfirm={() => run("reply")} onCancel={() => setAsking(false)}>
         <blockquote className={s.quote} dir="auto">{text}</blockquote>
-        <p>{t.bulkConfirm}</p>
+        <p>{asks ? t.bulkAsk : t.bulkConfirm}</p>
       </Confirm>
     </>
   );

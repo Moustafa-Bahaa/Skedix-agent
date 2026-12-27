@@ -204,6 +204,20 @@ describe("dependency boundaries", () => {
     expect(text.get("lib/agent.ts")!.match(/kind: "auto_reply"/)).toBeNull();
   });
 
+  it("a person's reply leaves through one door, which asks whether they may", () => {
+    const door = files.filter((f) => /\bsendDecidedReply\(/.test(text.get(f)!) && f !== "modules/approvals/deliver.ts");
+    expect(door.sort()).toEqual(["modules/approvals/owner-actions.ts", "modules/tools/catalog/replies.ts"]);
+    expect(files.filter((f) => /kind: "owner_reply"/.test(text.get(f)!))).toEqual(["modules/approvals/deliver.ts"]);
+    expect(text.get("modules/approvals/deliver.ts")!).toMatch(/!maySend\(/);
+  });
+
+  it("a page becomes a workspace's in one place, the database's own function", () => {
+    expect(files.filter((f) => /rpc\("connect_channel"/.test(text.get(f)!))).toEqual(["lib/db.ts"]);
+    expect(files.filter((f) => /from\("channels"\)\s*\.(insert|upsert)\(/.test(text.get(f)!))).toEqual([]);
+    // A page looked up without its workspace is how another workspace's token got used.
+    expect(files.filter((f) => /\bgetChannel\(/.test(text.get(f)!))).toEqual([]);
+  });
+
   it("the planner and the run state decide without touching anything", () => {
     const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "modules/knowledge/item.ts", "modules/policy", "modules/tools/scope.ts", "lib/policy.ts", "lib/links.ts"];
     expect(broken((i) => ["modules/agent/planners.ts", "modules/agent/state.ts"].includes(i.from) && !i.typeOnly && !inside(i.to, ...pure))).toEqual([]);

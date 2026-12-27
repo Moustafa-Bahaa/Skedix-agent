@@ -19,7 +19,7 @@ export type Actions = "done" | "hide" | "redraft" | "spam" | "reopen" | "assign"
 /** The answer, or null when it failed: `err` then says why. */
 export type Do = <T = unknown>(label: Actions, body: object) => Promise<T | null>;
 
-interface Props extends Pick<ThreadProps, "backHref" | "me" | "team" | "conv" | "messages" | "draft" | "unknownSend"> {
+interface Props extends Pick<ThreadProps, "backHref" | "me" | "team" | "conv" | "messages" | "draft" | "unknownSend" | "asks"> {
   panel: Panel;
   /** Unread up to this inbound message; null when there is nothing new. */
   unreadUpTo: string | null;
@@ -77,7 +77,7 @@ export default function Conversation({ panel, unreadUpTo, ...thread }: Props) {
     if (label === "send") {
       setText("");
       setSent(true);
-      say("success", t.sent);
+      say("success", (out as { pending?: boolean }).pending ? t.asked : t.sent);
     }
     return out;
   };

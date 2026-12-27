@@ -16,7 +16,7 @@ import { GraphError, GraphNetworkError } from "../src/lib/meta/graph";
 import { summarize } from "../src/modules/analytics/overview";
 import { platformOf } from "../src/modules/integrations";
 import { AppError, certainlyNotSent, DatabaseError, isGone, PlatformError, publicError } from "../src/shared/errors";
-import type { WorkspaceRow } from "../src/shared/types";
+import type { ChannelRow, WorkspaceRow } from "../src/shared/types";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const NOBODY = "99999999-9999-4999-8999-999999999999";
@@ -68,7 +68,9 @@ describe("another workspace's things", () => {
 
   it("a draft of theirs can't be sent through a conversation of mine", async () => {
     const { draft, ch } = await twoWorkspaces();
-    const own = await world.conversation(me.ws, ch, { key: "C2" });
+    const { id: _, created_at: __, ...page } = ch;
+    const mine = (await world.insert("channels", { ...page, workspace_id: me.ws.id, external_id: "MINE", page_id: "MINE" })) as unknown as ChannelRow;
+    const own = await world.conversation(me.ws, mine, { key: "C2" });
     expect((await act(own.conv.id, { action: "reply", text: "أهلا", draftId: draft!.id })).status).toBe(409);
     expect(world.sent).toHaveLength(0);
   });

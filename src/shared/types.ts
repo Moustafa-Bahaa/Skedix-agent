@@ -42,6 +42,12 @@ export interface ChannelRow {
   sync_gaps?: SyncGap[];
   /** Goes up with every saved sync, so overlapping runs can't overwrite each other's progress. */
   sync_rev?: number;
+  /** When its workspace disconnected it. */
+  released_at?: string | null;
+  /** Set: another workspace has the page now. This row, and the conversations on it, can only be read. */
+  moved_at?: string | null;
+  /** After a move: private messages since then are still to be read from the platform, once (see sync.ts). */
+  messages_from?: string | null;
   created_at: string;
 }
 
@@ -220,6 +226,10 @@ export interface ApprovalRow {
   decided_by: string | null;
   decided_at: string | null;
   note: string | null;
+  /** Who wrote it. Null: the agent. */
+  created_by?: string | null;
+  /** Who carried it out. Null: nobody yet, or a job after the person's own request was cut off. */
+  executed_by?: string | null;
   execution_started_at: string | null;
   executed_at: string | null;
   error: string | null;
@@ -326,7 +336,11 @@ export interface ActionRow {
   target_id: string;
   status: ActionStatus;
   attempts: number;
+  /** Who sent it: whoever pressed the button. Null: Skedix, by itself or for an approval that was given before. */
   actor_user_id: string | null;
+  /** Who wrote the words. Null: the agent, or one of the owner's fixed replies. */
+  created_by?: string | null;
+  approved_by?: string | null;
   resolved_by: string | null;
   external_id: string | null;
   error: string | null;

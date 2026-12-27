@@ -1,5 +1,5 @@
-import { findConversation, logAction, memberRole, setAssignee, setReadUpTo } from "@/lib/db";
-import { AppError, DatabaseError, NotFoundError } from "@/shared/errors";
+import { findConversation, findOwnChannel, logAction, memberRole, setAssignee, setReadUpTo } from "@/lib/db";
+import { AppError, DatabaseError, NotFoundError, PageNotLiveError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import { isUuid } from "@/shared/text";
 import type { ConversationRow, WorkspaceRow } from "@/shared/types";
@@ -18,6 +18,7 @@ async function own(ws: WorkspaceRow, id: string): Promise<ConversationRow> {
 /** Gives it to a member of this workspace, or to nobody. */
 export async function assign(ws: WorkspaceRow, conversationId: string, to: string | null, actor: string) {
   const conv = await own(ws, conversationId);
+  if ((await findOwnChannel(ws.id, conv.channel_id))?.moved_at) throw new PageNotLiveError("page_moved");
   if (to && (!isUuid(to) || !(await memberRole(ws.id, to)))) throw new AppError(400, "الشخص ده مش في الفريق", "assignee_not_member");
   if ((conv.assigned_to ?? null) === to) return;
   await setAssignee(ws.id, conv.id, to).catch((err) => {

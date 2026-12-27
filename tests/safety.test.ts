@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { minutesAgo, newWorld, world } from "./helpers/world";
+import { getChannel, minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 const pending: Promise<unknown>[] = [];
@@ -10,7 +10,7 @@ import { retryFailed } from "../src/lib/agent";
 import { handleEvent } from "../src/modules/events/engine";
 import { sendOwnerReply } from "../src/modules/approvals/owner-actions";
 import { BrandProfileSchema } from "../src/lib/brand";
-import { countBuckets, countWaiting, getChannel, listConversations } from "../src/lib/db";
+import { countBuckets, countWaiting, listConversations } from "../src/lib/db";
 import type { IncomingComment } from "../src/shared/types";
 import { decide, violatesBrand } from "../src/lib/policy";
 import { syncChannel } from "../src/lib/sync";

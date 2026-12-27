@@ -72,7 +72,7 @@ export default function Copilot({ panel, conv, me, busy, run, onUse, onClose, as
       <div className={s.copilotBody}>
         {panel.escalation && <Notice tone="warning">{words.urgent[panel.escalation]}</Notice>}
 
-        {panel.advice.length > 0 && (
+        {!conv.moved && panel.advice.length > 0 && (
           <section>
             <h3>{t.next}</h3>
             <ul className={s.steps}>
@@ -108,7 +108,7 @@ export default function Copilot({ panel, conv, me, busy, run, onUse, onClose, as
                     <small dir="auto">{r.label}</small>
                     <p dir="auto">{r.text}</p>
                     {r.doubt && <Tag tone="warning" icon="triangle-alert">{t.check(explain(r.doubt, locale))}</Tag>}
-                    <Button size="sm" icon="corner-up-left" disabled={!conv.canSend} onClick={() => onUse(r.text)}>
+                    <Button size="sm" icon="corner-up-left" disabled={!conv.canSend || conv.moved} onClick={() => onUse(r.text)}>
                       {t.use}
                     </Button>
                   </li>
@@ -116,12 +116,12 @@ export default function Copilot({ panel, conv, me, busy, run, onUse, onClose, as
               </ul>
             </>
           ) : (
-            <p className={s.muted}>{t.summaryHint}</p>
+            <p className={s.muted}>{conv.moved ? all.note.moved : t.summaryHint}</p>
           )}
           {failed && <Notice tone="error">{t.failed}</Notice>}
-          <Button size="sm" icon="sparkles" tone={help ? "quiet" : "default"} busy={busy === "assist"} disabled={busy !== null} onClick={ask}>
+          {!conv.moved && <Button size="sm" icon="sparkles" tone={help ? "quiet" : "default"} busy={busy === "assist"} disabled={busy !== null} onClick={ask}>
             {busy === "assist" ? t.asking : help ? t.again : t.ask}
-          </Button>
+          </Button>}
         </section>
 
         <section>

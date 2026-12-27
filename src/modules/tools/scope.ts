@@ -29,7 +29,7 @@ export interface ToolScope {
   /** A person asked for a draft, or this is old: nothing is sent, whatever the settings say. */
   draftOnly: boolean;
   /** Set by the tool engine, after it has used the approval up. Anything a caller puts here is ignored. */
-  approval?: { id: string; by: string | null; draftId: string | null } | null;
+  approval?: { id: string; by: string | null; draftId: string | null; author: string | null; executor: string | null } | null;
   /** The agent run this is part of. Set by the tool engine. */
   runId?: string | null;
   /** Whether the owner answered or closed the conversation since the work began. */

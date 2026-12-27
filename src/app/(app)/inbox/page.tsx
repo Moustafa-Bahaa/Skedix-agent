@@ -6,9 +6,11 @@ import { inbox } from "@/i18n/text/inbox";
 import { requirePage } from "@/lib/auth";
 import { countBuckets, countFocus, findConversation, findOwnChannel, listChannels, openAction, pendingDraft, recentMessages } from "@/lib/db";
 import { listMembers } from "@/lib/members";
+import { PERSON } from "@/modules/approvals/authority";
 import { canReplyPrivately, isStuck } from "@/modules/conversations/rules";
 import { attachmentsOf, copilotPanel } from "@/modules/copilot/panel";
 import { inboxPage, inboxQuery, rowOf } from "@/modules/inbox/list";
+import { mayDecide, membersMaySend } from "@/modules/policy/settings";
 import { log } from "@/shared/log";
 import { LinkButton } from "@/ui/Button";
 import { cx } from "@/ui/cx";
@@ -30,7 +32,7 @@ const query = (sp: SP) => new URLSearchParams(Object.entries(sp).filter((e): e i
 const href = (sp: SP) => (query(sp) ? `/inbox?${query(sp)}` : "/inbox");
 
 export default async function InboxPage({ searchParams }: { searchParams: Promise<SP> }) {
-  const [{ ws, user }, sp, t, c, f] = await Promise.all([requirePage(), searchParams, getText(inbox), getText(common), getFormat()]);
+  const [{ ws, user, role }, sp, t, c, f] = await Promise.all([requirePage(), searchParams, getText(inbox), getText(common), getFormat()]);
   const focusCounts = await countFocus(ws.id, user.id);
   // Without the columns behind it (migration 0012) a focus would be an error, so it is ignored.
   const q = inboxQuery(focusCounts ? sp : { ...sp, f: undefined });
@@ -48,6 +50,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   /** How a teammate is called on screen: the part of the email people recognize. */
   const team = members.map((m) => ({ id: m.id, name: m.email?.split("@")[0] ?? t.member(m.id.slice(0, 4)) }));
 
+  /** What this person writes needs an admin first. The server decides again when it is sent. */
+  const asks = role === "member" && !membersMaySend(ws);
   const conv = sp.c ? await findConversation(ws.id, sp.c).catch(() => null) : null;
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
   let open: React.ReactNode = null;
@@ -65,11 +69,12 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
           id: conv.id, kind: conv.kind, platform: conv.platform, status: conv.status, category: conv.category, contactName: conv.contact_name, postText: conv.post_text, error: conv.error, decisionReason: conv.decision_reason,
           channelName: channel.platform === "instagram" ? (channel.username ?? channel.name) : channel.name,
           canSend: conv.kind === "comment" || canReplyPrivately(conv.last_inbound_at),
-          stuck: isStuck(conv), assignedTo: conv.assigned_to ?? null,
+          stuck: isStuck(conv), assignedTo: conv.assigned_to ?? null, moved: Boolean(channel.moved_at), connected: channel.status === "active",
         }}
         unknownSend={unknown && { text: unknown.text, at: unknown.started_at }}
         messages={messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name, files: files[m.id] ?? [] }))}
-        draft={draft && { id: draft.id, text: draft.final_text ?? draft.text, confidence: draft.confidence, failed: Boolean(draft.error) }}
+        draft={draft && { id: draft.id, text: draft.final_text ?? draft.text, confidence: draft.model === PERSON ? null : draft.confidence, failed: Boolean(draft.error), byPerson: draft.model === PERSON }}
+        asks={{ typed: asks, draft: asks && (draft?.model === PERSON || !panel.approval || !mayDecide(ws, role, panel.approval.risk)) }}
         panel={panel}
         unreadUpTo={conv.unread ? conv.last_inbound_at : null}
       />
@@ -121,7 +126,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             ]}
           />
         </div>
-        <List key={query(base)} first={first} open={conv && channel ? rowOf(conv) : null} filters={query(base)} me={user.id} team={team} now={Date.now()} empty={empty} />
+        <List key={query(base)} first={first} open={conv && channel ? rowOf(conv) : null} filters={query(base)} me={user.id} team={team} asks={asks} now={Date.now()} empty={empty} />
       </section>
 
       {open ?? (

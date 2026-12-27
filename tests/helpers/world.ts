@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import { encryptSecret } from "../../src/lib/crypto";
+import { connectChannel, releaseChannel } from "../../src/lib/db";
 import type { ChannelRow, Platform, WorkspaceRow } from "../../src/shared/types";
 import { FakePostgrest } from "./fake-postgrest";
 
@@ -35,7 +36,7 @@ export type SendMode =
   | "drop" // the connection dies and nothing was posted
   | "reject"; // Meta says no
 
-export interface OwnReply { id: string; target: string; text: string; at: string }
+export interface OwnReply { id: string; target: string; text: string; at: string; /** The page token it was sent with. */ token?: string }
 export interface MetaComment { id: string; text: string; at: string; name?: string }
 
 export class World {
@@ -45,6 +46,14 @@ export class World {
   /** Whether Meta's read API shows the replies we posted. */
   readable = true;
   comments: MetaComment[] = [];
+  /** Comments hidden on the platform, and with whose token. */
+  hidden: { target: string; token: string }[] = [];
+  /** The page token Meta gives to whoever connects the page now. */
+  pageToken = "tok";
+  /** Private chats as Meta's read API lists them. */
+  /** Meta's answer when it won't list the page's chats. */
+  threadsFault: { code: number; message: string } | null = null;
+  threads: { person: string; messages: { id: string; text: string; at: string; fromPage?: boolean }[] }[] = [];
   telegram: string[] = [];
   /** What Telegram answers instead of taking the message. */
   telegramFault: { status: number; description: string } | null = null;
@@ -78,7 +87,10 @@ export class World {
 
   private meta(method: string, url: URL, init?: RequestInit): Promise<Response> | Response {
     const parts = url.pathname.split("/").filter(Boolean).slice(1);
-    if (method === "POST") return this.metaSend(parts, init);
+    if (parts[0] === "oauth") return Response.json({ access_token: "user-token" });
+    if (parts[1] === "accounts") return Response.json({ data: [{ id: "ACC", name: "page", access_token: this.pageToken }] });
+    if (parts[1] === "subscribed_apps") return Response.json({ success: true });
+    if (method === "POST") return this.metaSend(parts, init, url);
     const from = { id: "ACC", username: "page" };
     if (url.searchParams.has("ids")) {
       const out: Row = {};
@@ -96,6 +108,15 @@ export class World {
     if (this.listFault && ["media", "posts", "comments"].includes(edge)) return Response.json({ error: { message: "limit reached", code: 4 } }, { status: 400 });
     if (url.searchParams.get("after") === "EXPIRED") return Response.json({ error: { message: "Invalid cursor", code: 100 } }, { status: 400 });
     if (edge === "media" || edge === "posts") return Response.json({ data: [{ id: "POST1", comments_count: this.comments.length }] });
+    if (edge === "conversations" && !url.searchParams.has("user_id")) {
+      if (this.threadsFault) return Response.json({ error: this.threadsFault }, { status: 400 });
+      return Response.json({
+        data: this.threads.map((t) => ({
+          updated_time: t.messages.at(-1)!.at,
+          messages: { data: [...t.messages].reverse().map((m) => ({ id: m.id, message: m.text, created_time: m.at, from: { id: m.fromPage ? "ACC" : t.person, name: "ali" } })) },
+        })),
+      });
+    }
     if (edge === "conversations") {
       const own = this.readable ? this.sent.filter((s) => s.target === url.searchParams.get("user_id")) : [];
       return Response.json({ data: [{ id: "T1", messages: { data: own.map((s) => ({ id: s.id, message: s.text, created_time: s.at, from })) } }] });
@@ -113,20 +134,26 @@ export class World {
     return Response.json({ id: parts[0], message: "نص البوست", caption: "نص البوست", name: "ali" });
   }
 
-  private async metaSend(parts: string[], init?: RequestInit): Promise<Response> {
+  private async metaSend(parts: string[], init: RequestInit | undefined, url: URL): Promise<Response> {
     const mode = this.send;
     await wait(this.sendDelay);
     if (mode === "reject") return Response.json({ error: { message: "Invalid parameter", code: 100 } }, { status: 400 });
     if (mode === "drop") throw new TypeError("fetch failed");
     let target = parts[0];
     let text: string;
+    const form = parts[1] === "messages" ? null : new URLSearchParams(String(init?.body));
+    const token = form?.get("access_token") ?? url.searchParams.get("access_token") ?? "";
+    if (form && (form.has("is_hidden") || form.has("hide"))) {
+      this.hidden.push({ target, token });
+      return Response.json({ success: true });
+    }
     if (parts[1] === "messages") {
       const b = JSON.parse(String(init?.body));
       target = b.recipient.id;
       text = b.message.text;
-    } else text = new URLSearchParams(String(init?.body)).get("message") ?? "";
+    } else text = form!.get("message") ?? "";
     const id = `REPLY_${++this.n}`;
-    this.sent.push({ id, target, text, at: new Date().toISOString() });
+    this.sent.push({ id, target, text, at: new Date().toISOString(), token });
     if (mode === "accept_then_drop") throw new TypeError("fetch failed");
     if (mode === "accept_then_500") return Response.json({ error: { message: "Please retry", code: 2 } }, { status: 500 });
     return Response.json(parts[1] === "messages" ? { message_id: id } : { id });
@@ -261,4 +288,15 @@ export function geminiSays(body: Row, o: { text?: string; model?: string } = {})
     candidates: [{ content: { role: "model", parts: [{ text: o.text ?? JSON.stringify(data) }] }, finishReason: "STOP" }],
     modelVersion: o.model ?? "gemini-3.5-flash-lite", usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 40, thoughtsTokenCount: 10 },
   });
+}
+
+/** Moves a page to another workspace the way it really happens: one lets it go, the other connects it. Returns the new workspace's row. */
+export async function movePage(ch: ChannelRow, to: { id: string }): Promise<ChannelRow> {
+  await releaseChannel(ch.workspace_id, ch.id);
+  return connectChannel({ ...ch, workspace_id: to.id }, "00000000-0000-4000-8000-0000000000aa");
+}
+
+/** A page as it is in the database now, whoever it belongs to. */
+export async function getChannel(id: string): Promise<ChannelRow> {
+  return (await world.rows("channels")).find((c) => c.id === id) as unknown as ChannelRow;
 }

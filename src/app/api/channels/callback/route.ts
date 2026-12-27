@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { tokenEncryptionKey } from "@/config";
 import { requireApi } from "@/lib/auth";
 import { encryptSecret } from "@/lib/crypto";
-import { upsertChannel } from "@/lib/db";
+import { connectChannel } from "@/lib/db";
 import { subscribePage } from "@/lib/meta/graph";
 import { exchangeCode, listManagedPages, OAUTH_COOKIE } from "@/lib/meta/oauth";
 import { traced } from "@/lib/route";
@@ -25,7 +25,7 @@ export const GET = traced("connect", async (req: NextRequest) => {
   };
 
   try {
-    const { ws } = await requireApi({ admin: true });
+    const { ws, user } = await requireApi({ admin: true });
     const p = req.nextUrl.searchParams;
     const [state, wsId] = (req.cookies.get(OAUTH_COOKIE)?.value ?? "").split(".");
     if (!state || state !== p.get("state") || wsId !== ws.id) return back({ error: "انتهت مهلة الربط، جرب تاني", code: "connect_expired" });
@@ -44,7 +44,7 @@ export const GET = traced("connect", async (req: NextRequest) => {
       try {
         const token = encryptSecret(page.accessToken, key);
         await subscribePage(page.id, page.accessToken);
-        await upsertChannel({
+        await connectChannel({
           workspace_id: ws.id,
           platform: "facebook",
           external_id: page.id,
@@ -52,10 +52,10 @@ export const GET = traced("connect", async (req: NextRequest) => {
           name: page.name,
           username: null,
           access_token: token,
-        });
+        }, user.id);
         connected++;
         if (page.instagram) {
-          await upsertChannel({
+          await connectChannel({
             workspace_id: ws.id,
             platform: "instagram",
             external_id: page.instagram.id,
@@ -63,7 +63,7 @@ export const GET = traced("connect", async (req: NextRequest) => {
             name: page.instagram.username ?? page.instagram.name ?? page.name,
             username: page.instagram.username,
             access_token: token,
-          });
+          }, user.id);
           connected++;
         }
       } catch (err) {

@@ -28,12 +28,14 @@ function said(err: unknown) {
 /** Replies to, or closes, several conversations at once. Each one is handled on its own; failures are reported. */
 export async function POST(req: NextRequest) {
   try {
-    const { ws, user } = await requireApi();
+    const { ws, user, role } = await requireApi();
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Bad request", code: "invalid_request" }, { status: 400 });
     const b = parsed.data;
     const deadline = Date.now() + 50_000;
     const done: string[] = [];
+    /** Not sent: each waits for an admin, as one reply would. */
+    const pending: string[] = [];
     const failed: { id: string; error: string; code: ErrorCode; params?: ErrorParams }[] = [];
     const gone: string[] = [];
     const left: string[] = [];
@@ -49,7 +51,11 @@ export async function POST(req: NextRequest) {
         else {
           if (done.length || failed.length) await sleep(GAP_MS);
           const conv = await findConversation(ws.id, id);
-          await sendOwnerReply(ws, id, personalizeReply(b.text, conv?.contact_name ?? null), undefined, user.id);
+          const r = await sendOwnerReply(ws, id, personalizeReply(b.text, conv?.contact_name ?? null), undefined, user.id, role);
+          if ("pending" in r) {
+            pending.push(id);
+            continue;
+          }
         }
         done.push(id);
       } catch (err) {
@@ -60,7 +66,7 @@ export async function POST(req: NextRequest) {
         failed.push({ id, ...said(err) });
       }
     }
-    return NextResponse.json({ done, failed, left, gone });
+    return NextResponse.json({ done, pending, failed, left, gone });
   } catch (err) {
     return apiError(err);
   }

@@ -18,7 +18,7 @@ export const ERROR_CODES = [
   // the team and the workspace
   "assignee_not_member", "assignment_unavailable", "slug_taken", "slug_invalid", "invalid_email", "job_not_retryable", "job_already_finished",
   // connections
-  "channel_elsewhere", "platform_permission", "platform_busy", "platform_failed", "connect_expired", "connect_cancelled", "connect_no_code", "connect_no_pages", "connect_partial",
+  "channel_elsewhere", "page_moved", "page_busy", "channel_not_connected", "platform_permission", "platform_busy", "platform_failed", "connect_expired", "connect_cancelled", "connect_no_code", "connect_no_pages", "connect_partial",
   "telegram_not_ready", "not_configured",
   // ours
   "internal",
@@ -58,6 +58,13 @@ export class NotFoundError extends AppError {
 export class ConflictError extends AppError {
   constructor(message: string, code: ErrorCode = "conflict", params?: ErrorParams) {
     super(409, message, code, params);
+  }
+}
+
+/** The workspace doesn't have the page any more: it moved to another one, or it was disconnected. Nothing was sent. */
+export class PageNotLiveError extends ConflictError {
+  constructor(code: "page_moved" | "channel_not_connected") {
+    super(code === "page_moved" ? "الصفحة دي اتنقلت لمساحة عمل تانية. المحادثات القديمة هنا للقراءة بس." : "الصفحة دي مش مربوطة دلوقتي. اربطها تاني من الحسابات المربوطة.", code);
   }
 }
 

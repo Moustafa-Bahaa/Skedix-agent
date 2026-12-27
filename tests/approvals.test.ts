@@ -373,9 +373,12 @@ describe("who", () => {
     const policy = { approvers: { low: "member", medium: "member", high: "admin" } };
     const { ws, a, conv: c } = await asked({ text: "بكام؟", policy });
     const she = { id: HER, role: "member" as Role };
-    for (const p of [() => approve(ws, a.id, a.fingerprint, she), () => reject(ws, a.id, null, she), () => cancel(ws, a.id, null, she), () => sendOwnerReply(ws, c.id, "ابدأ بالأساسيات", a.draft_id!, HER, "member"), () => sendOwnerReply(ws, c.id, "معدل", a.draft_id!, HER, "member")]) {
+    for (const p of [() => approve(ws, a.id, a.fingerprint, she), () => reject(ws, a.id, null, she), () => cancel(ws, a.id, null, she)]) {
       await expect(p()).rejects.toMatchObject({ status: 403 });
     }
+    // Pressing send there finds the request that is waiting already: nothing is sent, and nothing new is asked.
+    expect(await sendOwnerReply(ws, c.id, a.content!, a.draft_id!, HER, "member")).toEqual({ ok: true, pending: true, approvalId: a.id });
+    expect(world.sent).toHaveLength(0);
     expect((await rows()).map((r) => r.status)).toEqual(["pending"]);
     await member(ws, HER, "admin");
     expect(await approve(ws, a.id, a.fingerprint, { ...she, role: "admin" })).toMatchObject({ status: "executed", decided_by: HER });
@@ -386,10 +389,12 @@ describe("who", () => {
     const { ws, a, conv: c } = await asked({ policy });
     expect(a.risk).toBe("medium");
     const send = (text: string) => sendOwnerReply(ws, c.id, text, a.draft_id!, HER, "member");
-    await expect(send("السعر 500 جنيه")).rejects.toMatchObject({ status: 403 }); // the new words are high risk
     await world.patch("approval_requests", a.id, { risk: "high" }); // for a reason the words alone don't show
-    await expect(send("تمام")).rejects.toMatchObject({ status: 403 });
-    expect([world.sent.length, (await rows()).length]).toEqual([0, 1]);
+    expect(await send(a.content!)).toMatchObject({ pending: true, approvalId: a.id });
+    expect(await send("السعر 500 جنيه")).toMatchObject({ pending: true }); // the new words are high risk
+    await expect(send("تمام")).rejects.toMatchObject({ status: 409 }); // that draft was replaced by hers
+    expect(world.sent).toHaveLength(0);
+    expect((await rows()).map((x) => x.status).sort()).toEqual(["cancelled", "pending"]);
   });
 
   it("is checked again when it is carried out: someone who left can't have approved", async () => {
@@ -418,7 +423,7 @@ describe("the tool engine and approvals", () => {
   it("only a real approval of this very call counts", async () => {
     const { ws, ch, a, conv: c, msg } = await asked();
     const granted = new Set(["reply:send"] as const);
-    const scope = { ...scopeOf(ws, ch, c, msg), approval: { id: a.id, by: ME, draftId: a.draft_id } }; // claimed by the caller: ignored
+    const scope = { ...scopeOf(ws, ch, c, msg), approval: { id: a.id, by: ME, draftId: a.draft_id, author: null, executor: ME } }; // claimed by the caller: ignored
     const call = (text: string, approvalId?: string) => executeTool(tools, { tool: "reply_to_instagram_comment", input: { text }, scope, granted, approvalId });
     const no = { ok: false, error: { code: "approval_required" } };
     expect(await call("ابدأ بالأساسيات")).toMatchObject(no);
@@ -485,7 +490,7 @@ describe("without the new table (migration 0010 not run)", () => {
     await processConversation(ws, ch, c.conv as unknown as ConversationRow, c.msg as unknown as MessageRow);
     const draft = (await world.rows("drafts"))[0];
     expect((await conv()).status).toBe("pending_approval");
-    await sendOwnerReply(ws, c.conv.id, String(draft.text), String(draft.id), ME);
+    await sendOwnerReply(ws, c.conv.id, String(draft.text), String(draft.id), ME, "owner");
     expect(world.sent).toHaveLength(1);
     expect((await conv()).status).toBe("replied");
   });

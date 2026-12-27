@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { databaseConfig } from "@/config";
 import { BUCKETS, MAX_INTERRUPTED, REASON, STUCK_MS, WAITING, type Bucket } from "@/modules/conversations/rules";
-import { ConflictError, DatabaseError } from "@/shared/errors";
+import { ConflictError, DatabaseError, PageNotLiveError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import { storable } from "@/shared/text";
 import type {
@@ -119,10 +119,6 @@ export async function listChannels(workspaceId: string): Promise<ChannelRow[]> {
   ) as ChannelRow[];
 }
 
-export async function getChannel(id: string): Promise<ChannelRow> {
-  return check(await db().from("channels").select("*").eq("id", id).single()) as ChannelRow;
-}
-
 export async function findChannel(platform: Platform, externalId: string): Promise<ChannelRow | null> {
   return check(
     await db()
@@ -140,30 +136,33 @@ export async function findOwnChannel(workspaceId: string, id: string): Promise<C
   return check(await db().from("channels").select("*").eq("workspace_id", workspaceId).eq("id", id).maybeSingle()) as ChannelRow | null;
 }
 
-/** Adds a channel, or reconnects it. A channel already in another workspace is refused. */
-export async function upsertChannel(c: Omit<ChannelRow, "id" | "created_at" | "status" | "error">) {
-  const existing = check(
-    await db().from("channels").select("*").eq("platform", c.platform).eq("external_id", c.external_id).maybeSingle(),
-  ) as ChannelRow | null;
-  if (existing && existing.workspace_id !== c.workspace_id && existing.status === "active") {
-    throw new ConflictError(`${c.name} متربطة بالفعل في مساحة عمل تانية`, "channel_elsewhere", { name: c.name });
+/**
+ * Connects a page: the only way a channel becomes active (SQL function in migration 0014). A row
+ * belongs to one workspace for good. When another workspace had the page before, that one keeps
+ * its row and its history, closed, and this one gets a row of its own.
+ */
+export async function connectChannel(c: Pick<ChannelRow, "workspace_id" | "platform" | "external_id" | "page_id" | "name" | "username" | "access_token">, actor: string): Promise<ChannelRow> {
+  for (let i = 0; ; i++) {
+    const res = await db().rpc("connect_channel", {
+      p_workspace: c.workspace_id, p_platform: c.platform, p_external_id: c.external_id, p_page_id: c.page_id, p_name: c.name, p_username: c.username, p_access_token: c.access_token, p_actor: actor,
+    });
+    if (res.error?.code === "SK001") throw new ConflictError(`${c.name} متربطة بالفعل في مساحة عمل تانية`, "channel_elsewhere", { name: c.name });
+    if (res.error?.code === "SK002") throw new ConflictError(`فيه رد لسه بيتبعت على ${c.name} من مكانها القديم. استنى دقيقة واربطها تاني.`, "page_busy", { name: c.name });
+    // 40P01: work of the old workspace held a conversation that the move wanted. Nothing changed; it is free a moment later.
+    if (res.error?.code === "40P01" && i < 3) continue;
+    return (check(res) as ChannelRow[])[0];
   }
-  if (existing) {
-    check(
-      await db()
-        .from("channels")
-        .update({ ...c, status: "active", error: null })
-        .eq("id", existing.id),
-    );
-    return existing.id;
-  }
-  const row = check(await db().from("channels").insert(c).select("id").single()) as { id: string };
-  return row.id;
+}
+
+/** Lets a page go: its token is deleted, and nothing can be sent on it. Its history stays. False when it was gone already. */
+export async function releaseChannel(workspaceId: string, id: string): Promise<boolean> {
+  const patch = { status: "disconnected", access_token: null, released_at: new Date().toISOString() };
+  return (check(await db().from("channels").update(patch).eq("workspace_id", workspaceId).eq("id", id).neq("status", "disconnected").select("id")) as { id: string }[]).length === 1;
 }
 
 export async function updateChannel(
   id: string,
-  patch: Partial<Pick<ChannelRow, "name" | "username" | "status" | "error" | "access_token" | "synced_at">>,
+  patch: Partial<Pick<ChannelRow, "name" | "username" | "status" | "error" | "access_token" | "synced_at" | "messages_from">>,
 ) {
   check(await db().from("channels").update(patch).eq("id", id));
 }
@@ -725,18 +724,23 @@ export async function listEditedReplies(workspaceId: string, limit = 8) {
 
 type NewAction = Pick<
   ActionRow,
-  "workspace_id" | "channel_id" | "conversation_id" | "message_id" | "draft_id" | "kind" | "idempotency_key" | "text" | "target_id" | "actor_user_id"
+  "workspace_id" | "channel_id" | "conversation_id" | "message_id" | "draft_id" | "kind" | "idempotency_key" | "text" | "target_id" | "actor_user_id" | "created_by" | "approved_by"
 >;
+
+/** SK003: the database refuses a reply on a page the workspace doesn't have (migration 0014). */
+const notLive = (e: DbError | null) => (e?.code === "SK003" ? new PageNotLiveError(e.message.includes("page_moved") ? "page_moved" : "channel_not_connected") : null);
 
 /**
  * Claims the right to send one reply. The unique indexes let exactly one caller through:
  * null means the intent was claimed before (and did not certainly fail), or another reply
- * in the conversation is unsettled.
+ * in the conversation is unsettled. Throws a PageNotLiveError when the workspace doesn't have
+ * the page any more: looked up by the database in the same moment as the claim.
  */
 export async function claimAction(a: NewAction): Promise<ActionRow | null> {
   const started_at = new Date().toISOString();
   const res = await db().from("outbound_actions").insert({ ...a, status: "sending", started_at }).select("*").single();
   if (!res.error) return res.data as ActionRow;
+  if (notLive(res.error)) throw notLive(res.error);
   if (res.error.code !== "23505") throw new DatabaseError(res.error.message, res.error.code);
   // Known intent: it may be claimed again only from "failed".
   const before = await findAction(a.idempotency_key);
@@ -744,13 +748,14 @@ export async function claimAction(a: NewAction): Promise<ActionRow | null> {
   const again = await db()
     .from("outbound_actions")
     .update({
-      status: "sending", attempts: before.attempts + 1, text: a.text, draft_id: a.draft_id, kind: a.kind, actor_user_id: a.actor_user_id,
+      status: "sending", attempts: before.attempts + 1, text: a.text, draft_id: a.draft_id, kind: a.kind, actor_user_id: a.actor_user_id, created_by: a.created_by, approved_by: a.approved_by,
       resolved_by: null, error: null, started_at, finished_at: null,
     })
     .eq("id", before.id)
     .eq("status", "failed")
     .select("*");
   if (again.error?.code === "23505") return null;
+  if (notLive(again.error)) throw notLive(again.error);
   return (check(again) as ActionRow[])[0] ?? null;
 }
 
@@ -787,6 +792,11 @@ export async function ownerRepliedSince(conversationId: string, sinceIso: string
       .limit(1),
   ) as { id: string }[];
   return rows.length > 0;
+}
+
+/** Whether any reply went out in this conversation since a moment, whoever sent it. */
+export async function repliedSince(conversationId: string, sinceIso: string): Promise<boolean> {
+  return (check(await db().from("outbound_actions").select("id").eq("conversation_id", conversationId).eq("status", "sent").gte("finished_at", sinceIso).limit(1)) as { id: string }[]).length > 0;
 }
 
 export async function listActions(

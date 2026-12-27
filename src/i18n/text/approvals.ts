@@ -2,7 +2,7 @@ import { text } from "..";
 
 const ar = {
   title: "الموافقات",
-  hint: "الردود اللي المساعد عايز يبعتها ومحتاجة قرار شخص. اللي بتوافق عليه بيتبعت بالحرف.",
+  hint: "الردود اللي المساعد أو عضو في الفريق عايز يبعتها ومحتاجة قرار. اللي بتوافق عليه بيتبعت بالحرف.",
   tabsLabel: "حالة الطلبات",
   tabs: { pending: "مستنية", approved: "اتوافق عليها", rejected: "اترفضت", expired: "وقتها خلص", failed: "ماتنفذتش" },
   empty: {
@@ -25,6 +25,11 @@ const ar = {
   sources: "مكتوب من",
   noSources: "الرد ده مش معتمد على معلومة من عندك. راجع أي رقم أو وعد فيه.",
   note: "ملاحظة",
+  wroteBy: "كتبه",
+  approvedBy: "وافق عليه",
+  sentBy: "بعته",
+  bySkedix: "Skedix بعد الموافقة",
+  someone: "عضو سابق",
   until: (at: string) => `متاحة لحد ${at}`,
   approve: "وافق وابعت",
   approving: "بيتبعت...",
@@ -46,7 +51,7 @@ const ar = {
 
 export const approvals = text<typeof ar>(ar, {
   title: "Approvals",
-  hint: "Replies the assistant wants to send that need a person to decide. What you approve is sent word for word.",
+  hint: "Replies the assistant or a team member wants to send that need a decision. What you approve is sent word for word.",
   tabsLabel: "Request status",
   tabs: { pending: "Pending", approved: "Approved", rejected: "Rejected", expired: "Expired", failed: "Failed" },
   empty: {
@@ -69,6 +74,11 @@ export const approvals = text<typeof ar>(ar, {
   sources: "Written from",
   noSources: "This reply isn't based on any of your information. Check any number or promise in it.",
   note: "Note",
+  wroteBy: "Written by",
+  approvedBy: "Approved by",
+  sentBy: "Sent by",
+  bySkedix: "Skedix, after the approval",
+  someone: "A former member",
   until: (at) => `Open until ${at}`,
   approve: "Approve and send",
   approving: "Sending...",

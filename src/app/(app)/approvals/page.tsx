@@ -3,6 +3,7 @@ import { getText } from "@/i18n/server";
 import { approvals } from "@/i18n/text/approvals";
 import { requirePage } from "@/lib/auth";
 import { getDraft } from "@/lib/db";
+import { listMembers } from "@/lib/members";
 import { approvalQueue, pendingApprovals } from "@/modules/approvals/view";
 import { log } from "@/shared/log";
 import type { ApprovalStatus } from "@/shared/types";
@@ -24,6 +25,8 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
   const on = (Object.hasOwn(TABS, sp.v ?? "") ? sp.v : "pending") as Tab;
   const rows = (await Promise.all(TABS[on].map((status) => approvalQueue(ws, role, status)))).flat();
   const pending = await pendingApprovals(ws); // after the list, which first closes what expired
+  const team = rows.some((v) => v.request.created_by || v.request.decided_by) ? await listMembers(ws.id).catch((err) => (log.error("[approvals] team not read:", err), [])) : [];
+  const people = Object.fromEntries(team.map((m) => [m.id, m.email?.split("@")[0] ?? m.id.slice(0, 4)]));
   const views: Shown[] = await Promise.all(
     rows.map(async (v) => {
       // Only where someone still has to judge the reply.
@@ -36,7 +39,7 @@ export default async function ApprovalsPage({ searchParams }: { searchParams: Pr
       <PageHead title={t.title} hint={t.hint} />
       <Tabs label={t.tabsLabel} on={on} items={(Object.keys(TABS) as Tab[]).map((id) => ({ id, label: t.tabs[id], href: id === "pending" ? "/approvals" : `/approvals?v=${id}`, count: id === "pending" ? pending : undefined }))} />
       <Requests
-        key={on} views={views}
+        key={on} views={views} people={people}
         empty={
           <Card as="div">
             <Empty icon="badge-check" title={t.empty[on].title}>

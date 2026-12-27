@@ -1,12 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { minutesAgo, newWorld, world } from "./helpers/world";
+import { getChannel, minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
 import { recoverInterrupted } from "../src/lib/agent";
 import { handleEvent } from "../src/modules/events/engine";
 import { reopenConversation, sendOwnerReply, settleUnknownSend } from "../src/modules/approvals/owner-actions";
-import { claimAction, getChannel, moveAction } from "../src/lib/db";
+import { claimAction, moveAction } from "../src/lib/db";
 import { findLinks, restrictedLink } from "../src/lib/links";
 import { GraphError, GraphNetworkError } from "../src/lib/meta/graph";
 import { certainlyNotSent } from "../src/shared/errors";

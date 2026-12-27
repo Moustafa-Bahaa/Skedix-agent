@@ -31,7 +31,7 @@ export function inboxQuery(p: Partial<Record<"p" | "k" | "t" | "f" | "q", string
 /** Where a conversation stands, in one word. The screens have the names. */
 export type RowState =
   | "error" | "unknown_send" | "maybe_spam" | "needs_reply" | "stuck" | "waiting_meta" | "queued" | "reading" | "quick_reply" | "auto_reply"
-  | "answered_there" | "answered" | "no_words" | "done" | "spam" | "deleted" | "closed";
+  | "answered_there" | "answered" | "no_words" | "done" | "spam" | "deleted" | "closed" | "moved";
 
 export function stateOf(c: Pick<ConversationRow, "status" | "kind" | "decision_reason" | "last_inbound_at">): RowState {
   const r = c.decision_reason ?? "";
@@ -48,7 +48,7 @@ export function stateOf(c: Pick<ConversationRow, "status" | "kind" | "decision_r
     case "replied":
       return r === REASON.answeredOnPlatform ? "answered_there" : "answered";
     case "done":
-      return r === REASON.noWords ? "no_words" : "done";
+      return r === REASON.noWords ? "no_words" : r === REASON.pageMoved ? "moved" : "done";
     default:
       return r.startsWith("spam") || r === REASON.hiddenByOwner ? "spam" : r === REASON.deletedOnPlatform ? "deleted" : "closed";
   }

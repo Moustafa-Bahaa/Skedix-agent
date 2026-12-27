@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { tellOwner } from "@/modules/notifications/owner";
-import { AppError, certainlyNotSent, ConflictError } from "@/shared/errors";
+import { AppError, certainlyNotSent, ConflictError, PageNotLiveError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
 import { markDraftExecuted, markDraftNotPosted } from "./approval-store";
@@ -90,7 +90,10 @@ export interface SendRequest {
   key: string;
   text: string;
   draftId?: string | null;
+  /** Who sends it. */
   actor?: string | null;
+  createdBy?: string | null;
+  approvedBy?: string | null;
   /** Checked after the claim and before Meta: false gives the claim back. */
   stillWanted?: () => Promise<boolean>;
 }
@@ -105,12 +108,19 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
   const targetId =
     conv.kind === "message" || channel.platform === "instagram" ? conv.thread_key : (target?.external_id ?? conv.thread_key);
 
-  let action: ActionRow | null = null;
+  let action: ActionRow | "not live" | null = null;
   for (let i = 0; ; i++) {
+    // Also where the database makes sure that the workspace has the page, at this very moment.
     action = await claimAction({
       workspace_id: ws.id, channel_id: channel.id, conversation_id: conv.id, message_id: target?.id ?? null,
       draft_id: r.draftId ?? null, kind: r.kind, idempotency_key: r.key, text: r.text, target_id: targetId, actor_user_id: r.actor ?? null,
+      created_by: r.createdBy ?? null, approved_by: r.approvedBy ?? null,
+    }).catch((err) => {
+      // What goes out by itself simply has nothing left to do here; a person is told.
+      if (err instanceof PageNotLiveError && r.kind !== "owner_reply") return "not live" as const;
+      throw err;
     });
+    if (action === "not live") return { status: "superseded" };
     if (action) break;
     const same = await findAction(r.key);
     if (same?.status === "sent") {
@@ -124,10 +134,11 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
     await sleep(400);
   }
 
+  const claimed = action;
   let id: string;
   try {
     if (r.stillWanted && !(await r.stillWanted())) {
-      await insist(() => moveAction(action.id, "sending", { status: "failed", error: "no longer wanted", finished_at: new Date().toISOString() }));
+      await insist(() => moveAction(claimed.id, "sending", { status: "failed", error: "no longer wanted", finished_at: new Date().toISOString() }));
       return { status: "superseded" };
     }
     ({ id } = await deliver(channel, conv, targetId, r.text));
@@ -135,8 +146,8 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
     const definite = certainlyNotSent(err);
     const patch = { status: definite ? ("failed" as const) : ("unknown" as const), error: String(err), finished_at: new Date().toISOString() };
     // If even this can't be saved the row stays "sending": still blocked, and settled later by recoverSends.
-    await insist(() => moveAction(action.id, "sending", patch)).catch((e) => log.error("[send] could not record the outcome:", e));
-    await audit(ws, definite ? "send_failed" : "send_unknown", action, r.actor ?? null, String(err));
+    await insist(() => moveAction(claimed.id, "sending", patch)).catch((e) => log.error("[send] could not record the outcome:", e));
+    await audit(ws, definite ? "send_failed" : "send_unknown", claimed, r.actor ?? null, String(err));
     if (definite) throw err;
     await markUnresolved(conv.id).catch(() => {});
     if (r.kind !== "owner_reply") await tellUnknown(ws, conv.id); // a person sending sees it on screen
@@ -145,7 +156,7 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
 
   // Meta has the reply. Nothing from here on may look like a failure to the caller.
   try {
-    const sent = await insist(() => moveAction(action.id, "sending", { status: "sent", external_id: id, error: null, finished_at: new Date().toISOString() }));
+    const sent = await insist(() => moveAction(claimed.id, "sending", { status: "sent", external_id: id, error: null, finished_at: new Date().toISOString() }));
     if (sent) await finalize(ws, channel, conv, sent);
   } catch (err) {
     log.error(`[send] reply ${id} was posted but not fully saved; the next sync completes it:`, err);
@@ -195,7 +206,7 @@ async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: Conversatio
     ...(a.kind === "owner_reply" ? {} : { decision_reason: a.kind === "quick_reply" ? REASON.quickReply : REASON.autoReply }),
   });
   // The log row shares the action's id, so it is written once.
-  await logAction(ws, a.kind, conv.id, { platform: channel.platform, kind: conv.kind, text: a.text, actor: a.actor_user_id, draft: a.draft_id }, a.id);
+  await logAction(ws, a.kind, conv.id, { platform: channel.platform, kind: conv.kind, text: a.text, actor: a.actor_user_id, created_by: a.created_by ?? null, approved_by: a.approved_by ?? null, draft: a.draft_id }, a.id);
   await moveAction(a.id, "sent", { finalized_at: new Date().toISOString() });
 }
 

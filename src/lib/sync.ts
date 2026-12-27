@@ -1,12 +1,12 @@
 import { REASON } from "@/modules/conversations/rules";
-import { enqueue, handleEvent, resumeEvents, seenComments } from "@/modules/events/engine";
+import { enqueue, handleEvent, receive, resumeEvents, seenComments } from "@/modules/events/engine";
 import { classifyFailure, type Failure } from "@/modules/events/failures";
 import { platformOf } from "@/modules/integrations";
 import { PlatformError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import type { ChannelRow, IncomingComment, SyncGap, WorkspaceRow } from "@/shared/types";
 import { markAnsweredOnPlatform, processBacklog, releaseWaiting } from "./agent";
-import { listAllWorkspaces, listChannels, listOpenComments, saveSync, updateChannel, updateConversation } from "./db";
+import { listAllWorkspaces, logAction, listChannels, listOpenComments, saveSync, updateChannel, updateConversation } from "./db";
 import { restingChannels } from "./job-store";
 import { recoverSends } from "./outbound";
 
@@ -192,6 +192,23 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   return { found: found.length, handled: handled + rest.length, ...(failed ? { failed } : {}), ...(gaps.length ? { gaps: gaps.length } : {}) };
 }
 
+/**
+ * Once, after a page came from another workspace: private messages of the last day that nobody
+ * answered there. That workspace's copy stays closed to us, so they are read from the platform with our own
+ * access. They join the queue and end as drafts. What the webhook brought already is known by its id.
+ */
+async function takeOverMessages(ws: WorkspaceRow, ch: ChannelRow) {
+  if (!ch.messages_from) return;
+  try {
+    for (const ev of await platformOf(ch).unansweredMessages(ch, ch.messages_from)) await receive(ev, "sync", { place: { ws, channel: ch }, queue: REASON.backlog });
+  } catch (err) {
+    if (!(err instanceof PlatformError && (err.permission || err.refused))) throw err; // it may work next time
+    // The page didn't allow reading its messages: asking again won't help, and the owner can see why.
+    await logAction(ws, "messages_not_taken_over", ch.id, { page: ch.name, error: err.message.slice(0, 300) });
+  }
+  await updateChannel(ch.id, { messages_from: null });
+}
+
 export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: number): Promise<SyncResult> {
   const label = ch.username ?? ch.name;
   // Each step stands alone: when Meta won't list comments, interrupted work is still recovered.
@@ -202,6 +219,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
     });
   await step("send recovery", recoverSends(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
   const events = await step("event recovery", resumeEvents(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
+  await step("messages take-over", takeOverMessages(ws, ch));
   let error: string | undefined;
   let failure: Failure | undefined;
   let lostAccess: string | null = null;

@@ -1,4 +1,4 @@
-import type { ChannelRow, IncomingComment, PageReply, PostMetrics, SyncGap } from "@/shared/types";
+import type { ChannelRow, IncomingComment, IncomingMessage, PageReply, PostMetrics, SyncGap } from "@/shared/types";
 
 /**
  * What Skedix needs from a social platform. The agent, the sync and the reports know only
@@ -25,6 +25,8 @@ export interface SocialPlatform {
   // ---- Private messages ----
   /** The account's own latest messages to one person. */
   ownMessages(ch: ChannelRow, personId: string): Promise<PageReply[]>;
+  /** Private messages since a time in chats where the person wrote last, oldest first. */
+  unansweredMessages(ch: ChannelRow, sinceIso: string): Promise<IncomingMessage[]>;
   /** Best effort: null when it can't be read. */
   senderName(ch: ChannelRow, personId: string): Promise<string | null>;
 

@@ -37,10 +37,16 @@ export interface ThreadProps {
     assignedTo: string | null;
     /** The run that was preparing a reply was cut off. */
     stuck: boolean;
+    /** The page is another workspace's now: this can only be read. */
+    moved: boolean;
+    /** False: the page was disconnected, so nothing can be sent. */
+    connected: boolean;
   };
   messages: { id: string; out: boolean; text: string; at: string; by: string; author: string | null; files: { type: "image" | "video" | "audio" | "file"; url: string }[] }[];
   /** `failed`: the last attempt to send it was refused, so nothing was posted. */
-  draft: { id: string; text: string; confidence: number | null; failed: boolean } | null;
+  draft: { id: string; text: string; confidence: number | null; failed: boolean; byPerson: boolean } | null;
+  /** Whether an admin must approve what this person sends: their own words, and the draft as it is. */
+  asks: { typed: boolean; draft: boolean };
   /** A reply that may or may not have reached the platform. Nothing else is sent until it is settled. */
   unknownSend: { text: string; at: string } | null;
   /** Shared with the copilot (see Conversation.tsx). */
@@ -62,7 +68,7 @@ const ATTACHMENT = "(صورة أو ملف مرفق)";
 
 /** The middle of the inbox: what was said, and the answer. */
 export default function Thread(p: ThreadProps) {
-  const { backHref, me, team, conv, messages, draft, unknownSend, text, setText, reply, run, busy, err, sent, notFound, openCopilot, askHide } = p;
+  const { backHref, me, team, conv, messages, draft, unknownSend, asks, text, setText, reply, run, busy, err, sent, notFound, openCopilot, askHide } = p;
   const t = useText(inbox);
   const c = useText(common);
   const f = useFormat();
@@ -76,10 +82,12 @@ export default function Thread(p: ThreadProps) {
   const reason = conv.decisionReason ?? "";
   const closed = conv.status === "done" || conv.status === "ignored";
   const edited = draft && text.trim() !== draft.text.trim();
-  const blocked = busy !== null || !conv.canSend || Boolean(unknownSend);
+  const blocked = busy !== null || !conv.canSend || !conv.connected || Boolean(unknownSend);
+  const asking = draft && !edited ? asks.draft : asks.typed;
 
   const story =
-    conv.status === "auto_replied" ? t.note.auto
+    conv.moved ? t.note.moved
+    : conv.status === "auto_replied" ? t.note.auto
     : reason === REASON.answeredOnPlatform ? t.note.answeredThere(platform)
     : reason === REASON.deletedOnPlatform ? t.note.deleted
     : reason === REASON.waitingAutomation ? t.note.waitingMeta
@@ -90,6 +98,7 @@ export default function Thread(p: ThreadProps) {
   /** The one thing to know before answering, the most pressing first. */
   const warning =
     unknownSend ? null
+    : !conv.connected ? t.note.disconnected
     : !conv.canSend ? t.note.window(platform)
     : draft?.failed && busy !== "send" ? t.note.lastFailed(platform)
     : conv.status === "error" ? t.note.error
@@ -97,10 +106,11 @@ export default function Thread(p: ThreadProps) {
     : reason.startsWith("held: quick reply has a restricted link") ? t.note.restrictedLink
     : conv.status === "needs_owner" && reason === REASON.interrupted ? t.note.interrupted
     : conv.status === "needs_owner" && !draft && (conv.category === "job_request" || conv.category === "complaint") ? t.note.byPerson(c.category[conv.category])
+    : asking ? t.note.needsApproval
     : null;
 
   const act = (label: Actions) => () => void run(label, { action: label });
-  const menu: MenuItem[] = closed
+  const menu: MenuItem[] = closed || conv.moved
     ? []
     : [
         ...(conv.kind === "comment"
@@ -131,6 +141,7 @@ export default function Thread(p: ThreadProps) {
           <Button size="sm" icon="sparkles" className={s.copilotButton} onClick={openCopilot}>
             {t.copilot.open}
           </Button>
+          {conv.moved ? null : <>
           {team.length > 0 && !closed && (
             <Select label={t.assignee} hideLabel size="sm" className={s.assignee} value={conv.assignedTo ?? ""} disabled={busy !== null} onChange={(e) => void run("assign", { action: "assign", to: e.target.value || null })}>
               <option value="">{t.nobody}</option>
@@ -151,6 +162,7 @@ export default function Thread(p: ThreadProps) {
               {t.close}
             </Button>
           )}
+          </>}
           {menu.length > 0 && (
             <Menu
               label={t.actions} items={menu}
@@ -193,6 +205,7 @@ export default function Thread(p: ThreadProps) {
 
       <div className={s.composer}>
         {story && <Notice>{story}</Notice>}
+        {!conv.moved && <>
         {unknownSend && (
           <Notice tone="error">
             <p>{t.unknown.what(platform, f.clock(unknownSend.at))}</p>
@@ -216,8 +229,8 @@ export default function Thread(p: ThreadProps) {
 
         {draft && !sent && (
           <div className={s.draftLine}>
-            <Tag tone={edited ? "neutral" : "brand"} icon={edited ? "pencil" : "sparkles"}>
-              {edited ? t.edited : t.draft}
+            <Tag tone={edited ? "neutral" : "brand"} icon={edited || draft.byPerson ? "pencil" : "sparkles"}>
+              {edited ? t.edited : draft.byPerson ? t.written : t.draft}
             </Tag>
             {draft.confidence !== null && (
               <span>
@@ -234,14 +247,15 @@ export default function Thread(p: ThreadProps) {
         <Textarea ref={reply} label={t.reply} hideLabel rows={3} maxLength={2000} placeholder={t.replyPlaceholder} disabled={!conv.canSend} value={text} onChange={(e) => setText(e.target.value)} />
         <div className={s.actions}>
           <Button tone="primary" icon="send" busy={busy === "send"} disabled={blocked || !text.trim()} onClick={() => void run("send", { action: "reply", text, draftId: draft?.id })}>
-            {busy === "send" ? t.sending : draft && !edited ? t.approveSend : t.send}
+            {busy === "send" ? t.sending : asking ? t.askApproval : draft && !edited ? t.approveSend : t.send}
           </Button>
           {conv.canSend && !unknownSend && conv.status !== "needs_owner" && (
-            <Button icon="sparkles" busy={busy === "redraft"} disabled={busy !== null} onClick={act("redraft")}>
+            <Button icon="sparkles" busy={busy === "redraft"} disabled={busy !== null || !conv.connected} onClick={act("redraft")}>
               {busy === "redraft" ? t.redrafting : draft ? t.redraft : t.copilot.act.redraft}
             </Button>
           )}
         </div>
+        </>}
       </div>
     </>
   );

@@ -47,6 +47,7 @@ export async function draftWeeklyPlan(
     .join("\n");
 
   return writeStructured({
+    purpose: "plan",
     system: baseSystem(brand, "Your job right now: propose next week's content plan."),
     prompt,
     schema: WeeklyPlanSchema,

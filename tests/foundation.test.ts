@@ -123,7 +123,7 @@ describe("errors", () => {
     const res = await act(conv.id, { action: "done" });
     expect(res.status).toBe(500);
     expect(JSON.stringify(await res.json())).not.toMatch(/database|\[db\]/);
-    expect(logged).toHaveBeenCalledWith("[api]", expect.any(DatabaseError));
+    expect(JSON.parse(logged.mock.calls[0][0])).toMatchObject({ level: "error", area: "api", source: "conversation", error: { name: "DatabaseError", code: "XX000" } });
   });
 
   it("publicError shows app errors as they are", () => {
@@ -154,7 +154,8 @@ describe("providers", () => {
       vi.resetModules();
       vi.doUnmock("../src/lib/llm");
       const calls: string[] = [];
-      const fake = (n: string) => ({ write: async () => calls.push(`${n}.write`), fast: async () => calls.push(`${n}.fast`) });
+      const answer = { data: {}, model: "m", usage: { input_tokens: 0, output_tokens: 0 } };
+      const fake = (n: string) => ({ write: async () => (calls.push(`${n}.write`), answer), fast: async () => (calls.push(`${n}.fast`), answer) });
       vi.doMock("../src/lib/llm/claude", () => ({ claudeProvider: fake("claude") }));
       vi.doMock("../src/lib/llm/gemini", () => ({ geminiProvider: fake("gemini") }));
       vi.stubEnv("AI_PROVIDER", name);

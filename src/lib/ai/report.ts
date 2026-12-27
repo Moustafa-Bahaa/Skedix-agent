@@ -42,6 +42,7 @@ export async function writeWeeklyReport(
   ].join("\n");
 
   return writeStructured({
+    purpose: "report",
     system: baseSystem(brand, "Your job right now: write the weekly performance report."),
     prompt,
     schema: WeeklyReportSchema,

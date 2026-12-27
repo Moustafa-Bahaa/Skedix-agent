@@ -1,8 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { scheduleConfig } from "@/config";
 import { isCronAuthorized } from "@/lib/cron-auth";
+import { traced } from "@/lib/route";
 import { drainBacklogAll } from "@/lib/sync";
 import { tick } from "@/modules/jobs/tick";
+import { log } from "@/shared/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,13 +21,13 @@ export const maxDuration = 300;
  * How often it is called is up to the scheduler; nothing here counts on it.
  * Called with "Authorization: Bearer <CRON_SECRET>".
  */
-export async function GET(req: NextRequest) {
+export const GET = traced("cron:sync", async (req: NextRequest) => {
   if (!isCronAuthorized(req.headers.get("authorization"), scheduleConfig().cronSecret)) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
   // ?only=backlog: a second scheduler entry that only works through queued comments.
   const only = req.nextUrl.searchParams.get("only");
   const out = only === "backlog" ? await drainBacklogAll() : await tick(Date.now() + 50_000);
-  console.log(`[cron] ${only ?? "sync"}`, JSON.stringify(out));
+  log.info(`[cron] ${only === "backlog" ? only : "sync"}`, { result: JSON.stringify(out) });
   return NextResponse.json(out);
-}
+});

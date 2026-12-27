@@ -67,10 +67,14 @@ export function asksForBusinessFact(text: string): boolean {
 /** Asks what something costs. */
 export const asksPrice = (text: string) => /سعر|اسعار|بكام|بكم|ثمن|تمنه|تمنها|تكلف|كام جنيه|\b(?:price|prices|cost|costs|how much)\b/.test(fold(text));
 
+/** A price is stored with its code; people, and drafts, call the money by its name. */
+const MONEY = [["egp", "جنيه"], ["usd", "دولار", "$"], ["sar", "ريال"], ["aed", "درهم"], ["kwd", "دينار"], ["eur", "€"]];
+const withMoneyNames = (source: string) => MONEY.filter((names) => names.some((n) => source.includes(n))).reduce((s, names) => `${s} ${names.join(" ")}`, source);
+
 /** A number, price, availability or guarantee in a reply that the approved answer does not contain. */
 export function unverifiedFact(reply: string, verified: string): string | null {
   const said = fold(reply);
-  const source = fold(verified);
+  const source = withMoneyNames(fold(verified));
   const known = new Set(source.match(/\d+(?:[.,:]\d+)*/g) ?? []);
   // Digits stuck to a Latin word are part of its name (HTML5, ES6).
   for (const m of said.matchAll(/(?<![a-z\d.,:])\d+(?:[.,:]\d+)*/g)) if (!known.has(m[0])) return m[0];

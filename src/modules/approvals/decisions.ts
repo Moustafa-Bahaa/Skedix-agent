@@ -12,6 +12,7 @@ import type { ToolRegistry } from "@/modules/tools/registry";
 import { replyToolFor } from "@/modules/tools/scope";
 import type { Permission, ToolResult } from "@/modules/tools/tool";
 import { AppError, ConflictError, NotFoundError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import { isUuid } from "@/shared/text";
 import type { ApprovalRow, ApprovalStatus, DraftRow, Role, WorkspaceRow } from "@/shared/types";
 import { fingerprintOf } from "./grants";
@@ -173,7 +174,7 @@ export async function decideInInbox(place: Place, draft: DraftRow, text: string,
   try {
     open = await pendingApprovalOf(draft.id);
   } catch (err) {
-    console.error("[approval] not read:", err); // the person decided; only the record is missing
+    log.error("[approval] not read:", err); // the person decided; only the record is missing
     return async () => {};
   }
   if (open && !mayDecide(ws, by.role, open.risk)) throw forbidden();
@@ -208,7 +209,7 @@ export async function decideInInbox(place: Place, draft: DraftRow, text: string,
     try {
       if ((await moveApproval(ws.id, mineRow.id, "approved", patch)) || patch.status === "executed") await audit(ws, `approval_${patch.status}`, mineRow, by.id);
     } catch (err) {
-      console.error("[approval] ending not recorded:", err);
+      log.error("[approval] ending not recorded:", err);
     }
   };
 }

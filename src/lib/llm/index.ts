@@ -1,9 +1,11 @@
 import type { z } from "zod";
 import { llmConfig } from "@/config";
+import { classifyFailure } from "@/modules/events/failures";
 import { unlessAborted } from "@/shared/abort";
+import { recordLlmCall } from "../llm-log";
 import { claudeProvider } from "./claude";
 import { geminiProvider } from "./gemini";
-import type { LlmProvider, ProviderName, StructuredArgs } from "./types";
+import { AiRefusalError, type LlmProvider, type ProviderName, type StructuredArgs, type StructuredResult } from "./types";
 
 export { AiRefusalError, type StructuredResult, type Usage } from "./types";
 
@@ -31,5 +33,22 @@ async function limited<T>(call: (signal: AbortSignal) => Promise<T>, own?: Abort
   }
 }
 
-export const writeStructured = <S extends z.ZodType>(args: StructuredArgs<S>) => limited((signal) => provider().write({ ...args, signal }), args.signal);
-export const fastStructured = <S extends z.ZodType>(args: StructuredArgs<S>) => limited((signal) => provider().fast({ ...args, signal }), args.signal);
+/** One call, timed and put on record however it ends. */
+async function call<S extends z.ZodType>(how: "write" | "fast", args: StructuredArgs<S>): Promise<StructuredResult<z.infer<S>>> {
+  const { provider: name, ...models } = llmConfig();
+  const about = { purpose: args.purpose, provider: name };
+  const asked = how === "write" ? models[name].writerModel : models[name].fastModel;
+  const started = Date.now();
+  try {
+    const r = await limited((signal) => provider()[how]({ ...args, signal }), args.signal);
+    await recordLlmCall({ ...about, model: r.model, status: "ok", error_kind: null, ms: Date.now() - started, input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens });
+    return r;
+  } catch (err) {
+    const status = err instanceof AiRefusalError ? "refused" : args.signal?.aborted && (args.signal.reason as { ending?: string } | undefined)?.ending !== "timed_out" ? "cancelled" : "failed";
+    await recordLlmCall({ ...about, model: asked, status, error_kind: status === "cancelled" ? null : classifyFailure(err).kind, ms: Date.now() - started, input_tokens: 0, output_tokens: 0 });
+    throw err;
+  }
+}
+
+export const writeStructured = <S extends z.ZodType>(args: StructuredArgs<S>) => call("write", args);
+export const fastStructured = <S extends z.ZodType>(args: StructuredArgs<S>) => call("fast", args);

@@ -3,6 +3,7 @@ import { enqueue, handleEvent, resumeEvents, seenComments } from "@/modules/even
 import { classifyFailure, type Failure } from "@/modules/events/failures";
 import { platformOf } from "@/modules/integrations";
 import { PlatformError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import type { ChannelRow, IncomingComment, SyncGap, WorkspaceRow } from "@/shared/types";
 import { markAnsweredOnPlatform, processBacklog, releaseWaiting } from "./agent";
 import { listAllWorkspaces, listChannels, listOpenComments, saveSync, updateChannel, updateConversation } from "./db";
@@ -103,7 +104,7 @@ async function storeQuietly(ws: WorkspaceRow, ch: ChannelRow, events: IncomingCo
     );
     for (const r of res) {
       if (r.status === "fulfilled") missing--;
-      else console.error(`[sync] ${ws.slug}/${ch.name} comment not stored:`, r.reason);
+      else log.error(`[sync] ${ws.slug}/${ch.name} comment not stored:`, r.reason);
     }
   }
   return missing;
@@ -181,7 +182,7 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
       // Space out replies sent without a person, so Meta doesn't read them as spam.
       if (r.status === "auto_replied") await new Promise((res) => setTimeout(res, 1500));
     } catch (err) {
-      console.error(`[sync] ${ws.slug}/${label} comment ${ev.externalId} failed:`, err);
+      log.error(`[sync] ${ws.slug}/${label} comment ${ev.externalId} failed:`, err);
     }
     handled++;
   }
@@ -196,7 +197,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
   // Each step stands alone: when Meta won't list comments, interrupted work is still recovered.
   const step = <T>(name: string, run: Promise<T>) =>
     run.catch((err) => {
-      console.error(`[sync] ${ws.slug}/${label} ${name} failed:`, err);
+      log.error(`[sync] ${ws.slug}/${label} ${name} failed:`, err);
       return undefined;
     });
   await step("send recovery", recoverSends(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
@@ -208,7 +209,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
     if (err instanceof PlatformError && err.permission) lostAccess = err.message.slice(0, 500);
     error = err instanceof Error ? err.message : String(err);
     failure = classifyFailure(err);
-    console.error(`[sync] ${ws.slug}/${label} failed:`, error);
+    log.error(`[sync] ${ws.slug}/${label} failed:`, error);
     return { found: 0, handled: 0 };
   });
   // The channel stays on (Meta may give the access back), but Settings says it must be connected again.
@@ -224,7 +225,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
 /** For an open inbox. A channel the platform asked us to leave alone is not read before its time. */
 export async function syncWorkspace(ws: WorkspaceRow, deadline = Date.now() + 45_000): Promise<SyncResult[]> {
   const out: SyncResult[] = [];
-  const resting = await restingChannels(ws.id).catch((err) => (console.error("[sync] resting channels not read:", err), new Set<string>()));
+  const resting = await restingChannels(ws.id).catch((err) => (log.error("[sync] resting channels not read:", err), new Set<string>()));
   for (const ch of await listChannels(ws.id)) {
     if (ch.status !== "active" || resting.has(ch.id)) continue;
     out.push(await syncChannel(ws, ch, deadline));
@@ -252,7 +253,7 @@ export async function drainBacklogAll(deadline = Date.now() + 52_000) {
     for (const ch of await listChannels(ws.id)) {
       if (ch.status !== "active" || Date.now() > deadline) continue;
       const r = await processBacklog(ws, ch, deadline, 8).catch((err) => {
-        console.error(`[backlog] ${ws.slug}/${ch.username ?? ch.name} failed:`, err);
+        log.error(`[backlog] ${ws.slug}/${ch.username ?? ch.name} failed:`, err);
         return { quick: 0, ai: 0, closed: 0 };
       });
       (out[ws.slug] ??= []).push({ channel: ch.username ?? ch.name, ...r });

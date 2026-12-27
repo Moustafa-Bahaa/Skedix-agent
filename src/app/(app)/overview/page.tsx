@@ -4,6 +4,7 @@ import { countBacklog, listChannels } from "@/lib/db";
 import { readAgentStats } from "@/modules/analytics/agent";
 import { inboxOverview } from "@/modules/analytics/overview";
 import { pendingApprovals } from "@/modules/approvals/view";
+import { log } from "@/shared/log";
 import { num, percent, seconds } from "../format";
 import Overview from "../inbox/Overview";
 import { Stats } from "../ui";
@@ -18,7 +19,7 @@ export default async function OverviewPage() {
     countBacklog(ws.id),
     listChannels(ws.id),
     pendingApprovals(ws),
-    readAgentStats(ws.id, 7).catch((err) => (console.error("[overview] agent not counted:", err), null)),
+    readAgentStats(ws.id, 7).catch((err) => (log.error("[overview] agent not counted:", err), null)),
   ]);
   const broken = channels.filter((c) => c.status === "error" || (c.status === "active" && c.error));
   return (

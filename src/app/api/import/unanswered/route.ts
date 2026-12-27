@@ -2,6 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, requireApi } from "@/lib/auth";
 import { countBacklog, listChannels } from "@/lib/db";
+import { limitRate } from "@/lib/rate-limit";
+import { traced } from "@/lib/route";
 import { REASON } from "@/modules/conversations/rules";
 import { enqueue, seenComments } from "@/modules/events/engine";
 import { platformOf } from "@/modules/integrations";
@@ -15,10 +17,13 @@ const Body = z.object({ posts: z.number().int().min(1).max(25).default(10) });
  * Collects comments on recent posts that were never answered and queues them.
  * The sync then answers them a few at a time. Safe to run again: known comments are skipped.
  */
-export async function POST(req: NextRequest) {
+export const POST = traced("import", async (req: NextRequest) => {
   try {
     const { ws } = await requireApi({ admin: true });
-    const { posts } = Body.parse((await req.json().catch(() => ({}))) ?? {});
+    const parsed = Body.safeParse((await req.json().catch(() => ({}))) ?? {});
+    if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    const { posts } = parsed.data;
+    await limitRate("import", ws.id);
     const deadline = Date.now() + 45_000;
     let found = 0;
     let added = 0;
@@ -41,4 +46,4 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     return apiError(err);
   }
-}
+});

@@ -1,4 +1,5 @@
 import { telegramConfig } from "@/config";
+import { callOut } from "./external";
 
 /**
  * Free alerts through a Telegram bot. The owner opens
@@ -15,11 +16,11 @@ export function telegramConnectLink(code: string) {
 }
 
 export async function telegramApi<T = unknown>(method: string, body: object): Promise<T> {
-  const res = await fetch(`https://api.telegram.org/bot${telegramConfig().botToken}/${method}`, {
+  const res = await callOut("telegram", method, `https://api.telegram.org/bot${telegramConfig().botToken}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(15_000),
+    timeoutMs: 15_000,
   });
   const json = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string };
   // The status tells whether trying again can help: 403 is a blocked bot, 429 too many messages.

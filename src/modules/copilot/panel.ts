@@ -5,6 +5,7 @@ import { advise, escalation, type Advice } from "@/modules/conversations/advice"
 import type { Classification } from "@/modules/conversations/classification";
 import { searchKnowledge } from "@/modules/knowledge/retrieve";
 import { customerMemory } from "@/modules/memory/customer";
+import { log } from "@/shared/log";
 import type { ApprovalRow, ChannelRow, ConversationRow, DraftRow, MessageRow, WorkspaceRow } from "@/shared/types";
 
 /** What the copilot shows beside a conversation. All of it is already known: no model, no platform call. */
@@ -29,7 +30,7 @@ interface Input {
 
 export async function copilotPanel({ ws, channel, conv, messages, draft, unknownSend, userId }: Input): Promise<Panel> {
   const msg = messages.filter((m) => m.direction === "in").at(-1) ?? null;
-  const quietly = <T>(what: string, p: Promise<T>, otherwise: T) => p.catch((err) => (console.error(`[copilot] ${what} not read:`, err), otherwise));
+  const quietly = <T>(what: string, p: Promise<T>, otherwise: T) => p.catch((err) => (log.error(`[copilot] ${what} not read:`, err), otherwise));
   const [found, customer, approval] = await Promise.all([
     msg ? quietly("knowledge", searchKnowledge(ws.id, brandOf(ws), msg.text.slice(0, 500), { about: conv.post_text, limit: 4 }), []) : [],
     msg ? quietly("customer", customerMemory({ ws, channel, conv, msg }), null) : null,
@@ -81,6 +82,6 @@ export function attachmentsIn(raw: unknown): Attachment[] {
 export async function attachmentsOf(ws: WorkspaceRow, conv: ConversationRow, messages: MessageRow[]): Promise<Record<string, Attachment[]>> {
   if (conv.kind !== "message") return {};
   const ids = messages.filter((m) => m.direction === "in").map((m) => m.id).slice(-60);
-  const raw = await rawOfMessages(ws.id, ids).catch((err) => (console.error("[copilot] attachments not read:", err), new Map<string, unknown>()));
+  const raw = await rawOfMessages(ws.id, ids).catch((err) => (log.error("[copilot] attachments not read:", err), new Map<string, unknown>()));
   return Object.fromEntries([...raw].map(([id, r]) => [id, attachmentsIn(r)] as const).filter(([, a]) => a.length));
 }

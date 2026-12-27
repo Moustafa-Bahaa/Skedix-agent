@@ -2,10 +2,11 @@ import { closeToolCall, openToolCall, recordToolCall } from "@/lib/tool-log";
 import { claimApproval } from "@/modules/approvals/grants";
 import { classifyFailure } from "@/modules/events/failures";
 import { unlessAborted } from "@/shared/abort";
+import { log } from "@/shared/log";
 import { authorize } from "./gate";
 import type { ToolRegistry } from "./registry";
 import { belongsTogether, type ToolScope } from "./scope";
-import type { AnyTool, CallStage, Done, Permission, ToolErrorCode, ToolResult } from "./tool";
+import { isRefusal, type AnyTool, type CallStage, type Done, type Permission, type ToolErrorCode, type ToolResult } from "./tool";
 
 export interface ToolCall {
   tool: string;
@@ -48,6 +49,7 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
   let input: unknown;
   let recordId: string | null = null;
   let approval: ToolScope["approval"] = null;
+  let verdict: string | undefined;
   let result: ToolResult;
 
   try {
@@ -69,6 +71,7 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
     stage = "policy";
     if (tool.risk === "high" && call.run && !call.run.onRecord) throw new Halt("not_recorded", "this run could not be recorded, so nothing is sent by itself");
     const v = await authorize(tool, scope, input);
+    verdict = v.verdict;
     if (v.verdict === "deny") throw new Halt("policy_denied", v.reason);
 
     stage = "approval";
@@ -107,5 +110,9 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
   }
   if (approval) result.approvalUsed = true;
   await (recordId ? closeToolCall(recordId, result) : recordToolCall(call, tool?.risk ?? null, result));
+  log[result.ok || isRefusal(result.error) ? "info" : "warn"]("[tool] finished", {
+    tool: call.tool, risk: tool?.risk, ok: result.ok, ms: result.ms, policy: verdict, approval: approval?.id, record: recordId,
+    ...(result.ok ? { why: tool?.risk === "high" ? result.detail : undefined } : { stage: result.error.stage, code: result.error.code, why: result.error.message }),
+  });
   return result;
 }

@@ -5,6 +5,7 @@ import { encryptSecret } from "@/lib/crypto";
 import { upsertChannel } from "@/lib/db";
 import { subscribePage } from "@/lib/meta/graph";
 import { exchangeCode, listManagedPages, OAUTH_COOKIE } from "@/lib/meta/oauth";
+import { traced } from "@/lib/route";
 import { publicError } from "@/shared/errors";
 
 export const runtime = "nodejs";
@@ -14,7 +15,7 @@ export const maxDuration = 60;
  * Meta sends the owner back here after the login dialog. Every Page they
  * allowed becomes a channel, and so does the Instagram account linked to it.
  */
-export async function GET(req: NextRequest) {
+export const GET = traced("connect", async (req: NextRequest) => {
   const back = (q: Record<string, string>) => {
     const url = new URL("/settings", req.nextUrl.origin);
     for (const [k, v] of Object.entries(q)) url.searchParams.set(k, v);
@@ -73,4 +74,4 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     return back({ error: publicError(err, "connect").message.slice(0, 300) });
   }
-}
+});

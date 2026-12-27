@@ -7,6 +7,7 @@ import { platformOf } from "@/modules/integrations";
 import { retryDelay } from "@/modules/jobs/job";
 import { enqueueQuietly } from "@/modules/jobs/queue";
 import { isGone } from "@/shared/errors";
+import { log } from "@/shared/log";
 import type { ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
 import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
 import {
@@ -155,7 +156,7 @@ export async function processBacklog(
     } catch (err) {
       await failMessageEvent(msg.id, err);
       await retryLater(ws, conv.id, msg.id, err);
-      console.error(`[backlog] conversation ${conv.id} failed:`, err);
+      log.error(`[backlog] conversation ${conv.id} failed:`, err);
     }
   }
   return { quick, ai, closed };
@@ -245,7 +246,7 @@ export async function processConversation(
     }
     return await runAgent({ type: "answer_message", ws, channel, conv: now, msg, draftOnly: o.draftOnly ?? false, ownerActed });
   } finally {
-    await releaseMessage(msg.id).catch((err) => console.error("[agent] lease not released:", err));
+    await releaseMessage(msg.id).catch((err) => log.error("[agent] lease not released:", err));
   }
 }
 

@@ -1,5 +1,6 @@
 import type { JobRow, JobStatus } from "@/shared/types";
 import { check, db } from "./db";
+import { everyPage } from "./metrics-store";
 
 /**
  * The jobs table (migration 0011). Taking a job is one SQL statement in the database, so two
@@ -36,6 +37,17 @@ export async function listJobs(workspaceId: string, status: JobStatus | null, li
   let q = table().select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(limit);
   if (status) q = q.eq("status", status);
   return check(await q) as JobRow[];
+}
+
+export type JobFacts = Pick<JobRow, "type" | "status" | "run_at" | "attempts" | "lease_until">;
+/** What is waiting or running now, and what gave up lately. */
+export async function listJobFacts(workspaceId: string, sinceIso: string): Promise<JobFacts[]> {
+  const read = (statuses: string[], since?: string) =>
+    everyPage<JobFacts>((from, to) => {
+      const q = table().select("type,status,run_at,attempts,lease_until").eq("workspace_id", workspaceId).in("status", statuses);
+      return (since ? q.gte("finished_at", since) : q).order("run_at").range(from, to);
+    });
+  return (await Promise.all([read(["queued", "running"]), read(["failed"], sinceIso)])).flat();
 }
 
 /** A waiting job ends at once; a running one is asked to stop and is not tried again. Null when it is over. */

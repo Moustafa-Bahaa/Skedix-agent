@@ -3,6 +3,7 @@ import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { tellOwner } from "@/modules/notifications/owner";
 import { AppError, certainlyNotSent, ConflictError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
 import { markDraftExecuted, markDraftNotPosted } from "./approval-store";
 import {
@@ -134,7 +135,7 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
     const definite = certainlyNotSent(err);
     const patch = { status: definite ? ("failed" as const) : ("unknown" as const), error: String(err), finished_at: new Date().toISOString() };
     // If even this can't be saved the row stays "sending": still blocked, and settled later by recoverSends.
-    await insist(() => moveAction(action.id, "sending", patch)).catch((e) => console.error("[send] could not record the outcome:", e));
+    await insist(() => moveAction(action.id, "sending", patch)).catch((e) => log.error("[send] could not record the outcome:", e));
     await audit(ws, definite ? "send_failed" : "send_unknown", action, r.actor ?? null, String(err));
     if (definite) throw err;
     await markUnresolved(conv.id).catch(() => {});
@@ -147,7 +148,7 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
     const sent = await insist(() => moveAction(action.id, "sending", { status: "sent", external_id: id, error: null, finished_at: new Date().toISOString() }));
     if (sent) await finalize(ws, channel, conv, sent);
   } catch (err) {
-    console.error(`[send] reply ${id} was posted but not fully saved; the next sync completes it:`, err);
+    log.error(`[send] reply ${id} was posted but not fully saved; the next sync completes it:`, err);
   }
   return { status: "sent", id };
 }
@@ -158,10 +159,10 @@ export async function markUnresolved(conversationId: string) {
 }
 
 const tellUnknown = (ws: WorkspaceRow, conversationId: string) =>
-  tellOwner(ws, { about: "send_unknown", conversationId }).catch((e) => console.error("[telegram]", (e as Error).message));
+  tellOwner(ws, { about: "send_unknown", conversationId }).catch((e) => log.error("[telegram]", e));
 
 async function audit(ws: WorkspaceRow, kind: string, a: ActionRow, actor: string | null, detail: string | null) {
-  await logAction(ws, kind, a.conversation_id, { action: a.id, attempt: a.attempts, kind: a.kind, actor, detail }).catch((e) => console.error("[audit]", e));
+  await logAction(ws, kind, a.conversation_id, { action: a.id, attempt: a.attempts, kind: a.kind, actor, detail }).catch((e) => log.error("[audit]", e));
 }
 
 /**
@@ -181,7 +182,7 @@ async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: Conversatio
     created_at: at,
   });
   if (a.draft_id) await updateDraft(a.draft_id, { status: "sent", final_text: a.text, error: null, sent_external_id: a.external_id, decided_at: at });
-  if (a.draft_id) await markDraftExecuted(a.draft_id, at).catch((err) => console.error("[approval] not marked as carried out:", err));
+  if (a.draft_id) await markDraftExecuted(a.draft_id, at).catch((err) => log.error("[approval] not marked as carried out:", err));
   // Leaves the conversation alone if the person wrote again after this reply started. The
   // message being answered never counts as "again", even if Meta's clock runs ahead of ours.
   const answered = a.message_id ? await messageTime(a.message_id) : null;
@@ -252,7 +253,7 @@ export async function recoverSends(ws: WorkspaceRow, channel: ChannelRow, deadli
       await audit(ws, "send_unknown", moved, null, "interrupted while sending");
       await tellUnknown(ws, a.conversation_id);
     } catch (err) {
-      console.error(`[send] interrupted reply ${a.id} not marked:`, err);
+      log.error(`[send] interrupted reply ${a.id} not marked:`, err);
     }
   }
   for (const a of await listActions(channel.id, "sent", { notFinalized: true })) {
@@ -262,12 +263,12 @@ export async function recoverSends(ws: WorkspaceRow, channel: ChannelRow, deadli
       await finalize(ws, channel, await getConversation(a.conversation_id), a);
       settled++;
     } catch (err) {
-      console.error(`[send] reply ${a.id} still can't be completed:`, err); // the others must not wait for it
+      log.error(`[send] reply ${a.id} still can't be completed:`, err); // the others must not wait for it
     }
   }
   for (const a of await listActions(channel.id, "unknown", { finishedAfter: new Date(Date.now() - lookBackMs).toISOString() })) {
     if (Date.now() > deadline) break;
-    if (await reconcile(ws, channel, a).catch((e) => (console.error("[send] reconcile failed:", e), false))) settled++;
+    if (await reconcile(ws, channel, a).catch((e) => (log.error("[send] reconcile failed:", e), false))) settled++;
   }
   return settled;
 }
@@ -284,7 +285,7 @@ export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv
   const moved = await moveAction(a.id, "unknown", { status: "failed", resolved_by: actor, error: "a person confirmed it was not posted" });
   if (moved) {
     await audit(ws, "send_not_posted", moved, actor, null);
-    if (moved.draft_id) await markDraftNotPosted(moved.draft_id).catch((err) => console.error("[approval] not corrected:", err));
+    if (moved.draft_id) await markDraftNotPosted(moved.draft_id).catch((err) => log.error("[approval] not corrected:", err));
     await updateConversation(conv.id, { status: "pending_approval", decision_reason: REASON.notPosted });
   }
   return { settled: Boolean(moved) };

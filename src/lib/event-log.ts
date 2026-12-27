@@ -1,5 +1,6 @@
 import type { EventSource, NormalizedEvent } from "@/modules/events/event";
 import { classifyFailure, nextAttempt, type Failure } from "@/modules/events/failures";
+import { log } from "@/shared/log";
 import { storable } from "@/shared/text";
 import type { ChannelRow, EventRow, InvalidEvent } from "@/shared/types";
 import { check, db } from "./db";
@@ -107,7 +108,7 @@ const done = (result: string) => ({ status: "processed", result, error: null, er
 const failure = (f: Failure) => ({ status: "failed", error: storable(f.message), error_kind: f.kind, retryable: f.retryable, claimed_until: null });
 
 /** Bookkeeping must never undo or hide the work itself, so these log instead of throwing. */
-const quietly = (what: string, run: Promise<unknown>) => run.then(() => {}, (err) => console.error(`[events] ${what} not recorded:`, err));
+const quietly = (what: string, run: Promise<unknown>) => run.then(() => {}, (err) => log.error(`[events] ${what} not recorded:`, err));
 
 export const finishEvent = (id: string, result: string, link: { conversation_id?: string; message_id?: string } = {}) =>
   quietly(`outcome of ${id}`, (async () => check(await table().update({ ...link, ...done(result) }).eq("id", id)))());

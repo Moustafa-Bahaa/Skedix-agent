@@ -1,3 +1,4 @@
+import { log } from "@/shared/log";
 import type { Role } from "@/shared/types";
 import { check, db } from "./db";
 
@@ -29,6 +30,6 @@ export async function listMembers(workspaceId: string): Promise<Member[]> {
     user_id: string; role: Role; created_at: string;
   }[];
   return Promise.all(
-    rows.map(async (r) => ({ id: r.user_id, role: r.role, joinedAt: r.created_at, email: await emailOf(r.user_id).catch((err) => (console.error("[members] email not read:", (err as Error).message), null)) })),
+    rows.map(async (r) => ({ id: r.user_id, role: r.role, joinedAt: r.created_at, email: await emailOf(r.user_id).catch((err) => (log.error("[members] email not read:", err), null)) })),
   );
 }

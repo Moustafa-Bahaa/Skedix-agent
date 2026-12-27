@@ -4,6 +4,7 @@ import { draftKey, sendOnce, textKey, type SendOutcome } from "@/lib/outbound";
 import { REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { isGone } from "@/shared/errors";
+import { log } from "@/shared/log";
 import type { ChannelRow, ConversationRow, DraftRow, MessageRow, WorkspaceRow } from "@/shared/types";
 
 /** Carrying out what a person decided, whether they pressed the button in the inbox or approved a request. */
@@ -34,7 +35,7 @@ export async function sendDecidedReply({ ws, channel, conv, target, actor }: To,
       await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: REASON.deletedOnPlatform });
       return { status: "gone" };
     }
-    if (draft) await updateDraft(draft.id, { final_text: text, error: String(err) }).catch((e) => console.error("[draft] failed attempt not noted:", e));
+    if (draft) await updateDraft(draft.id, { final_text: text, error: String(err) }).catch((e) => log.error("[draft] failed attempt not noted:", e));
     throw err;
   }
 }

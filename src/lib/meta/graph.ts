@@ -3,6 +3,7 @@ import { metaConfig, tokenEncryptionKey } from "@/config";
 import { PlatformError } from "@/shared/errors";
 import type { ChannelRow, PostMetrics } from "@/shared/types";
 import { decryptSecret } from "../crypto";
+import { callOut } from "../external";
 
 /**
  * Graph API client. Every call runs with the Page token of one channel
@@ -40,9 +41,10 @@ export class GraphNetworkError extends PlatformError {
 const TIMEOUT_MS = 20_000;
 const NEVER_CONNECTED = new Set(["ENOTFOUND", "ECONNREFUSED", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH"]);
 
-async function call(url: URL, init: RequestInit): Promise<Response> {
+/** One request to Meta. Any fault on the way comes out as a GraphNetworkError. */
+export async function callMeta(path: string, url: URL, init: RequestInit = {}): Promise<Response> {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    return await callOut("meta", path, url, { ...init, timeoutMs: TIMEOUT_MS });
   } catch (err) {
     const code = (err as { cause?: { code?: string } })?.cause?.code ?? "";
     throw new GraphNetworkError(`Graph API: ${(err as Error).message}${code ? ` (${code})` : ""}`, NEVER_CONNECTED.has(code));
@@ -70,12 +72,12 @@ export async function graph<T>(
   let res: Response;
   if (method === "GET" || method === "DELETE") {
     for (const [k, v] of Object.entries({ ...(opts.params ?? {}), ...auth })) url.searchParams.set(k, v);
-    res = await call(url, { method });
+    res = await callMeta(path, url, { method });
   } else if (opts.json) {
     for (const [k, v] of Object.entries(auth)) url.searchParams.set(k, v);
-    res = await call(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(opts.json) });
+    res = await callMeta(path, url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(opts.json) });
   } else {
-    res = await call(url, {
+    res = await callMeta(path, url, {
       method,
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ ...(opts.params ?? {}), ...auth }),

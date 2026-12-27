@@ -14,10 +14,10 @@ const CONTACT_HOSTS = ["wa.me", "wa.link", "whatsapp.com", "t.me", "telegram.me"
 const SHORTENERS = ["bit.ly", "tinyurl.com", "t.co", "goo.gl", "is.gd", "cutt.ly", "rb.gy", "ow.ly", "buff.ly", "shorturl.at", "rebrand.ly", "s.id", "lnkd.in", "linktr.ee", "bit.do", "tiny.cc", "t.ly", "v.gd", "qr.ae", "adf.ly", "soo.gd", "u.to", "trib.al", "shorte.st", "clck.ru", "short.gy"];
 /**
  * Any "name.ending" is a link, whatever the ending: a list of known endings would let new
- * ones through. Only file and library names (Node.js, app.tsx) are excused, and only
+ * ones through. Only file and library names and bits of code (Node.js, app.tsx, arr.length) are excused, and only
  * without a path. An Arabic ending must be a real one, since people skip the space after a full stop.
  */
-const NOT_LINKS = /\.(?:js|ts|jsx|tsx|mjs|cjs|json|css|scss|html|htm|php|java|kt|sql|yml|yaml|xml|toml|ini|env|lock|txt|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|exe|apk|dmg|vue|svelte)$/i;
+const NOT_LINKS = /\.(?:js|ts|jsx|tsx|mjs|cjs|json|css|scss|html|htm|php|java|kt|sql|yml|yaml|xml|toml|ini|env|lock|txt|csv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|svg|webp|mp[34]|exe|apk|dmg|vue|svelte|length|log|push|innerHTML)$/i;
 const DOMAIN = `(?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]*[\\p{L}\\p{N}])?\\.)+(?:xn--[a-z0-9-]+|[a-z]{2,24}|مصر|السعودية|السعوديه|امارات|قطر|عمان|الاردن|فلسطين|المغرب|تونس|الجزائر|سورية|العراق|شبكة|موقع|بازار|كوم)(?![\\p{L}\\p{N}-])(?!\\.[\\p{L}\\p{N}])`;
 const IP = /(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])(?::\d+)?(?:\/\S*)?/gu;
 const SCHEMES = /\b(?:tel|sms|mailto|whatsapp|tg|viber|intent|javascript|data|file|ftp):\/{0,2}[^\s]+/giu;

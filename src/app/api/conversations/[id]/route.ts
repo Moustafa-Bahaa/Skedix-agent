@@ -1,6 +1,8 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, requireApi } from "@/lib/auth";
+import { limitRate } from "@/lib/rate-limit";
+import { traced } from "@/lib/route";
 import { assist } from "@/modules/copilot/assist";
 import { hideSpam, markSpam, redraft, reopenConversation, sendOwnerReply, setConversationDone, settleUnknownSend } from "@/modules/approvals/owner-actions";
 import { assign, markRead } from "@/modules/inbox/team";
@@ -21,13 +23,14 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("settle"), how: z.enum(["check", "was_sent", "not_sent"]) }),
 ]);
 
-export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string }> }) {
+export const POST = traced("conversation", async (req: NextRequest, ctx: { params: Promise<{ id: string }> }) => {
   try {
     const { ws, user, role } = await requireApi();
     const { id } = await ctx.params;
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
     const b = parsed.data;
+    if (b.action === "assist" || b.action === "redraft") await limitRate(b.action, ws.id);
     if (b.action === "reply") return NextResponse.json(await sendOwnerReply(ws, id, b.text, b.draftId, user.id, role));
     if (b.action === "settle") return NextResponse.json(await settleUnknownSend(ws, id, b.how, user.id));
     if (b.action === "assist") return NextResponse.json(await assist(ws, id, user.id));
@@ -42,4 +45,4 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
   } catch (err) {
     return apiError(err);
   }
-}
+});

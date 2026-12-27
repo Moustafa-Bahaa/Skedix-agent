@@ -4,6 +4,7 @@ import {
   saveDocumentRow, updateKnowledgeRow,
 } from "@/lib/knowledge-store";
 import { AppError, ConflictError, NotFoundError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import { isUuid, storable } from "@/shared/text";
 import type { KnowledgeRow, WorkspaceRow } from "@/shared/types";
 import { RULE_KINDS, splitDocument, stateOf, termsOf, textOf, type DocumentInput, type KnowledgeInput } from "./item";
@@ -23,7 +24,7 @@ const isRule = (kind: string) => (RULE_KINDS as readonly string[]).includes(kind
 const changed = () => new ConflictError("حد تاني عدّل المعلومة دي. حدّث الصفحة وجرّب تاني");
 
 async function audit(ws: WorkspaceRow, kind: string, id: string, actor: string, detail: object) {
-  await logAction(ws, kind, id, { actor, ...detail }).catch((e) => console.error("[audit]", e));
+  await logAction(ws, kind, id, { actor, ...detail }).catch((e) => log.error("[audit]", e));
 }
 
 const columns = (i: KnowledgeInput) => {

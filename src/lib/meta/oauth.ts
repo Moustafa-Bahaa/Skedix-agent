@@ -1,6 +1,6 @@
 import { metaConfig } from "@/config";
 import { PlatformError } from "@/shared/errors";
-import { graph } from "./graph";
+import { callMeta, graph } from "./graph";
 
 /**
  * "Connect Facebook" flow: the owner signs in with Facebook and picks Pages.
@@ -29,8 +29,8 @@ async function oauthToken(params: Record<string, string>): Promise<string> {
   for (const [k, v] of Object.entries({ client_id: c.appId, client_secret: c.appSecret, ...params })) {
     url.searchParams.set(k, v);
   }
-  const res = await fetch(url);
-  const body = (await res.json()) as { access_token?: string; error?: { message: string } };
+  const res = await callMeta("oauth/access_token", url);
+  const body = (await res.json().catch(() => ({}))) as { access_token?: string; error?: { message: string } };
   if (!res.ok || !body.access_token) throw new PlatformError(body.error?.message ?? "Facebook login failed");
   return body.access_token;
 }

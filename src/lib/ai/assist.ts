@@ -14,6 +14,7 @@ export type Assist = z.infer<typeof AssistSchema>;
 /** For the person answering: a summary, and a few different replies to choose from. Nothing of it is sent by itself. */
 export function assistConversation(brand: BrandProfile, c: CommentInput, material: Omit<DraftMaterial, "examples">, signal?: AbortSignal) {
   return fastStructured({
+    purpose: "assist",
     system: baseSystem(brand, "Your job right now: help the page owner answer one conversation. The owner reads this; the person does not."),
     prompt: [
       describeComment(c),

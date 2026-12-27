@@ -17,6 +17,7 @@ import { brandOf, matchesAutomation } from "@/lib/brand";
 import { REASON } from "@/modules/conversations/rules";
 import { enqueueQuietly } from "@/modules/jobs/queue";
 import { AppError } from "@/shared/errors";
+import { inTrace, log } from "@/shared/log";
 import type { ChannelRow, ConversationRow, EventRow, IncomingComment, IncomingEvent, InvalidEvent, MessageRow, WorkspaceRow } from "@/shared/types";
 import { invalidReason, normalize, NormalizedEventSchema, type EventSource, type NormalizedEvent } from "./event";
 import { MAX_ATTEMPTS } from "./failures";
@@ -64,10 +65,11 @@ export async function receive(ev: IncomingEvent, source: EventSource, o: { place
   const reason = invalidReason(event);
   if (reason) {
     await recordRejected(place.channel, source, { platform: ev.platform, accountId: ev.accountId, type: ev.type, externalId: event.externalId || null, reason, raw: ev.raw });
-    console.error(`[events] rejected ${ev.platform} ${ev.type}: ${reason}`);
+    log.error(`[events] rejected ${ev.platform} ${ev.type}: ${reason}`);
     return { skipped: "invalid" };
   }
   const row = await takeEvent(event, source, ev.raw);
+  log.info(row ? "[events] received" : "[events] duplicate", { event_id: row?.id, workspace: place.ws.id, platform: ev.platform, type: ev.type, from: source, queue: o.queue });
   return row ? intoInbox(place, row, event, o.queue) : { skipped: "duplicate" };
 }
 
@@ -118,16 +120,21 @@ async function intoInbox({ ws, channel }: Place, row: EventRow, event: Normalize
   }
   const link = { conversation_id: conv.id, message_id: msg.id };
   if (queue) await finishEvent(row.id, "queued", link);
-  else await linkEvent(row.id, link).catch((err) => console.error(`[events] ${row.id} not linked:`, err));
+  else await linkEvent(row.id, link).catch((err) => log.error(`[events] ${row.id} not linked:`, err));
   return { row, ws, channel, conv, msg, event };
 }
 
 /** Second half: the agent handles it, and the event log keeps how that ended. */
 export async function dispatch(r: Received): Promise<{ status?: string; skipped?: string }> {
   if (r.skipped !== undefined) return r;
+  return inTrace({ workspace: r.ws.id }, () => process(r));
+}
+
+async function process(r: Extract<Received, { row: EventRow }>): Promise<{ status?: string }> {
   try {
     const out = await processInbound(r.ws, r.channel, r.conv, r.msg, r.event);
     await finishEvent(r.row.id, out.status, { conversation_id: r.conv.id, message_id: r.msg.id });
+    log.info("[events] finished", { event_id: r.row.id, conversation: r.conv.id, outcome: out.status });
     return out;
   } catch (err) {
     await failProcessing(r.row.id, err);
@@ -166,7 +173,7 @@ async function closeIfAnswered(r: Extract<Received, { row: EventRow }>) {
 /** Something an adapter could not read as an event: kept in the log of the channel it came to. */
 export async function reject(bad: InvalidEvent, source: EventSource) {
   const place = await placeOf(bad.platform, bad.accountId);
-  console.error(`[events] rejected ${bad.platform} ${bad.type}: ${bad.reason}`);
+  log.error(`[events] rejected ${bad.platform} ${bad.type}: ${bad.reason}`);
   if (typeof place !== "string") await recordRejected(place.channel, source, bad);
 }
 
@@ -214,7 +221,7 @@ export async function resumeEvents(ws: WorkspaceRow, channel: ChannelRow, deadli
     try {
       if ((await resumeOne({ ws, channel }, old)) === "resumed") resumed++;
     } catch (err) {
-      console.error(`[events] ${old.id} still can't be stored:`, err);
+      log.error(`[events] ${old.id} still can't be stored:`, err);
     }
   }
   return { resumed, interrupted };

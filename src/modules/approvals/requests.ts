@@ -8,6 +8,7 @@ import { assessRisk, type Risk } from "@/modules/policy/engine";
 import { policyOf } from "@/modules/policy/settings";
 import { replyToolFor } from "@/modules/tools/scope";
 import type { Permission } from "@/modules/tools/tool";
+import { log } from "@/shared/log";
 import type { ApprovalRow, ChannelRow, ConversationRow, DraftRow, DraftSource, MessageRow, WorkspaceRow } from "@/shared/types";
 import { fingerprintOf } from "./grants";
 
@@ -47,7 +48,8 @@ export const approvalRow = (at: Place, p: Proposal) => ({
 });
 
 export async function audit(ws: WorkspaceRow, kind: string, a: ApprovalRow, actor: string | null, extra: object = {}) {
-  await logAction(ws, kind, a.id, { actor, tool: a.tool, conversation: a.conversation_id, risk: a.risk, ...extra }).catch((e) => console.error("[audit]", e));
+  log.info(`[approval] ${kind}`, { approval: a.id, tool: a.tool, risk: a.risk, conversation: a.conversation_id, run: a.agent_execution_id, actor });
+  await logAction(ws, kind, a.id, { actor, tool: a.tool, conversation: a.conversation_id, risk: a.risk, ...extra }).catch((e) => log.error("[audit]", e));
 }
 
 /** Puts one exact action in front of a person. A newer request for the same thing replaces the open one. */
@@ -81,7 +83,7 @@ export async function proposeReply(
   // The draft alone is enough to answer from the inbox, so it must not be lost over the request.
   const row = await requestAction(at, {
     tool: replyToolFor(at.channel, at.conv), input: { text: words }, content: words, reason: r.reason, risk: r.risk, permissions: ["reply:send"], draftId: draft.id, runId: r.runId,
-  }).catch((err) => (console.error("[approval] not recorded:", err), null));
+  }).catch((err) => (log.error("[approval] not recorded:", err), null));
   await updateConversation(at.conv.id, { status: "pending_approval", error: null, decision_reason: r.reason });
   return { draftId: draft.id, approvalId: row?.id ?? null };
 }

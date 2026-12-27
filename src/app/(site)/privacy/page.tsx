@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { BUSINESS } from "../../BusinessInfo";
 import { Ar, CONTACT_EMAIL, En, LAST_UPDATED_AR, LAST_UPDATED_EN, LegalLinks } from "../../legal";
 
 export const metadata: Metadata = { title: "Privacy Policy · Skedix Agent" };
@@ -13,7 +14,7 @@ export default function PrivacyPage() {
         <p className="muted">آخر تحديث: {LAST_UPDATED_AR}</p>
         <p>
           Skedix Agent أداة بيستخدمها أصحاب الصفحات والبراندات للرد على التعليقات والرسائل الخاصة على صفحاتهم في Facebook
-          وحساباتهم في Instagram من مكان واحد. بيشغّلها مصطفى بهاء.
+          وحساباتهم في Instagram من مكان واحد. بيقدّمها {BUSINESS.nameAr}، وهو المسؤول عن البيانات.
         </p>
         <h3>البيانات اللي بنجمعها</h3>
         <ul>
@@ -59,7 +60,7 @@ export default function PrivacyPage() {
         <p className="muted">Last updated: {LAST_UPDATED_EN}</p>
         <p>
           Skedix Agent is a tool page owners and brands use to answer comments and private messages on their Facebook Pages
-          and Instagram accounts from one place. It is operated by Moustafa Bahaa.
+          and Instagram accounts from one place. It is provided by {BUSINESS.nameEn}, who is responsible for the data.
         </p>
         <h3>What we collect</h3>
         <ul>

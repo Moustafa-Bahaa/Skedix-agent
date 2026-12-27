@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useRef } from "react";
 import { useText } from "@/i18n/client";
 import { shell } from "@/i18n/text/shell";
@@ -61,6 +62,7 @@ export function Profile({ email }: { email: string | null }) {
 /** Looks through the names and messages of every conversation; the inbox shows what it finds. */
 export function Search() {
   const t = useText(shell);
+  if (usePathname() === "/inbox") return <span className={s.filler} />; // it has its own, which keeps the filters
   return (
     <form action="/inbox" className={s.search} role="search">
       <input type="hidden" name="t" value="all" />

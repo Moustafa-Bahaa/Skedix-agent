@@ -36,6 +36,6 @@ export function initial(name: string | null | undefined): string {
 
 export const Avatar = ({ name, platform, size = "md" }: { name: string | null; platform?: "facebook" | "instagram"; size?: "sm" | "md" | "lg" }) => (
   <span className={cx(s.avatar, s[`avatar-${size}`], platform && s[`tone-${platform}`])} aria-hidden="true">
-    {initial(name)}
+    <bdi>{initial(name)}</bdi>
   </span>
 );

@@ -440,6 +440,8 @@ export interface InboxFilter {
   bucket?: Bucket;
   search?: string;
   limit?: number;
+  /** Only what comes below this one in the list. */
+  after?: { at: string; id: string };
 }
 
 export async function listConversations(workspaceId: string, f: InboxFilter = {}): Promise<ConversationRow[]> {
@@ -448,7 +450,9 @@ export async function listConversations(workspaceId: string, f: InboxFilter = {}
     .select("*")
     .eq("workspace_id", workspaceId)
     .order("last_message_at", { ascending: false })
+    .order("id", { ascending: false }) // two can have the same time: their order must not change between pages
     .limit(f.limit ?? 80);
+  if (f.after) q = q.or(`last_message_at.lt.${f.after.at},and(last_message_at.eq.${f.after.at},id.lt.${f.after.id})`);
   if (f.platform) q = q.eq("platform", f.platform);
   if (f.kind) q = q.eq("kind", f.kind);
   if (f.bucket === "wait") q = q.or(stuckFilters().waiting);

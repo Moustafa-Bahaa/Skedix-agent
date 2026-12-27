@@ -1,14 +1,26 @@
 "use client";
 
-import Link from "next/link";
+import { useEffect, useRef } from "react";
+import { useFormat, useText } from "@/i18n/client";
+import { common } from "@/i18n/text/common";
+import { inbox } from "@/i18n/text/inbox";
 import { REASON } from "@/modules/conversations/rules";
-import { CATEGORY, clockTime, initialOf } from "./labels";
+import { Button, LinkButton } from "@/ui/Button";
+import { cx } from "@/ui/cx";
+import { Select, Textarea } from "@/ui/Field";
+import { Icon } from "@/ui/Icon";
+import { Menu, type MenuItem } from "@/ui/Menu";
+import { Notice } from "@/ui/Notice";
+import { Avatar, Tag } from "@/ui/Tag";
+import { categoryTone } from "../_shell/tones";
+import type { Actions, Do } from "./Conversation";
+import s from "./inbox.module.css";
 
 export interface ThreadProps {
   backHref: string;
   /** The person signed in. */
   me: string;
-  /** Who can take care of it. Empty when it can't be shared out (one person, or not ready on the server). */
+  /** Who can take care of it. Empty when it can't be shared out (not ready on the server). */
   team: { id: string; name: string }[];
   conv: {
     id: string;
@@ -26,15 +38,7 @@ export interface ThreadProps {
     /** The run that was preparing a reply was cut off. */
     stuck: boolean;
   };
-  messages: {
-    id: string;
-    out: boolean;
-    text: string;
-    at: string;
-    by: string;
-    author: string | null;
-    files: { type: "image" | "video" | "audio" | "file"; url: string }[];
-  }[];
+  messages: { id: string; out: boolean; text: string; at: string; by: string; author: string | null; files: { type: "image" | "video" | "audio" | "file"; url: string }[] }[];
   /** `failed`: the last attempt to send it was refused, so nothing was posted. */
   draft: { id: string; text: string; confidence: number | null; failed: boolean } | null;
   /** A reply that may or may not have reached the platform. Nothing else is sent until it is settled. */
@@ -42,290 +46,200 @@ export interface ThreadProps {
   /** Shared with the copilot (see Conversation.tsx). */
   text: string;
   setText: (t: string) => void;
-  act: <T = unknown>(body: object, label: string) => Promise<T | null>;
+  reply: React.RefObject<HTMLTextAreaElement | null>;
+  run: Do;
   busy: string | null;
   err: string | null;
-  sentNote: boolean;
+  sent: boolean;
   notFound: boolean;
-  clearSent: () => void;
   openCopilot: () => void;
-}
-
-const PLATFORM = { facebook: "فيسبوك", instagram: "إنستجرام" };
-
-function confColor(c: number) {
-  return c >= 0.8 ? "var(--ok)" : c >= 0.7 ? "#9a6a00" : "var(--bad)";
+  /** Asks first: everyone stops seeing the comment. */
+  askHide: () => void;
 }
 
 /** What a message without words is stored as (lib/meta/adapters/shared.ts). */
 const ATTACHMENT = "(صورة أو ملف مرفق)";
-const FILE = { image: "صورة", video: "فيديو", audio: "تسجيل صوتي", file: "ملف" };
 
 /** The middle of the inbox: what was said, and the answer. */
-export default function Thread({ backHref, me, team, conv, messages, draft, unknownSend, text, setText, act, busy, err, sentNote, notFound, clearSent, openCopilot }: ThreadProps) {
-  const former = conv.assignedTo && !team.some((p) => p.id === conv.assignedTo);
+export default function Thread(p: ThreadProps) {
+  const { backHref, me, team, conv, messages, draft, unknownSend, text, setText, reply, run, busy, err, sent, notFound, openCopilot, askHide } = p;
+  const t = useText(inbox);
+  const c = useText(common);
+  const f = useFormat();
+  const scroller = useRef<HTMLDivElement>(null);
+  const newest = messages.at(-1)?.id;
+  useEffect(() => {
+    scroller.current?.scrollTo({ top: scroller.current.scrollHeight });
+  }, [newest]);
 
-  const where =
-    conv.kind === "message"
-      ? `رسالة خاصة على ${PLATFORM[conv.platform]}`
-      : `كومنت على ${PLATFORM[conv.platform]}`;
-  const needsOwner = conv.status === "needs_owner";
-  const isSpam = conv.category === "spam";
-  const showDraftBubble = Boolean(draft) && text.trim().length > 0;
-  const conf = draft?.confidence ?? null;
+  const platform = c.platform[conv.platform];
   const reason = conv.decisionReason ?? "";
   const closed = conv.status === "done" || conv.status === "ignored";
-  const closedNote =
-    conv.status === "auto_replied"
-      ? "المساعد رد على ده لوحده."
-      : reason === "answered on the platform"
-        ? `اترد عليه من ${PLATFORM[conv.platform]} نفسه، فاتقفل هنا لوحده.`
-        : reason === "comment deleted on the platform"
-          ? "صاحب الكومنت مسحه، فاتقفل."
-          : reason === REASON.waitingAutomation
-            ? "الكومنت فيه كلمة من كلمات أوتوميشن Business Suite، فبنستنى رده. لو مردش في خلال دقايق، Skedix هيرد."
-            : reason === REASON.noWords
-              ? "اتقفل لوحده: الكومنت مفيهوش كلام يترد عليه."
-              : reason === REASON.otherAutomation
-                ? "اتقفل لوحده: الأوتوميشن التاني بيرد على الكلمة دي."
-                : conv.status === "ignored"
-                  ? "المساعد اعتبره سبام ومش محتاج رد."
-                  : null;
+  const edited = draft && text.trim() !== draft.text.trim();
+  const blocked = busy !== null || !conv.canSend || Boolean(unknownSend);
+
+  const story =
+    conv.status === "auto_replied" ? t.note.auto
+    : reason === REASON.answeredOnPlatform ? t.note.answeredThere(platform)
+    : reason === REASON.deletedOnPlatform ? t.note.deleted
+    : reason === REASON.waitingAutomation ? t.note.waitingMeta
+    : reason === REASON.noWords ? t.note.noWords
+    : reason === REASON.otherAutomation ? t.note.otherAutomation
+    : conv.status === "ignored" ? t.note.spam
+    : null;
+  /** The one thing to know before answering, the most pressing first. */
+  const warning =
+    unknownSend ? null
+    : !conv.canSend ? t.note.window(platform)
+    : draft?.failed && busy !== "send" ? t.note.lastFailed(platform)
+    : conv.status === "error" ? t.note.error
+    : conv.stuck ? t.note.stuck
+    : reason.startsWith("held: quick reply has a restricted link") ? t.note.restrictedLink
+    : conv.status === "needs_owner" && reason === REASON.interrupted ? t.note.interrupted
+    : conv.status === "needs_owner" && !draft && (conv.category === "job_request" || conv.category === "complaint") ? t.note.byPerson(c.category[conv.category])
+    : null;
+
+  const act = (label: Actions) => () => void run(label, { action: label });
+  const menu: MenuItem[] = closed
+    ? []
+    : [
+        ...(conv.kind === "comment"
+          ? [
+              { id: "spam", label: t.markSpam, icon: "ban" as const, disabled: busy !== null, onSelect: act("spam") },
+              ...(conv.category === "spam" ? [{ id: "hide", label: t.hide, icon: "eye-off" as const, danger: true, disabled: busy !== null, onSelect: askHide }] : []),
+            ]
+          : []),
+      ];
 
   return (
     <>
-      <header>
-        <div className="who">
-          <Link
-            href={backHref}
-            className="btn small quiet"
-            aria-label="رجوع للقايمة"
-          >
-            <svg
-              aria-hidden="true"
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-            >
-              <path d="M9 6l6 6-6 6" />
-            </svg>
-          </Link>
-          <span className={`avatar big ${conv.platform}`} aria-hidden="true">
-            {initialOf(conv.contactName)}
-          </span>
-          <div
-            style={{ display: "flex", flexDirection: "column", minWidth: 0 }}
-          >
-            <h2>{conv.contactName ?? "بدون اسم"}</h2>
-            <span className="muted sub">
-              {where} في {conv.channelName}
-              {conv.category && (
-                <span className={`tag ${conv.category}`}>
-                  {CATEGORY[conv.category] ?? conv.category}
-                </span>
-              )}
-            </span>
-          </div>
+      <header className={s.threadHead}>
+        <LinkButton href={backHref} tone="quiet" size="sm" icon="chevron-left" iconOnly className={s.back}>
+          {t.backToList}
+        </LinkButton>
+        <Avatar name={conv.contactName} platform={conv.platform} />
+        <div className={s.who}>
+          <h1>
+            <bdi>{conv.contactName ?? c.noName}</bdi>
+          </h1>
+          <p>
+            {t.on(conv.kind, platform, conv.channelName)}
+            {conv.category && <Tag tone={categoryTone(conv.category)}>{c.category[conv.category] ?? conv.category}</Tag>}
+          </p>
         </div>
-        <div className="row thread-actions">
-          <button type="button" className="btn small copilot-open" onClick={openCopilot}>
-            المساعد
-          </button>
+        <div className={s.headActions}>
+          <Button size="sm" icon="sparkles" className={s.copilotButton} onClick={openCopilot}>
+            {t.copilot.open}
+          </Button>
           {team.length > 0 && !closed && (
-            <label>
-              <span className="sr">مين يتابعها</span>
-              <select className="input small" value={conv.assignedTo ?? ""} disabled={busy !== null} onChange={(e) => act({ action: "assign", to: e.target.value || null }, "assign")}>
-                <option value="">محدش بيتابعها</option>
-                {team.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.id === me ? "أنا بتابعها" : p.name}
-                  </option>
-                ))}
-                {former && <option value={conv.assignedTo!}>عضو سابق</option>}
-              </select>
-            </label>
+            <Select label={t.assignee} hideLabel size="sm" className={s.assignee} value={conv.assignedTo ?? ""} disabled={busy !== null} onChange={(e) => void run("assign", { action: "assign", to: e.target.value || null })}>
+              <option value="">{t.nobody}</option>
+              {team.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.id === me ? t.me : m.name}
+                </option>
+              ))}
+              {conv.assignedTo && !team.some((m) => m.id === conv.assignedTo) && <option value={conv.assignedTo}>{t.former}</option>}
+            </Select>
           )}
           {closed ? (
-            <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "reopen" }, "reopen")}>
-              {conv.status === "ignored" && reason.startsWith("spam") ? "مش سبام، رجّعها" : "رجّعها"}
-            </button>
+            <Button size="sm" busy={busy === "reopen"} disabled={busy !== null} onClick={act("reopen")}>
+              {conv.status === "ignored" && reason.startsWith("spam") ? t.notSpam : t.reopen}
+            </Button>
           ) : (
-            <>
-              {conv.kind === "comment" && (
-                <button className="btn small quiet danger" disabled={busy !== null} onClick={() => act({ action: "spam" }, "spam")}>
-                  سبام
-                </button>
-              )}
-              {conv.kind === "comment" && isSpam && (
-                <button className="btn small danger" disabled={busy !== null} onClick={() => act({ action: "hide" }, "hide")}>
-                  اخفيه من المنصة
-                </button>
-              )}
-              <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "done" }, "done")}>
-                خلصت منها
-              </button>
-            </>
+            <Button size="sm" icon="check" busy={busy === "done"} disabled={busy !== null} onClick={act("done")}>
+              {t.close}
+            </Button>
+          )}
+          {menu.length > 0 && (
+            <Menu
+              label={t.actions} items={menu}
+              trigger={
+                <span className={s.dots}>
+                  <Icon name="ellipsis" />
+                </span>
+              }
+            />
           )}
         </div>
       </header>
 
-      <div className="msgs" aria-live="polite">
+      <div className={s.messages} ref={scroller} tabIndex={0} role="log" aria-label={t.list}>
         {conv.kind === "comment" && conv.postText && (
-          <div className="post-ref">
-            على البوست: {conv.postText.slice(0, 160)}
-          </div>
+          <p className={s.post}>
+            <b>{t.post}</b> <bdi>{conv.postText.slice(0, 220)}</bdi>
+          </p>
         )}
-        {messages.map((m) => (
-          <div key={m.id} className={`bubble${m.out ? " out" : ""}`}>
-            {!(m.files.length && m.text === ATTACHMENT) && <span>{m.text}</span>}
-            {m.files.map((f, i) =>
-              f.type === "image" ? (
-                <a key={i} href={f.url} target="_blank" rel="noopener noreferrer">
+        {!messages.length && <p className={s.post}>{t.noMessages}</p>}
+        {messages.map((m, i) => (
+          <div key={m.id} className={s.message}>
+            {(i === 0 || f.day(m.at) !== f.day(messages[i - 1].at)) && <span className={s.date}>{f.day(m.at)}</span>}
+            <div className={cx(s.bubble, m.out && s.out)}>
+              {!(m.files.length && m.text === ATTACHMENT) && <span dir="auto">{m.text === ATTACHMENT ? t.attachment : m.text}</span>}
+              {m.files.map((x, n) => (
+                <a key={n} href={x.url} target="_blank" rel="noopener noreferrer">
                   {/* eslint-disable-next-line @next/next/no-img-element -- Meta's own link, which stops working after a while */}
-                  <img src={f.url} alt="صورة مبعوتة" loading="lazy" referrerPolicy="no-referrer" />
+                  {x.type === "image" ? <img src={x.url} alt={t.image} loading="lazy" referrerPolicy="no-referrer" /> : t.openFile[x.type]}
                 </a>
-              ) : (
-                <a key={i} href={f.url} target="_blank" rel="noopener noreferrer">
-                  افتح {FILE[f.type]}
-                </a>
-              ),
-            )}
-            <span className="meta">
-              {clockTime(m.at)}
-              {m.out &&
-                (m.by === "agent"
-                  ? "، رد المساعد لوحده"
-                  : m.author
-                    ? `، من ${PLATFORM[conv.platform]}`
-                    : "، ردك")}
-            </span>
-          </div>
-        ))}
-        {showDraftBubble && (
-          <div className="bubble draft">
-            <span className="meta">مسودة، لسه ماتبعتتش</span>
-            <span>{text}</span>
-          </div>
-        )}
-      </div>
-
-      <div className="composer">
-        {closedNote && <div className="notice ok">{closedNote}</div>}
-        {unknownSend && (
-          <div className="notice bad" role="alert" style={{ flexDirection: "column", alignItems: "stretch" }}>
-            <p>
-              الاتصال بميتا اتقطع وإحنا بنبعت الرد ده، ومش عارفين وصل ولا لأ: «{unknownSend.text.slice(0, 200)}» ({clockTime(unknownSend.at)}).
-              افتح {PLATFORM[conv.platform]} وشوف، وقولنا. مش هنبعت حاجة تانية هنا قبلها.
-            </p>
-            {notFound && <p>دوّرنا على {PLATFORM[conv.platform]} وملقيناش الرد، بس ده مش دليل أكيد. بص بنفسك قبل ما تختار «ماوصلش».</p>}
-            <div className="row">
-              <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "settle", how: "check" }, "check")}>
-                {busy === "check" ? "بيدور..." : "دوّر عليه"}
-              </button>
-              <button className="btn small" disabled={busy !== null} onClick={() => act({ action: "settle", how: "was_sent" }, "settle")}>
-                الرد وصل
-              </button>
-              <button className="btn small danger" disabled={busy !== null} onClick={() => act({ action: "settle", how: "not_sent" }, "settle")}>
-                ماوصلش
-              </button>
+              ))}
+              <span className={s.meta}>
+                {f.clock(m.at)}
+                {m.out && <> · {m.by === "agent" ? t.by.agent : m.author ? t.by.platform(platform) : t.by.owner}</>}
+              </span>
             </div>
           </div>
-        )}
-        {conv.stuck && !unknownSend && (
-          <div className="notice warn">
-            تجهيز الرد على دي اتقطع في النص. هنرجعلها لوحدنا مع أول تحديث، أو دوس «اكتب رد تاني»، أو رد بنفسك.
-          </div>
-        )}
-        {reason.startsWith("held: quick reply has a restricted link") && (
-          <div className="notice warn">
-            الرد السريع فيه لينك تواصل أو لينك مختصر، فمستني موافقتك. لو عايزه يتبعت لوحده، ضيف اللينك في «اللينكات المسموحة» في إعدادات السبام.
-          </div>
-        )}
-        {needsOwner && !unknownSend && reason === "processing was interrupted several times" && (
-          <div className="notice warn">تجهيز الرد اتقطع كذا مرة، فمحتاج ردك إنت.</div>
-        )}
-        {needsOwner && !unknownSend && (conv.category === "job_request" || conv.category === "complaint" || reason.startsWith("complaint")) && (
-          <div className="notice warn">
-            {conv.category === "job_request" ? "طلب شغل" : "شكوى"}، فالمساعد
-            مكتبش رد. ده محتاجك إنت.
-          </div>
-        )}
-        {conv.status === "error" && conv.error && (
-          <div className="notice bad">
-            حصلت مشكلة وإحنا بنجهز الرد. هنجرب تاني بكرة، أو دوس «اكتب رد تاني».
-          </div>
-        )}
-        {!conv.canSend && (
-          <div className="notice warn">
-            عدى أكتر من 24 ساعة على آخر رسالة من الشخص، وميتا مش بتسمح بالرد من
-            هنا. رد عليه من {PLATFORM[conv.platform]} نفسه.
-          </div>
-        )}
-        {draft?.failed && !unknownSend && busy !== "send" && (
-          <div className="notice bad" role="alert">
-            آخر محاولة إرسال فشلت، والرد ماوصلش. كلامك لسه موجود: عدّله أو ابعته تاني. لو اتكررت، رد من {PLATFORM[conv.platform]} نفسه.
-          </div>
-        )}
-        {err && (
-          <div className="notice bad" role="alert">
-            {err}
-          </div>
-        )}
-        {sentNote && !err && <div className="notice ok">الرد اتبعت.</div>}
+        ))}
+      </div>
 
-        {draft && conf !== null && (
-          <div className="conf">
-            <span>ثقة المساعد في الرد</span>
-            <span className="bar" aria-hidden="true">
-              <span
-                style={{
-                  width: `${Math.round(conf * 100)}%`,
-                  background: confColor(conf),
-                }}
-              />
-            </span>
-            <span style={{ fontWeight: 600, color: confColor(conf) }}>
-              {Math.round(conf * 100)}%
-            </span>
+      <div className={s.composer}>
+        {story && <Notice>{story}</Notice>}
+        {unknownSend && (
+          <Notice tone="error">
+            <p>{t.unknown.what(platform, f.clock(unknownSend.at))}</p>
+            <blockquote className={s.quote} dir="auto">{unknownSend.text.slice(0, 200)}</blockquote>
+            {notFound && <p>{t.unknown.notFound(platform)}</p>}
+            <div className={s.actions}>
+              <Button size="sm" icon="search" busy={busy === "check"} disabled={busy !== null} onClick={() => void run("check", { action: "settle", how: "check" })}>
+                {busy === "check" ? t.unknown.looking : t.unknown.look}
+              </Button>
+              <Button size="sm" disabled={busy !== null} onClick={() => void run("settle", { action: "settle", how: "was_sent" })}>
+                {t.unknown.arrived}
+              </Button>
+              <Button size="sm" tone="danger" disabled={busy !== null} onClick={() => void run("settle", { action: "settle", how: "not_sent" })}>
+                {t.unknown.didNot}
+              </Button>
+            </div>
+          </Notice>
+        )}
+        {warning && <Notice tone={conv.status === "error" || draft?.failed ? "error" : "warning"}>{warning}</Notice>}
+        {err && <Notice tone="error">{err}</Notice>}
+
+        {draft && !sent && (
+          <div className={s.draftLine}>
+            <Tag tone={edited ? "neutral" : "brand"} icon={edited ? "pencil" : "sparkles"}>
+              {edited ? t.edited : t.draft}
+            </Tag>
+            {draft.confidence !== null && (
+              <span>
+                {t.confidence} <b>{f.percent(draft.confidence)}</b>
+              </span>
+            )}
+            {edited && (
+              <Button tone="quiet" size="sm" onClick={() => setText(draft.text)}>
+                {t.restore}
+              </Button>
+            )}
           </div>
         )}
-
-        <label className="field">
-          <span className="sr">الرد</span>
-          <textarea
-            id="reply"
-            className="input"
-            rows={3}
-            placeholder={draft ? "" : "اكتب ردك هنا"}
-            value={text}
-            onChange={(e) => {
-              setText(e.target.value);
-              clearSent();
-            }}
-          />
-        </label>
-        <div className="row">
-          <button
-            className="btn primary"
-            disabled={busy !== null || !text.trim() || !conv.canSend || Boolean(unknownSend)}
-            onClick={() =>
-              act({ action: "reply", text, draftId: draft?.id }, "send")
-            }
-          >
-            {busy === "send" ? "بيتبعت..." : "ابعت الرد"}
-          </button>
-          {!needsOwner && !unknownSend && (
-            <button
-              className="btn"
-              disabled={busy !== null}
-              onClick={() => act({ action: "redraft" }, "redraft")}
-            >
-              {busy === "redraft" ? "بيكتب..." : "اكتب رد تاني"}
-            </button>
+        <Textarea ref={reply} label={t.reply} hideLabel rows={3} maxLength={2000} placeholder={t.replyPlaceholder} disabled={!conv.canSend} value={text} onChange={(e) => setText(e.target.value)} />
+        <div className={s.actions}>
+          <Button tone="primary" icon="send" busy={busy === "send"} disabled={blocked || !text.trim()} onClick={() => void run("send", { action: "reply", text, draftId: draft?.id })}>
+            {busy === "send" ? t.sending : draft && !edited ? t.approveSend : t.send}
+          </Button>
+          {conv.canSend && !unknownSend && conv.status !== "needs_owner" && (
+            <Button icon="sparkles" busy={busy === "redraft"} disabled={busy !== null} onClick={act("redraft")}>
+              {busy === "redraft" ? t.redrafting : draft ? t.redraft : t.copilot.act.redraft}
+            </Button>
           )}
         </div>
       </div>

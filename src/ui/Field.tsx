@@ -36,10 +36,11 @@ function Around({ id, label, hideLabel, hint, error, className, children }: Arou
 }
 const described = (id: string, a: Around) => ({ id, "aria-describedby": a.hint || a.error ? `${id}-more` : undefined, "aria-invalid": a.error ? true : undefined });
 
-type Own<T> = Around & Omit<T, "className" | "id">;
+type Own<T> = Around & Omit<T, "className">;
 
-export function Input({ label, hideLabel, hint, error, className, ...rest }: Own<React.InputHTMLAttributes<HTMLInputElement>>) {
-  const id = useId();
+export function Input({ label, hideLabel, hint, error, className, id: given, ...rest }: Own<React.InputHTMLAttributes<HTMLInputElement>>) {
+  const own = useId();
+  const id = given ?? own;
   const a = { label, hideLabel, hint, error, className };
   return (
     <Around id={id} {...a}>
@@ -48,8 +49,9 @@ export function Input({ label, hideLabel, hint, error, className, ...rest }: Own
   );
 }
 
-export function Textarea({ label, hideLabel, hint, error, className, ref, ...rest }: Own<React.TextareaHTMLAttributes<HTMLTextAreaElement>> & { ref?: React.Ref<HTMLTextAreaElement> }) {
-  const id = useId();
+export function Textarea({ label, hideLabel, hint, error, className, ref, id: given, ...rest }: Own<React.TextareaHTMLAttributes<HTMLTextAreaElement>> & { ref?: React.Ref<HTMLTextAreaElement> }) {
+  const own = useId();
+  const id = given ?? own;
   const a = { label, hideLabel, hint, error, className };
   return (
     <Around id={id} {...a}>
@@ -58,8 +60,9 @@ export function Textarea({ label, hideLabel, hint, error, className, ref, ...res
   );
 }
 
-export function Select({ label, hideLabel, hint, error, className, size, children, ...rest }: Omit<Own<React.SelectHTMLAttributes<HTMLSelectElement>>, "size"> & { size?: "sm" }) {
-  const id = useId();
+export function Select({ label, hideLabel, hint, error, className, size, children, id: given, ...rest }: Omit<Own<React.SelectHTMLAttributes<HTMLSelectElement>>, "size"> & { size?: "sm" }) {
+  const own = useId();
+  const id = given ?? own;
   const a = { label, hideLabel, hint, error, className };
   return (
     <Around id={id} {...a}>

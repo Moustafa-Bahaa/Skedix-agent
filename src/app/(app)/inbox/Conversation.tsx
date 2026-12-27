@@ -1,19 +1,29 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
-import Copilot, { type CopilotProps } from "./Copilot";
+import { useEffect, useRef, useState } from "react";
+import { useText } from "@/i18n/client";
+import { common } from "@/i18n/text/common";
+import { inbox } from "@/i18n/text/inbox";
+import type { Panel } from "@/modules/copilot/panel";
+import { cx } from "@/ui/cx";
+import { Confirm } from "@/ui/Dialog";
+import { request } from "@/ui/request";
+import { useAct } from "@/ui/useAct";
+import { useToast } from "@/ui/Toast";
+import Copilot from "./Copilot";
+import s from "./inbox.module.css";
 import Thread, { type ThreadProps } from "./Thread";
 
-type Shared = "text" | "setText" | "act" | "busy" | "err" | "sentNote" | "notFound" | "clearSent" | "openCopilot";
+export type Actions = "done" | "hide" | "redraft" | "spam" | "reopen" | "assign" | "check" | "settle" | "assist" | "send";
+/** The answer, or null when it failed: `err` then says why. */
+export type Do = <T = unknown>(label: Actions, body: object) => Promise<T | null>;
 
-interface Props extends Omit<ThreadProps, Shared> {
-  panel: CopilotProps["panel"];
+interface Props extends Pick<ThreadProps, "backHref" | "me" | "team" | "conv" | "messages" | "draft" | "unknownSend"> {
+  panel: Panel;
   /** Unread up to this inbound message; null when there is nothing new. */
   unreadUpTo: string | null;
 }
-
-const PLATFORM = { facebook: "فيسبوك", instagram: "إنستجرام" };
 
 /**
  * One open conversation: the thread and the copilot beside it. They share the reply box, so
@@ -21,21 +31,24 @@ const PLATFORM = { facebook: "فيسبوك", instagram: "إنستجرام" };
  */
 export default function Conversation({ panel, unreadUpTo, ...thread }: Props) {
   const { conv, draft } = thread;
+  const t = useText(inbox);
+  const c = useText(common);
   const router = useRouter();
+  const say = useToast();
+  const { act, busy, err, setErr } = useAct();
   const [text, setText] = useState(draft?.text ?? "");
-  const [busy, setBusy] = useState<string | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const [sentNote, setSentNote] = useState(false);
+  const [sent, setSent] = useState(false);
   const [notFound, setNotFound] = useState(false);
   const [open, setOpen] = useState(false);
+  const [hiding, setHiding] = useState(false);
+  const reply = useRef<HTMLTextAreaElement>(null);
+  const url = `/api/conversations/${conv.id}`;
 
   useEffect(() => {
     if (!unreadUpTo) return;
     // Not worth an error on screen: it stays unread, and the next look marks it.
-    void fetch(`/api/conversations/${conv.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "read", upTo: unreadUpTo }) })
-      .then((r) => r.ok && router.refresh())
-      .catch(() => undefined);
-  }, [conv.id, unreadUpTo, router]);
+    request(url, { action: "read", upTo: unreadUpTo }).then(() => router.refresh(), () => undefined);
+  }, [url, unreadUpTo, router]);
 
   useEffect(() => {
     if (!open) return;
@@ -44,48 +57,53 @@ export default function Conversation({ panel, unreadUpTo, ...thread }: Props) {
     return () => window.removeEventListener("keydown", close);
   }, [open]);
 
-  async function act<T = unknown>(body: object, label: string): Promise<T | null> {
-    setBusy(label);
-    setErr(null);
-    try {
-      const res = await fetch(`/api/conversations/${conv.id}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        router.refresh(); // someone else may have answered, or the outcome is now unknown
-        // 502: the platform's own words, often in English.
-        throw new Error(label === "send" && res.status === 502 && json.error ? `الرد ماتبعتش. السبب من ${PLATFORM[conv.platform]}: ${json.error}` : (json.error ?? "حصل خطأ"));
-      }
-      if (label === "check") setNotFound(json.settled === false);
-      if (label === "send") {
-        setText("");
-        setSentNote(true);
-      }
-      if (label !== "assist") router.refresh();
-      return json as T;
-    } catch (e) {
-      setErr((e as Error).message);
-      return null;
-    } finally {
-      setBusy(null);
-    }
-  }
+  // A new draft makes this component anew. Still here after a while: there is none.
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    if (!asked) return;
+    const timer = setTimeout(() => setErr(t.noDraft), 4_000);
+    return () => clearTimeout(timer);
+  }, [asked, setErr, t]);
 
-  const write = (t: string) => {
-    setText(t);
-    setSentNote(false);
+  const run: Do = async <T,>(label: Actions, body: object) => {
+    const out = await act<T>(label, url, body, {
+      still: label === "assist", done: t.done[label],
+      // The platform's own words, often in English, say more than ours here.
+      explain: (e) => (label === "send" && e.code === "platform_failed" && e.message ? t.sendFailed(c.platform[conv.platform], e.message) : null),
+    });
+    if (out === null) return null;
+    if (label === "check") setNotFound((out as { settled?: boolean }).settled === false);
+    if (label === "redraft") setAsked((n) => n + 1);
+    if (label === "send") {
+      setText("");
+      setSent(true);
+      say("success", t.sent);
+    }
+    return out;
+  };
+
+  const write = (words?: string) => {
+    if (words !== undefined) {
+      setText(words);
+      setSent(false);
+    }
+    setErr(null);
     setOpen(false);
-    document.getElementById("reply")?.focus();
+    reply.current?.focus();
   };
 
   return (
     <>
-      <main className="panel thread">
-        <Thread {...thread} {...{ text, setText, act, busy, err, sentNote, notFound }} clearSent={() => setSentNote(false)} openCopilot={() => setOpen(true)} />
+      <main id="content" tabIndex={-1} className={s.thread} aria-label={conv.contactName ?? undefined}>
+        <Thread {...thread} {...{ text, busy, err, sent, notFound }} reply={reply} run={run} setText={(x) => (setText(x), setSent(false))} openCopilot={() => setOpen(true)} askHide={() => setHiding(true)} />
       </main>
-      {open && <button type="button" className="veil" aria-label="اقفل مساعد الردود" onClick={() => setOpen(false)} />}
-      <aside className={`panel copilot${open ? " open" : ""}`} aria-label="مساعد الردود">
-        <Copilot panel={panel} conv={conv} me={thread.me} busy={busy} act={act} onUse={write} onClose={() => setOpen(false)} />
+      {open && <button type="button" className={s.veil} aria-label={t.copilot.title} onClick={() => setOpen(false)} />}
+      <aside className={cx(s.copilot, open && s.copilotOpen)} aria-label={t.copilot.title}>
+        <Copilot panel={panel} conv={conv} me={thread.me} busy={busy} run={run} onUse={write} onClose={() => setOpen(false)} askHide={() => setHiding(true)} />
       </aside>
+      <Confirm open={hiding} title={t.hideTitle} confirm={t.hideDo} cancel={c.cancel} onCancel={() => setHiding(false)} onConfirm={() => (setHiding(false), void run("hide", { action: "hide" }))}>
+        {t.hideWhat(c.platform[conv.platform])}
+      </Confirm>
     </>
   );
 }

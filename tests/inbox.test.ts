@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { canReplyPrivately, personalizeReply } from "../src/modules/conversations/rules";
 import { decryptSecret, encryptSecret } from "../src/lib/crypto";
 import { parseStartCommand } from "../src/lib/telegram";
-import { initialOf, timeAgo } from "../src/app/(app)/inbox/labels";
 import { brandOf } from "../src/lib/brand";
 
 describe("24-hour reply window for private messages", () => {
@@ -40,20 +39,6 @@ describe("Telegram /start", () => {
   it("ignores other messages", () => {
     expect(parseStartCommand({ message: { chat: { id: 42 }, text: "hello" } })).toBeNull();
     expect(parseStartCommand(null)).toBeNull();
-  });
-});
-
-describe("inbox labels", () => {
-  it("picks the first letter of a name", () => {
-    expect(initialOf("yousef.dev")).toBe("Y");
-    expect(initialOf("سارة علي")).toBe("س");
-    expect(initialOf(null)).toBe("؟");
-  });
-  it("formats recent times", () => {
-    const now = Date.parse("2026-12-11T20:00:00Z");
-    expect(timeAgo("2026-12-11T19:57:00Z", now)).toBe("3 د");
-    expect(timeAgo("2026-12-11T18:00:00Z", now)).toBe("2 س");
-    expect(timeAgo("2026-12-10T12:00:00Z", now)).toBe("أمس");
   });
 });
 

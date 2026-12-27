@@ -15,6 +15,8 @@ export interface ActOptions {
   toastError?: boolean;
   /** Nothing on the page changed: don't read it again. */
   still?: boolean;
+  /** Other words for a failure than the usual ones, or null to keep those. */
+  explain?: (e: RequestError) => string | null;
 }
 
 /**
@@ -41,7 +43,7 @@ export function useAct() {
         if (o.done) say("success", o.done);
         return out;
       } catch (e) {
-        const why = errorText(locale, e instanceof RequestError ? e : { code: "internal" });
+        const why = (e instanceof RequestError && o.explain?.(e)) || errorText(locale, e instanceof RequestError ? e : { code: "internal" });
         if (o.toastError) say("error", why);
         else setErr(why);
         return null;

@@ -50,13 +50,13 @@ export function Dialog({ open, title, closeLabel, onClose, children, kind = "cen
 }
 
 /** Asks before something that can't be taken back. Names the thing, and the button says what it does. */
-export function Confirm({ open, title, children, confirm, cancel, busy, onConfirm, onCancel }: { open: boolean; title: string; children: React.ReactNode; confirm: string; cancel: string; busy?: boolean; onConfirm: () => void; onCancel: () => void }) {
+export function Confirm({ open, title, children, confirm, cancel, busy, tone = "danger", onConfirm, onCancel }: { open: boolean; title: string; children: React.ReactNode; confirm: string; cancel: string; busy?: boolean; /** primary: it can't be undone, but nothing is lost. */ tone?: "danger" | "primary"; onConfirm: () => void; onCancel: () => void }) {
   return (
     <Dialog
       open={open} title={title} closeLabel={cancel} onClose={onCancel}
       footer={
         <>
-          <Button tone="danger" busy={busy} onClick={onConfirm}>
+          <Button tone={tone} busy={busy} onClick={onConfirm}>
             {confirm}
           </Button>
           <Button tone="quiet" disabled={busy} autoFocus onClick={onCancel}>

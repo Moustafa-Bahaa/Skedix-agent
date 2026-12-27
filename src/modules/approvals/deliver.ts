@@ -18,7 +18,8 @@ interface To {
 
 /**
  * Sends a reply a person stands behind. The key is the draft's, so a draft goes out once
- * whichever way it was approved. Throws only when the reply certainly was not posted.
+ * whichever way it was approved. Throws only when the reply certainly was not posted: the
+ * draft then stays, with the words as the person left them, to be sent again.
  */
 export async function sendDecidedReply({ ws, channel, conv, target, actor }: To, text: string, draft: DraftRow | null): Promise<SendOutcome | { status: "gone" }> {
   try {
@@ -33,7 +34,7 @@ export async function sendDecidedReply({ ws, channel, conv, target, actor }: To,
       await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: REASON.deletedOnPlatform });
       return { status: "gone" };
     }
-    if (draft) await updateDraft(draft.id, { status: "failed", error: String(err) });
+    if (draft) await updateDraft(draft.id, { final_text: text, error: String(err) }).catch((e) => console.error("[draft] failed attempt not noted:", e));
     throw err;
   }
 }

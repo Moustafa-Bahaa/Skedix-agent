@@ -225,7 +225,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
             }}
             unknownSend={selected.unknownSend}
             messages={selected.messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name }))}
-            draft={selected.draft ? { id: selected.draft.id, text: selected.draft.text, confidence: selected.draft.confidence } : null}
+            draft={selected.draft ? { id: selected.draft.id, text: selected.draft.final_text ?? selected.draft.text, confidence: selected.draft.confidence, failed: Boolean(selected.draft.error) } : null}
           />
         ) : (
           <Overview data={await inboxOverview(ws.id)} backlog={await countBacklog(ws.id)} brandName={ws.name} connected={channels.some((c) => c.status === "active")} />

@@ -180,7 +180,7 @@ async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: Conversatio
     author_name: null,
     created_at: at,
   });
-  if (a.draft_id) await updateDraft(a.draft_id, { status: "sent", final_text: a.text, sent_external_id: a.external_id, decided_at: at });
+  if (a.draft_id) await updateDraft(a.draft_id, { status: "sent", final_text: a.text, error: null, sent_external_id: a.external_id, decided_at: at });
   if (a.draft_id) await markDraftExecuted(a.draft_id, at).catch((err) => console.error("[approval] not marked as carried out:", err));
   // Leaves the conversation alone if the person wrote again after this reply started. The
   // message being answered never counts as "again", even if Meta's clock runs ahead of ours.

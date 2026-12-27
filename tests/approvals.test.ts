@@ -227,6 +227,22 @@ describe("every state", () => {
     expect(world.sent).toHaveLength(1);
   });
 
+  it("a refused send keeps the draft, with the words as they were left, and it can go out again", async () => {
+    const { ws, c, a } = await asked();
+    world.send = "reject";
+    await expect(sendOwnerReply(ws, c.conv.id, "كلام معدل", a.draft_id!, ME)).rejects.toThrow("Invalid parameter");
+    const draft = async () => (await world.rows("drafts")).find((d) => d.id === a.draft_id);
+    expect(await draft()).toMatchObject({ status: "pending", final_text: "كلام معدل", error: expect.stringContaining("Invalid parameter") });
+    expect((await conv()).status).toBe("pending_approval");
+    expect(world.sent).toHaveLength(0);
+    world.send = "ok";
+    await sendOwnerReply(ws, c.conv.id, "كلام معدل", a.draft_id!, ME);
+    expect(world.sent.map((s) => s.text)).toEqual(["كلام معدل"]);
+    expect(await draft()).toMatchObject({ status: "sent", error: null });
+    await expect(sendOwnerReply(ws, c.conv.id, "كلام معدل", a.draft_id!, ME)).rejects.toMatchObject({ status: 409 });
+    expect(world.sent).toHaveLength(1);
+  });
+
   it("unknown outcome: never tried again, and corrected when the truth is known", async () => {
     const { ws, ch, a } = await asked();
     world.send = "accept_then_drop";
@@ -297,6 +313,13 @@ describe("tied to the exact action", () => {
 });
 
 describe("once", () => {
+  it("a reply that was just rejected can't slip out before its draft is closed", async () => {
+    const { ws, a, conv: c } = await asked();
+    await world.patch("approval_requests", a.id, { status: "rejected", decided_by: HER }); // the draft is still open
+    await expect(sendOwnerReply(ws, c.id, a.content!, a.draft_id!, ME)).rejects.toMatchObject({ status: 409 });
+    expect(world.sent).toHaveLength(0);
+  });
+
   it("many people approving, rejecting and sending at the same time: one ending, one reply at most", async () => {
     for (let i = 0; i < 6; i++) {
       await newWorld();

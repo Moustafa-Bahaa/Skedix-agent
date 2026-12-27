@@ -36,6 +36,11 @@ export async function pendingApprovalOf(draftId: string): Promise<ApprovalRow | 
   return check(await table().select("*").eq("draft_id", draftId).eq("status", "pending").maybeSingle()) as ApprovalRow | null;
 }
 
+/** Someone said no to sending this draft as it was. */
+export async function wasRejected(draftId: string): Promise<boolean> {
+  return (check(await table().select("id").eq("draft_id", draftId).eq("status", "rejected").limit(1)) as unknown[]).length > 0;
+}
+
 type Patch = Partial<Pick<ApprovalRow, "status" | "decided_by" | "decided_at" | "note" | "execution_started_at" | "executed_at" | "error" | "error_code">>;
 
 /** Moves a request on, only from `from`. `fresh`: only if nobody started on it and it has not expired. Null when it was not there any more. */

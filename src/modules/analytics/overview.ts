@@ -2,7 +2,7 @@ import { listConversationFacts, type ConversationFacts } from "@/lib/db";
 import { isStuck, WAITING } from "@/modules/conversations/rules";
 
 export interface Overview {
-  /** New conversations per day, oldest first (7 days, Cairo days). */
+  /** New conversations per day, oldest first (Cairo days). */
   days: { day: string; count: number }[];
   today: number;
   week: number;
@@ -12,20 +12,24 @@ export interface Overview {
   youAnswered: number;
   waiting: number;
   byCategory: { key: string; count: number }[];
+  /** The database gives at most this many rows at once: there may be more than were counted. */
+  capped: boolean;
 }
+
+const MOST_ROWS = 1000;
 
 const CAIRO = "Africa/Cairo";
 const dayKey = (iso: string | Date) => new Intl.DateTimeFormat("en-CA", { timeZone: CAIRO }).format(new Date(iso));
 
-/** Numbers for the inbox overview: what came in this week and who handled it. */
-export async function inboxOverview(workspaceId: string, now = new Date()): Promise<Overview> {
-  return summarize(await listConversationFacts(workspaceId, new Date(now.getTime() - 7 * 86400_000).toISOString()), now);
+/** Numbers for the inbox overview: what came in lately and who handled it. */
+export async function inboxOverview(workspaceId: string, now = new Date(), days = 7): Promise<Overview> {
+  return summarize(await listConversationFacts(workspaceId, new Date(now.getTime() - days * 86400_000).toISOString()), now, days);
 }
 
 /** The arithmetic behind inboxOverview, without a database. */
-export function summarize(rows: ConversationFacts[], now: Date): Overview {
+export function summarize(rows: ConversationFacts[], now: Date, length = 7): Overview {
   const days: { day: string; count: number }[] = [];
-  for (let i = 6; i >= 0; i--) days.push({ day: dayKey(new Date(now.getTime() - i * 86400_000)), count: 0 });
+  for (let i = length - 1; i >= 0; i--) days.push({ day: dayKey(new Date(now.getTime() - i * 86400_000)), count: 0 });
   const index = new Map(days.map((d, i) => [d.day, i]));
   const cats: Record<string, number> = {};
   let handledForYou = 0;
@@ -50,5 +54,6 @@ export function summarize(rows: ConversationFacts[], now: Date): Overview {
     byCategory: Object.entries(cats)
       .map(([key, count]) => ({ key, count }))
       .sort((a, b) => b.count - a.count),
+    capped: rows.length >= MOST_ROWS,
   };
 }

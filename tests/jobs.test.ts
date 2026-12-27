@@ -3,8 +3,8 @@ import { minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
-import { GET as cronDaily } from "../src/app/api/cron/daily/route";
-import { GET as cronSync } from "../src/app/api/cron/sync/route";
+import { GET as cronDaily, maxDuration as dailyLimit } from "../src/app/api/cron/daily/route";
+import { GET as cronSync, maxDuration as syncLimit } from "../src/app/api/cron/sync/route";
 import { NextRequest } from "next/server";
 import { claimJobs, purgeJobs, settleJob } from "../src/lib/job-store";
 import { getChannel, updateChannel } from "../src/lib/db";
@@ -13,7 +13,7 @@ import { approve } from "../src/modules/approvals/decisions";
 import { requestAction } from "../src/modules/approvals/requests";
 import { handleEvent } from "../src/modules/events/engine";
 import { HANDLERS } from "../src/modules/jobs/handlers";
-import { JobError, jobRow, retryDelay, type JobSpec } from "../src/modules/jobs/job";
+import { JobError, jobRow, LEASE_SECONDS, retryDelay, type JobSpec } from "../src/modules/jobs/job";
 import { cancelJob, jobsOf, retryJob } from "../src/modules/jobs/manage";
 import { enqueueJobs } from "../src/modules/jobs/queue";
 import { enqueueDue } from "../src/modules/jobs/schedule";
@@ -408,6 +408,13 @@ describe("approved actions", () => {
 });
 
 describe("the schedule", () => {
+  it("leaves room for a long job taken late, and ends before its lease does", () => {
+    for (const limit of [syncLimit, dailyLimit]) {
+      expect(limit).toBeGreaterThanOrEqual(240); // the report needs minutes, and may start near the end
+      expect(limit).toBeLessThan(LEASE_SECONDS);
+    }
+  });
+
   const at = (iso: string) => ({ sync: false, now: new Date(iso) });
   const kinds = async () => (await jobs()).map((j) => j.type).sort();
 

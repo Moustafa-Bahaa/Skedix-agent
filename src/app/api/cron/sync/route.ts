@@ -6,7 +6,12 @@ import { tick } from "@/modules/jobs/tick";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+/**
+ * New work is only taken in the first 50 seconds, but what was taken must get to its end: the
+ * weekly report alone can take minutes. A job that is cut off holds back its workspace until
+ * its lease runs out (LEASE_SECONDS, which must stay longer than this).
+ */
+export const maxDuration = 300;
 
 /**
  * The scheduler's call: writes down what is due (reading every channel's comments, the weekly

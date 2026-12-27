@@ -442,6 +442,7 @@ export interface ReportRow {
     patterns: string[];
     nextWeek: string[];
   };
-  data: { commentStats: Record<string, unknown>; postCount: number };
+  /** `posts`: the platforms' numbers when it was written. */
+  data: { commentStats: Record<string, unknown>; postCount: number; posts?: PostMetrics[] };
   created_at: string;
 }

@@ -1,0 +1,23 @@
+.tabs { display: flex; gap: var(--space-1); border-block-end: 1px solid var(--color-border); }
+.tabs button { padding: var(--space-2-5) var(--space-3); margin-block-end: -1px; border: 0; border-block-end: 2px solid transparent; background: transparent; color: var(--color-text-muted); font: inherit; font-size: var(--text-base); cursor: pointer; }
+.tabs button:hover { color: var(--color-text); }
+.tabs button:focus-visible { outline-offset: -2px; }
+.tabs .on, .tabs .on:hover { color: var(--color-primary); border-block-end-color: var(--color-primary); font-weight: var(--weight-semibold); }
+.half { display: flex; flex-direction: column; gap: var(--space-5); }
+.half[hidden] { display: none; }
+.ask { display: grid; grid-template-columns: minmax(0, 1fr) 180px; gap: var(--space-4); }
+.options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(360px, 100%), 1fr)); gap: var(--space-5); align-items: start; }
+.hook { font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.version { display: flex; flex-direction: column; gap: var(--space-2-5); padding: var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-sunk); }
+.version > div { display: flex; align-items: center; justify-content: space-between; }
+.version p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.keep { text-align: center; font-size: var(--text-sm); color: var(--color-text-muted); }
+.plan { list-style: none; margin: 0; padding: 0; }
+.plan li { display: flex; align-items: flex-start; gap: var(--space-4); flex-wrap: wrap; padding: var(--space-4) var(--space-5); border-block-end: 1px solid var(--color-border-soft); }
+.plan li:last-child { border-block-end: 0; }
+.when { flex: 0 0 84px; display: flex; flex-direction: column; color: var(--color-text-muted); font-size: var(--text-sm); align-items: flex-start; }
+.when b { color: var(--color-primary); }
+.what { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); overflow-wrap: anywhere; }
+.what p { font-size: var(--text-sm); color: var(--color-text-muted); }
+.tags { display: flex; gap: var(--space-1-5); margin-block-start: var(--space-1); }
+@media (max-width: 640px) { .ask { grid-template-columns: minmax(0, 1fr); } }

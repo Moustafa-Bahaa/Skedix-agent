@@ -350,6 +350,26 @@ export interface ActionRow {
   created_at: string;
 }
 
+/** Something done to a comment on the platform. The row is written before the platform is asked. */
+export interface CommentActionRow {
+  id: string;
+  workspace_id: string;
+  channel_id: string;
+  conversation_id: string;
+  platform: Platform;
+  page_external_id: string;
+  comment_id: string;
+  kind: "hide";
+  /** 1, 2, ...: a new attempt is a new row. */
+  attempt: number;
+  status: "pending" | "succeeded" | "failed" | "unknown";
+  actor_user_id: string | null;
+  error: string | null;
+  started_at: string;
+  finished_at: string | null;
+  finalized_at: string | null;
+}
+
 // ---------- What comes in from a platform ----------
 
 export interface IncomingComment {

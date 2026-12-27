@@ -261,7 +261,15 @@ export async function getChannelInfo(ch: ChannelRow): Promise<{ name: string | n
 /** Hides a comment from the public (spam). */
 export async function hideComment(ch: ChannelRow, commentId: string): Promise<void> {
   const params: Record<string, string> = ch.platform === "facebook" ? { is_hidden: "true" } : { hide: "true" };
-  await graph(commentId, channelToken(ch), { method: "POST", params });
+  const r = await graph<{ success?: boolean }>(commentId, channelToken(ch), { method: "POST", params });
+  if (r.success !== true) throw new GraphNetworkError("Graph API: the answer doesn't say that the comment was hidden");
+}
+
+/** Whether a comment is hidden now. */
+export async function isCommentHidden(ch: ChannelRow, commentId: string): Promise<boolean | null> {
+  const field = ch.platform === "facebook" ? "is_hidden" : "hidden";
+  const r = await graph<Record<string, unknown>>(commentId, channelToken(ch), { params: { fields: field } });
+  return typeof r[field] === "boolean" ? r[field] : null;
 }
 
 /**

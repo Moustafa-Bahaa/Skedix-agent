@@ -3,7 +3,7 @@
 -- It stops, and changes nothing, once a page has rows in two workspaces: the older code can hold
 -- a page once only, and merging them would mix two customers' conversations again. In that case
 -- keep the database as it is: the older code works on it, except for taking over a page.
--- Lost with it: the record of moves, and who wrote and approved each reply since.
+-- Lost with it: the record of moves, the record of hidden comments (action_log keeps a line for each one that succeeded), and who wrote and approved each reply since.
 
 begin;
 
@@ -16,6 +16,8 @@ end $$;
 drop trigger if exists outbound_actions_guard on outbound_actions;
 drop trigger if exists conversations_moved_guard on conversations;
 drop function if exists guard_outbound_action();
+drop table if exists comment_actions;
+drop function if exists guard_comment_action();
 drop function if exists guard_moved_conversation();
 drop function if exists connect_channel(uuid, text, text, text, text, text, text, uuid);
 

@@ -81,7 +81,7 @@ export async function createMeta(pg, { appSecret, appUrl }) {
     }
     if (POST[target]) return { body: { id: target, message: POST[target].text, caption: POST[target].text } };
     const [row] = await all("select * from local.meta where id = $1", [target]);
-    if (row) return { body: await withReplies(row) };
+    if (row) return { body: { ...(await withReplies(row)), is_hidden: Boolean(row.hidden), hidden: Boolean(row.hidden) } };
     const [person] = await all("select person, at from local.meta where person_id = $1 limit 1", [target]);
     return person ? { body: { id: target, name: person.person } } : error(100, "Object does not exist, cannot be loaded");
   }

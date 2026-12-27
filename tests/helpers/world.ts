@@ -51,6 +51,10 @@ export class World {
   /** The page token Meta gives to whoever connects the page now. */
   pageToken = "tok";
   /** Private chats as Meta's read API lists them. */
+  /** Meta says whether a comment is hidden. False: it can't be read. */
+  hiddenReadable = true;
+  /** What Meta answers when a comment was hidden. */
+  hideAnswer: Row = { success: true };
   /** Meta's answer when it won't list the page's chats. */
   threadsFault: { code: number; message: string } | null = null;
   threads: { person: string; messages: { id: string; text: string; at: string; fromPage?: boolean }[] }[] = [];
@@ -104,6 +108,11 @@ export class World {
       }
       return Response.json(out);
     }
+    const asked = url.searchParams.get("fields");
+    if (asked === "is_hidden" || asked === "hidden") {
+      if (!this.hiddenReadable) return Response.json({ error: { message: "Please retry", code: 2 } }, { status: 500 });
+      return Response.json({ id: parts[0], [asked]: this.hidden.some((h) => h.target === parts[0]) });
+    }
     const edge = parts[1];
     if (this.listFault && ["media", "posts", "comments"].includes(edge)) return Response.json({ error: { message: "limit reached", code: 4 } }, { status: 400 });
     if (url.searchParams.get("after") === "EXPIRED") return Response.json({ error: { message: "Invalid cursor", code: 100 } }, { status: 400 });
@@ -145,7 +154,9 @@ export class World {
     const token = form?.get("access_token") ?? url.searchParams.get("access_token") ?? "";
     if (form && (form.has("is_hidden") || form.has("hide"))) {
       this.hidden.push({ target, token });
-      return Response.json({ success: true });
+      if (mode === "accept_then_drop") throw new TypeError("fetch failed");
+      if (mode === "accept_then_500") return Response.json({ error: { message: "Please retry", code: 2 } }, { status: 500 });
+      return Response.json(this.hideAnswer);
     }
     if (parts[1] === "messages") {
       const b = JSON.parse(String(init?.body));

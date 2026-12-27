@@ -1,5 +1,5 @@
-import { findOwnChannel, getDraft, getWorkspace, logAction, repliedSince, updateConversation, updateDraft } from "@/lib/db";
-import { dropPendingDraft } from "@/lib/drafts";
+import { findOwnChannel, getDraft, getWorkspace, repliedSince, updateConversation, updateDraft } from "@/lib/db";
+import { hideOnce } from "@/lib/moderation";
 import { draftKey, sendOnce, textKey, type SendOutcome } from "@/lib/outbound";
 import { REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
@@ -54,13 +54,10 @@ export async function sendDecidedReply({ ws, channel, conv, target }: To, text: 
   }
 }
 
-/** Hides a comment on the platform and closes it in the inbox. Hiding twice changes nothing. */
+/** Hides a comment on the platform and closes it in the inbox. Recorded before the platform is asked (lib/moderation.ts). */
 export async function hideComment({ ws, channel: { id }, conv, target, actor }: To & { actor: string | null }) {
   // Read again right before: with the page's own token, and only while this workspace has the page.
   const channel = await findOwnChannel(ws.id, id);
   if (channel?.status !== "active") throw new PageNotLiveError(channel && !channel.moved_at ? "channel_not_connected" : "page_moved");
-  await platformOf(channel).hideComment(channel, target?.external_id ?? conv.thread_key);
-  await dropPendingDraft(conv.id);
-  await updateConversation(conv.id, { status: "ignored", decision_reason: REASON.hiddenByOwner });
-  await logAction(ws, "hide_comment", conv.id, { platform: channel.platform, actor });
+  await hideOnce({ ws, channel, conv, commentId: target?.external_id ?? conv.thread_key, actor });
 }

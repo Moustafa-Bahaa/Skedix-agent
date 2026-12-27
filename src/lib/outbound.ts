@@ -58,7 +58,7 @@ export const textKey = (conversationId: string, messageId: string | null, text: 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Repeats a database write that must not be lost because of one bad moment. */
-async function insist<T>(fn: () => Promise<T>): Promise<T> {
+export async function insist<T>(fn: () => Promise<T>): Promise<T> {
   for (let i = 0; ; i++) {
     try {
       return await fn();

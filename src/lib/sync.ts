@@ -8,6 +8,7 @@ import type { ChannelRow, IncomingComment, SyncGap, WorkspaceRow } from "@/share
 import { markAnsweredOnPlatform, processBacklog, releaseWaiting } from "./agent";
 import { listAllWorkspaces, logAction, listChannels, listOpenComments, saveSync, updateChannel, updateConversation } from "./db";
 import { restingChannels } from "./job-store";
+import { recoverHides } from "./moderation";
 import { recoverSends } from "./outbound";
 
 /**
@@ -218,6 +219,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
       return undefined;
     });
   await step("send recovery", recoverSends(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
+  await step("hide recovery", recoverHides(ws, ch, Date.now() + (deadline - Date.now()) * 0.1));
   const events = await step("event recovery", resumeEvents(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
   await step("messages take-over", takeOverMessages(ws, ch));
   let error: string | undefined;

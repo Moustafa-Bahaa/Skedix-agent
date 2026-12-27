@@ -20,7 +20,10 @@ export interface SocialPlatform {
   ): Promise<{ comments: IncomingComment[]; postsRead: number; done: boolean }>;
   /** The account's own replies in known threads, and which threads were deleted. */
   ownReplies(ch: ChannelRow, threadIds: string[]): Promise<{ replies: Map<string, PageReply[]>; gone: string[] }>;
+  /** Only lib/moderation.ts may call it. Throws unless the platform said that it is hidden. */
   hideComment(ch: ChannelRow, commentId: string): Promise<void>;
+  /** Null when the platform doesn't say. */
+  isCommentHidden(ch: ChannelRow, commentId: string): Promise<boolean | null>;
 
   // ---- Private messages ----
   /** The account's own latest messages to one person. */

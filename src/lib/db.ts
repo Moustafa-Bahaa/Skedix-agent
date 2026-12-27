@@ -8,6 +8,7 @@ import type {
   ActionRow,
   ActionStatus,
   ChannelRow,
+  CommentActionRow,
   ConversationRow,
   ConversationStatus,
   DraftRow,
@@ -792,6 +793,36 @@ export async function ownerRepliedSince(conversationId: string, sinceIso: string
       .limit(1),
   ) as { id: string }[];
   return rows.length > 0;
+}
+
+// ---------- What was done to comments (lib/moderation.ts) ----------
+
+const commentActions = () => db().from("comment_actions");
+
+/** The latest attempt on a comment. */
+export async function lastCommentAction(workspaceId: string, commentId: string): Promise<CommentActionRow | null> {
+  return check(await commentActions().select("*").eq("workspace_id", workspaceId).eq("comment_id", commentId).eq("kind", "hide").order("attempt", { ascending: false }).limit(1).maybeSingle()) as CommentActionRow | null;
+}
+
+/** Puts an attempt on record. Null when someone else has just started the same one. Throws a PageNotLiveError when the workspace doesn't have the page any more. */
+export async function startCommentAction(a: Pick<CommentActionRow, "workspace_id" | "channel_id" | "conversation_id" | "platform" | "page_external_id" | "comment_id" | "attempt" | "actor_user_id">): Promise<CommentActionRow | null> {
+  const res = await commentActions().insert({ ...a, started_at: new Date().toISOString() }).select("*").single();
+  if (res.error?.code === "23505") return null;
+  if (notLive(res.error)) throw notLive(res.error);
+  return check(res) as CommentActionRow;
+}
+
+/** Writes how it ended, only if it is still in `from`. Null when someone else did first. */
+export async function moveCommentAction(id: string, from: CommentActionRow["status"], patch: Partial<Pick<CommentActionRow, "status" | "error" | "finished_at" | "finalized_at">>): Promise<CommentActionRow | null> {
+  return (check(await commentActions().update(patch).eq("id", id).eq("status", from).select("*")) as CommentActionRow[])[0] ?? null;
+}
+
+export async function listCommentActions(channelId: string, status: CommentActionRow["status"], f: { startedBefore?: string; startedAfter?: string; notFinalized?: boolean } = {}): Promise<CommentActionRow[]> {
+  let q = commentActions().select("*").eq("channel_id", channelId).eq("status", status).order("started_at").limit(20);
+  if (f.startedBefore) q = q.lt("started_at", f.startedBefore);
+  if (f.startedAfter) q = q.gte("started_at", f.startedAfter);
+  if (f.notFinalized) q = q.is("finalized_at", null);
+  return check(await q) as CommentActionRow[];
 }
 
 /** Whether any reply went out in this conversation since a moment, whoever sent it. */

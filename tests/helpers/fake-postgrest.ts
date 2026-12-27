@@ -48,6 +48,7 @@ const DEFAULTS: Record<string, () => Row> = {
     status: "received", result: null, event: null, raw: null, conversation_id: null, message_id: null, attempts: 1, claimed_until: null,
     next_attempt_at: now(), error: null, error_kind: null, retryable: true, occurred_at: null, processed_at: null,
   }),
+  comment_actions: () => ({ kind: "hide", attempt: 1, status: "pending", actor_user_id: null, error: null, started_at: now(), finished_at: null, finalized_at: null }),
   outbound_actions: () => ({
     message_id: null, draft_id: null, status: "sending", attempts: 1, actor_user_id: null, created_by: null, approved_by: null, resolved_by: null, external_id: null,
     error: null, started_at: now(), finished_at: null, finalized_at: null,
@@ -68,6 +69,7 @@ const UNIQUE: { table: string; cols: string[]; where?: (r: Row) => boolean }[] =
   { table: "jobs", cols: ["dedupe_key"], where: (r) => r.status === "queued" || r.status === "running" },
   { table: "jobs", cols: ["dedupe_key"], where: (r) => r.once === true },
   { table: "jobs", cols: ["concurrency_key"], where: (r) => r.status === "running" && r.concurrency_key != null },
+  { table: "comment_actions", cols: ["workspace_id", "comment_id", "kind", "attempt"] },
   { table: "outbound_actions", cols: ["idempotency_key"] },
   { table: "outbound_actions", cols: ["conversation_id"], where: (r) => r.status === "sending" || r.status === "unknown" },
 ];
@@ -162,7 +164,7 @@ export class FakePostgrest {
   /** The triggers of migration 0014, and its key: a conversation is on a page of its own workspace. */
   private triggers(table: string, next: Row, changed: Row) {
     const page = this.t("channels").find((c) => c.id === next.channel_id);
-    if (table === "outbound_actions" && changed.status === "sending") {
+    if ((table === "outbound_actions" && changed.status === "sending") || (table === "comment_actions" && next === changed)) {
       const conv = this.t("conversations").find((c) => c.id === next.conversation_id);
       if (!page || page.workspace_id !== next.workspace_id || conv?.channel_id !== page.id || page.moved_at) throw new PgError("SK003", "page_moved");
       if (page.status !== "active") throw new PgError("SK003", "channel_not_connected");
@@ -183,6 +185,9 @@ export class FakePostgrest {
     for (const prev of others.filter((c) => !c.moved_at)) {
       const mine = this.t("outbound_actions").filter((o) => o.channel_id === prev.id);
       if (mine.some((o) => (o.status === "sending" && ms(o.started_at) > t - 360_000) || (o.status === "sent" && !o.finalized_at && ms(o.finished_at) > t - 60_000))) throw new PgError("SK002", "page_busy");
+      const hides = this.t("comment_actions").filter((o) => o.channel_id === prev.id && o.status === "pending");
+      if (hides.some((o) => ms(o.started_at) > t - 360_000)) throw new PgError("SK002", "page_busy");
+      hides.forEach((o) => Object.assign(o, { status: "unknown", error: "interrupted while hiding", finished_at: now() }));
       const letGo = ms(prev.released_at) || t;
       const convs = this.t("conversations").filter((c) => c.channel_id === prev.id);
       const ids = convs.map((c) => c.id);

@@ -211,6 +211,12 @@ describe("dependency boundaries", () => {
     expect(text.get("modules/approvals/deliver.ts")!).toMatch(/!maySend\(/);
   });
 
+  it("a comment is hidden in one place, which writes it down first", () => {
+    expect(files.filter((f) => /\)\.hideComment\(/.test(text.get(f)!))).toEqual(["lib/moderation.ts"]);
+    expect(files.filter((f) => /\bhideOnce\(/.test(text.get(f)!)).sort()).toEqual(["lib/moderation.ts", "modules/approvals/deliver.ts"]);
+    expect(files.filter((f) => /from\("comment_actions"\)/.test(text.get(f)!))).toEqual(["lib/db.ts"]);
+  });
+
   it("a page becomes a workspace's in one place, the database's own function", () => {
     expect(files.filter((f) => /rpc\("connect_channel"/.test(text.get(f)!))).toEqual(["lib/db.ts"]);
     expect(files.filter((f) => /from\("channels"\)\s*\.(insert|upsert)\(/.test(text.get(f)!))).toEqual([]);

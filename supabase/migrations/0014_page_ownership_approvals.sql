@@ -1,5 +1,5 @@
 -- Skedix Agent: who owns a page now, apart from who owns its history; and who wrote, approved
--- and sent every reply.
+-- and sent every reply; and a record of every comment that is hidden, from before it is hidden.
 --
 -- Until now a page was one row, and moving it to another workspace changed the row's owner:
 -- the old conversations then pointed at a row, and a token, of someone else. From here on a row
@@ -78,7 +78,10 @@ create index if not exists channel_transfers_to_idx on channel_transfers (to_wor
 create index if not exists channel_transfers_from_channel_idx on channel_transfers (from_channel);
 create index if not exists channel_transfers_to_channel_idx on channel_transfers (to_channel);
 alter table channel_transfers enable row level security;
-grant select, insert on channel_transfers to service_role;
+-- Exactly what connect_channel needs, whatever Supabase gives new tables by default: a move is
+-- written once, and only the new row's id is filled in after it. It can't be changed or deleted.
+revoke all on channel_transfers from public, anon, authenticated, service_role;
+grant select, insert, update (to_channel) on channel_transfers to service_role;
 
 -- 6) Who wrote a reply, who approved it, and who carried it out (in outbound_actions that is actor_user_id, there already).
 --    Empty for what the agent wrote, what the owner's rules sent, and everything from before.
@@ -87,7 +90,36 @@ alter table approval_requests add column if not exists executed_by uuid;
 alter table outbound_actions add column if not exists created_by uuid;
 alter table outbound_actions add column if not exists approved_by uuid;
 
--- 7) A reply may only start from the workspace that has the page. The lock makes a move wait
+-- 7) What was done to a comment on the platform. The row is there before the platform is asked
+--    ("pending"), and says how that ended. One row per attempt: a failed one stays on record.
+create table if not exists comment_actions (
+  id                uuid primary key default gen_random_uuid(),
+  workspace_id      uuid not null references workspaces(id) on delete cascade,
+  channel_id        uuid not null references channels(id) on delete cascade,
+  conversation_id   uuid not null references conversations(id) on delete cascade,
+  platform          text not null,
+  page_external_id  text not null,
+  comment_id        text not null,                     -- the comment's id on the platform
+  kind              text not null default 'hide' check (kind in ('hide')),
+  attempt           integer not null default 1 check (attempt > 0),
+  status            text not null default 'pending' check (status in ('pending','succeeded','failed','unknown')),
+  actor_user_id     uuid,                              -- who did it
+  error             text,                              -- with tokens and personal data taken out
+  started_at        timestamptz not null default now(),
+  finished_at       timestamptz,
+  finalized_at      timestamptz,                       -- the inbox and the log say so too
+  created_at        timestamptz not null default now()
+);
+-- Two requests at once ask for the same attempt: one gets it.
+create unique index if not exists comment_actions_attempt_idx on comment_actions (workspace_id, comment_id, kind, attempt);
+create index if not exists comment_actions_channel_idx on comment_actions (channel_id, status, started_at);
+create index if not exists comment_actions_conversation_idx on comment_actions (conversation_id);
+alter table comment_actions enable row level security;
+-- Who, where, what and when can't be changed afterwards, and nothing can be deleted: only the ending is filled in.
+revoke all on comment_actions from public, anon, authenticated, service_role;
+grant select, insert, update (status, error, finished_at, finalized_at) on comment_actions to service_role;
+
+-- 8) A reply may only start from the workspace that has the page. The lock makes a move wait
 --    for a claim, and a claim see a move, whichever comes first.
 create or replace function guard_outbound_action() returns trigger
 language plpgsql
@@ -107,7 +139,29 @@ $$;
 drop trigger if exists outbound_actions_guard on outbound_actions;
 create trigger outbound_actions_guard before insert or update of status on outbound_actions for each row execute function guard_outbound_action();
 
--- 8) Nothing of a page that has moved is ever waiting for someone: work that was still under way
+-- The same for hiding a comment. A record starts as pending, and never goes back to it.
+create or replace function guard_comment_action() returns trigger
+language plpgsql
+set search_path = public
+as $$
+declare
+  h channels;
+begin
+  if tg_op = 'UPDATE' then
+    if new.status = 'pending' and old.status <> 'pending' then raise exception 'a finished action cannot start again' using errcode = '23514'; end if;
+    return new;
+  end if;
+  select c.* into h from channels c join conversations v on v.id = new.conversation_id and v.channel_id = c.id
+    where c.id = new.channel_id and c.workspace_id = new.workspace_id for key share of c;
+  if h.id is null or h.moved_at is not null then raise exception 'page_moved' using errcode = 'SK003'; end if;
+  if h.status <> 'active' then raise exception 'channel_not_connected' using errcode = 'SK003'; end if;
+  return new;
+end;
+$$;
+drop trigger if exists comment_actions_guard on comment_actions;
+create trigger comment_actions_guard before insert or update of status on comment_actions for each row execute function guard_comment_action();
+
+-- 9) Nothing of a page that has moved is ever waiting for someone: work that was still under way
 --    in the old workspace, and events it was holding, are kept, closed.
 create or replace function guard_moved_conversation() returns trigger
 language plpgsql
@@ -129,9 +183,9 @@ $$;
 drop trigger if exists conversations_moved_guard on conversations;
 create trigger conversations_moved_guard before insert or update of status on conversations for each row execute function guard_moved_conversation();
 
--- 9) Connects a page to a workspace: the only way a row becomes active. If another workspace had
+-- 10) Connects a page to a workspace: the only way a row becomes active. If another workspace had
 --    it before, this is the move, all in one transaction.
---    SK001: another workspace has it now. SK002: a reply of the other workspace is on its way; try again in a moment.
+--    SK001: another workspace has it now. SK002: a reply of the other workspace, or a comment it is hiding, is on its way; try again in a moment.
 create or replace function connect_channel(
   p_workspace uuid, p_platform text, p_external_id text, p_page_id text, p_name text, p_username text, p_access_token text, p_actor uuid
 ) returns setof channels
@@ -159,7 +213,8 @@ begin
   for prev in select * from channels where platform = p_platform and external_id = p_external_id and workspace_id <> p_workspace and moved_at is null loop
     -- 6 minutes: longer than any run may live (SEND_LEASE_MS). A reply that was sent gets a minute to be written down.
     if exists (select 1 from outbound_actions where channel_id = prev.id
-               and ((status = 'sending' and started_at > now() - interval '6 minutes') or (status = 'sent' and finalized_at is null and finished_at > now() - interval '1 minute'))) then
+               and ((status = 'sending' and started_at > now() - interval '6 minutes') or (status = 'sent' and finalized_at is null and finished_at > now() - interval '1 minute')))
+       or exists (select 1 from comment_actions where channel_id = prev.id and status = 'pending' and started_at > now() - interval '6 minutes') then
       raise exception 'page_busy' using errcode = 'SK002';
     end if;
     let_go := coalesce(prev.released_at, now());
@@ -177,6 +232,7 @@ begin
     update channels set moved_at = now(), access_token = null, sync_gaps = '[]'::jsonb where id = prev.id;
 
     update outbound_actions set status = 'unknown', error = 'interrupted while sending', finished_at = now() where channel_id = prev.id and status = 'sending';
+    update comment_actions set status = 'unknown', error = 'interrupted while hiding', finished_at = now() where channel_id = prev.id and status = 'pending';
     update approval_requests set status = 'cancelled', note = 'the page moved to another workspace'
       where status in ('pending','approved') and execution_started_at is null and conversation_id in (select id from conversations where channel_id = prev.id);
     update drafts set status = 'rejected', decided_at = now() where status = 'pending' and conversation_id in (select id from conversations where channel_id = prev.id);
@@ -217,6 +273,7 @@ $$;
 
 revoke all on function connect_channel(uuid, text, text, text, text, text, text, uuid) from public, anon, authenticated;
 revoke all on function guard_outbound_action() from public, anon, authenticated;
+revoke all on function guard_comment_action() from public, anon, authenticated;
 revoke all on function guard_moved_conversation() from public, anon, authenticated;
 grant execute on function connect_channel(uuid, text, text, text, text, text, text, uuid) to service_role;
 

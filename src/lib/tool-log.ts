@@ -2,6 +2,7 @@ import type { ToolCall } from "@/modules/tools/engine";
 import { belongsTogether } from "@/modules/tools/scope";
 import { isRefusal, type Risk, type ToolResult } from "@/modules/tools/tool";
 import { storable } from "@/shared/text";
+import type { ToolCallRow } from "@/shared/types";
 import { check, db } from "./db";
 
 /** The tool_executions table (migration 0008): every tool call, whether it ran, was refused or failed. */
@@ -49,6 +50,11 @@ export async function closeToolCall(id: string, r: ToolResult) {
 /** Records a call that is already over: it only read something, or never got to act. */
 export async function recordToolCall(c: ToolCall, risk: Risk | null, r: ToolResult) {
   await Promise.resolve(table().insert({ ...about(c, risk), ...ending(r) })).then(check).catch((err) => console.error(`[tool] ${c.tool} not recorded:`, err));
+}
+
+/** The calls one run made, in order. */
+export async function toolCallsOf(workspaceId: string, executionId: string): Promise<ToolCallRow[]> {
+  return check(await table().select("*").eq("workspace_id", workspaceId).eq("agent_execution_id", executionId).order("created_at").limit(100)) as ToolCallRow[];
 }
 
 /** Marks calls that were cut off, and drops old records. */

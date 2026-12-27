@@ -2,6 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { dateTime } from "../format";
 
 interface Ch {
   id: string;
@@ -10,6 +11,7 @@ interface Ch {
   username: string | null;
   status: string;
   error: string | null;
+  syncedAt: string | null;
 }
 
 export default function Channels({ channels, canEdit }: { channels: Ch[]; canEdit: boolean }) {
@@ -48,6 +50,7 @@ export default function Channels({ channels, canEdit }: { channels: Ch[]; canEdi
                   محتاج يتربط تاني
                 </span>
               )}
+              {c.status === "active" && !c.error && <span className="muted">{c.syncedAt ? `اتقرا لحد ${dateTime(c.syncedAt)}` : "لسه ما اتقراش"}</span>}
               {canEdit && (
                 <button className="btn small quiet spacer" disabled={busy === c.id} onClick={() => disconnect(c.id)}>
                   افصل

@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { LOGIN } from "./seed.mjs";
 
-/** The four calls of Supabase Auth that signing in needs, for the one person there is. */
+/** The calls of Supabase Auth that signing in needs, for the one person there is. */
 const b64 = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const HOUR = 3600;
 
@@ -22,6 +22,7 @@ export function createAuth(secret, userId) {
   const bad = (msg, code) => ({ status: 400, body: { code: 400, error_code: code, msg } });
 
   return function handle(method, path, params, headers, text) {
+    if (path === `admin/users/${userId}` && method === "GET") return { status: 200, body: user };
     if (path === "logout") return { status: 204 };
     if (path === "user" && method === "GET") return valid(headers.authorization?.replace(/^Bearer /i, "")) ? { status: 200, body: user } : { status: 401, body: { code: 401, error_code: "bad_jwt", msg: "invalid token" } };
     if (path === "token") {

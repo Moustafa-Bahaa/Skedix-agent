@@ -219,6 +219,12 @@ export async function findConversation(workspaceId: string, id: string): Promise
   ) as ConversationRow | null;
 }
 
+/** Several conversations of the workspace; ids from anywhere else are left out. */
+export async function findConversationsById(workspaceId: string, ids: string[]): Promise<ConversationRow[]> {
+  if (!ids.length) return [];
+  return check(await db().from("conversations").select("*").eq("workspace_id", workspaceId).in("id", ids.slice(0, 200))) as ConversationRow[];
+}
+
 /** One person's conversations on one of the workspace's channels, newest first. */
 export async function listContactConversations(workspaceId: string, channelId: string, contactId: string, kinds: ConversationRow["kind"][], limit = 50): Promise<ConversationRow[]> {
   return check(
@@ -421,7 +427,13 @@ function stuckFilters() {
   };
 }
 
+/** What to look at first, whatever state it is in. */
+export type Focus = "unread" | "important" | "mine";
+
 export interface InboxFilter {
+  focus?: Focus;
+  /** Whose, for "mine". */
+  userId?: string;
   platform?: Platform;
   kind?: "comment" | "message";
   bucket?: Bucket;
@@ -441,6 +453,9 @@ export async function listConversations(workspaceId: string, f: InboxFilter = {}
   if (f.bucket === "wait") q = q.or(stuckFilters().waiting);
   else if (f.bucket && f.bucket !== "all") q = q.in("status", BUCKETS[f.bucket]);
   if (f.bucket === "auto") q = q.or(stuckFilters().notStuck);
+  if (f.focus === "unread") q = q.eq("unread", true);
+  if (f.focus === "important") q = q.eq("priority", 2);
+  if (f.focus === "mine") q = q.eq("assigned_to", f.userId ?? "");
   if (f.search) {
     const s = f.search.replace(/[%,()]/g, " ").trim();
     if (s) q = q.or(`contact_name.ilike.%${s}%,last_message_text.ilike.%${s}%`);
@@ -467,6 +482,31 @@ export async function countBuckets(workspaceId: string, f: Pick<InboxFilter, "pl
     count(null),
   ]);
   return { wait, auto, answered, closed, all };
+}
+
+/** How many open conversations each focus would show. Null before migration 0012. */
+export async function countFocus(workspaceId: string, userId: string): Promise<Record<Focus, number> | null> {
+  const count = async (column: string, value: unknown) =>
+    checkCount(
+      await db().from("conversations").select("id", { count: "exact", head: true }).eq("workspace_id", workspaceId).in("status", [...WAITING, "new"]).eq(column, value as string),
+    );
+  try {
+    const [unread, important, mine] = await Promise.all([count("unread", true), count("priority", 2), count("assigned_to", userId)]);
+    return { unread, important, mine };
+  } catch (err) {
+    console.error("[inbox] unread and assigned not counted:", err);
+    return null;
+  }
+}
+
+/** Gives a conversation to someone of the team, or to nobody. */
+export async function setAssignee(workspaceId: string, id: string, userId: string | null) {
+  check(await db().from("conversations").update({ assigned_to: userId }).eq("workspace_id", workspaceId).eq("id", id));
+}
+
+/** Read up to `upTo`: what came in after that is still new. Null: not read. */
+export async function setReadUpTo(workspaceId: string, id: string, upTo: string | null) {
+  check(await db().from("conversations").update({ read_at: upTo }).eq("workspace_id", workspaceId).eq("id", id));
 }
 
 export async function countWaiting(workspaceId: string) {
@@ -593,6 +633,13 @@ export async function messagesOf(conversationIds: string[], limit: number): Prom
     await db().from("messages").select("*").in("conversation_id", conversationIds).order("created_at", { ascending: false }).limit(limit),
   ) as MessageRow[];
   return rows.reverse();
+}
+
+/** The texts of these messages, by id. */
+export async function textsOfMessages(workspaceId: string, ids: string[]): Promise<Map<string, string>> {
+  if (!ids.length) return new Map();
+  const rows = check(await db().from("messages").select("id,text").eq("workspace_id", workspaceId).in("id", [...new Set(ids)].slice(0, 200))) as Pick<MessageRow, "id" | "text">[];
+  return new Map(rows.map((m) => [m.id, m.text]));
 }
 
 export async function lastInboundMessage(conversationId: string): Promise<MessageRow | null> {

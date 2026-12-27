@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, requireApi } from "@/lib/auth";
+import { assist } from "@/modules/copilot/assist";
 import { hideSpam, markSpam, redraft, reopenConversation, sendOwnerReply, setConversationDone, settleUnknownSend } from "@/modules/approvals/owner-actions";
+import { assign, markRead } from "@/modules/inbox/team";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -13,6 +15,9 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("redraft") }),
   z.object({ action: z.literal("spam") }),
   z.object({ action: z.literal("reopen") }),
+  z.object({ action: z.literal("assign"), to: z.uuid().nullable() }),
+  z.object({ action: z.literal("read"), upTo: z.iso.datetime({ offset: true }).nullable() }),
+  z.object({ action: z.literal("assist") }),
   z.object({ action: z.literal("settle"), how: z.enum(["check", "was_sent", "not_sent"]) }),
 ]);
 
@@ -25,6 +30,9 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ id: string
     const b = parsed.data;
     if (b.action === "reply") return NextResponse.json(await sendOwnerReply(ws, id, b.text, b.draftId, user.id, role));
     if (b.action === "settle") return NextResponse.json(await settleUnknownSend(ws, id, b.how, user.id));
+    if (b.action === "assist") return NextResponse.json(await assist(ws, id, user.id));
+    if (b.action === "assign") await assign(ws, id, b.to, user.id);
+    if (b.action === "read") await markRead(ws, id, b.upTo);
     if (b.action === "done") await setConversationDone(ws, id);
     if (b.action === "hide") await hideSpam(ws, id, user.id);
     if (b.action === "redraft") return NextResponse.json(await redraft(ws, id));

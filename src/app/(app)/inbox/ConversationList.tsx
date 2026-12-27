@@ -9,6 +9,10 @@ export interface ListItem {
   href: string;
   on: boolean;
   quiet: boolean;
+  unread: boolean;
+  important: boolean;
+  /** Who takes care of it, if anyone. */
+  owner: string | null;
   name: string;
   initial: string;
   platform: "facebook" | "instagram";
@@ -122,6 +126,7 @@ export default function ConversationList({ items, empty }: { items: ListItem[]; 
                   )}
                   <span>{c.name}</span>
                 </span>
+                {c.unread && <span className="new" title="جديدة، لسه ما اتقرتش" role="img" aria-label="غير مقروءة" />}
                 <span className="muted" style={{ fontSize: 12, flex: "none" }}>
                   {c.time}
                 </span>
@@ -130,6 +135,8 @@ export default function ConversationList({ items, empty }: { items: ListItem[]; 
               <span className="tags">
                 <span className={`tag ${c.platform === "facebook" ? "fb" : "ig"}`}>{c.source}</span>
                 <span className={`tag ${c.tag.cls}`}>{c.tag.label}</span>
+                {c.important && <span className="tag important">مهمة</span>}
+                {c.owner && <span className="tag">{c.owner}</span>}
               </span>
             </>
           );
@@ -145,7 +152,7 @@ export default function ConversationList({ items, empty }: { items: ListItem[]; 
               {inner}
             </button>
           ) : (
-            <Link key={c.id} href={c.href} className={`item${c.on ? " on" : ""}${c.quiet ? " quiet" : ""}`} aria-current={c.on ? "true" : undefined}>
+            <Link key={c.id} href={c.href} className={`item${c.on ? " on" : ""}${c.quiet ? " quiet" : ""}${c.unread ? " unread" : ""}`} aria-current={c.on ? "true" : undefined}>
               {inner}
             </Link>
           );

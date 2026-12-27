@@ -2,6 +2,7 @@ import type { AgentTask } from "@/modules/agent/context";
 import type { RunState } from "@/modules/agent/state";
 import type { Failure } from "@/modules/events/failures";
 import { storable } from "@/shared/text";
+import type { ExecutionRow } from "@/shared/types";
 import { check, db } from "./db";
 
 /** The agent_executions table (migration 0007): what each agent run did, and how it ended. */
@@ -78,6 +79,18 @@ export async function cancelExecution(workspaceId: string, id: string): Promise<
     await table().update({ cancel_requested: true }).eq("workspace_id", workspaceId).eq("id", id).eq("status", "running").select("id"),
   ) as { id: string }[];
   return rows.length > 0;
+}
+
+/** The workspace's runs, newest first. */
+export async function listExecutions(workspaceId: string, f: { status?: string[]; conversationId?: string; limit?: number } = {}): Promise<ExecutionRow[]> {
+  let q = table().select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: false }).limit(f.limit ?? 50);
+  if (f.status) q = q.in("status", f.status);
+  if (f.conversationId) q = q.eq("conversation_id", f.conversationId);
+  return check(await q) as ExecutionRow[];
+}
+
+export async function findExecution(workspaceId: string, id: string): Promise<ExecutionRow | null> {
+  return check(await table().select("*").eq("workspace_id", workspaceId).eq("id", id).maybeSingle()) as ExecutionRow | null;
 }
 
 /** Marks runs that were cut off (their conversations go back to the queue by themselves), and drops old records. */

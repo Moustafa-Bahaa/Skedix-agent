@@ -85,6 +85,13 @@ export interface ConversationRow {
   last_message_at: string;
   last_inbound_at: string | null;
   last_message_text: string | null;
+  /** Who in the team takes care of it (migration 0012, like the three below). */
+  assigned_to?: string | null;
+  /** Up to when the team has read it. */
+  read_at?: string | null;
+  /** Both worked out by the database: something new since `read_at`, and how much it matters (2 is important). */
+  unread?: boolean;
+  priority?: 0 | 1 | 2;
   created_at: string;
 }
 
@@ -128,6 +135,47 @@ export interface DraftSource {
   kind: string;
   title: string;
   version: number | null;
+}
+
+// ---------- Agent runs (see modules/agent) ----------
+
+/** What one agent run did. The steps never hold what people wrote. */
+export interface ExecutionRow {
+  id: string;
+  workspace_id: string;
+  conversation_id: string;
+  message_id: string | null;
+  task: string;
+  status: string;
+  stage: string;
+  outcome: string | null;
+  reason: string | null;
+  steps: { n: number; do: "think" | "use_tool"; name: string; why: string; status: string; at: string; ms?: number; detail?: string; model?: string; tokens?: number }[];
+  model_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  error: string | null;
+  error_kind: string | null;
+  cancel_requested: boolean;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface ToolCallRow {
+  id: string;
+  workspace_id: string;
+  conversation_id: string | null;
+  agent_execution_id: string | null;
+  tool: string;
+  risk: "low" | "medium" | "high" | null;
+  status: string;
+  stage: string;
+  error_code: string | null;
+  error: string | null;
+  detail: string | null;
+  ms: number | null;
+  created_at: string;
+  finished_at: string | null;
 }
 
 // ---------- Approvals (see modules/approvals) ----------

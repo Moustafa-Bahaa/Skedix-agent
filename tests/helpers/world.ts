@@ -61,6 +61,10 @@ export class World {
   /** Awaited inside every model call. */
   onModel: (() => Promise<void>) | null = null;
   modelCalls = 0;
+  /** What Supabase Auth knows, by user id. */
+  emails: Record<string, string> = {};
+  /** What the model answers when it is asked to help a person (lib/ai/assist.ts). */
+  help: Row = { summary: "سأل عن البداية", wants: "يعرف يبدأ منين", replies: [{ label: "قصير", text: "ابدأ بـHTML" }, { label: "سؤال", text: "عندك خلفية؟" }] };
   /** What the model was asked, in order. */
   prompts: string[] = [];
   /** Tokens every model call reports. */
@@ -126,6 +130,10 @@ export class World {
   async fetch(input: string | URL | Request, init?: RequestInit): Promise<Response> {
     const url = new URL(input instanceof Request ? input.url : String(input));
     const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (url.origin === DB_URL && url.pathname.startsWith("/auth/v1/admin/users/")) {
+      const id = url.pathname.split("/").at(-1)!;
+      return this.emails[id] ? Response.json({ id, email: this.emails[id] }) : Response.json({ code: 404, error_code: "user_not_found", msg: "User not found" }, { status: 404 });
+    }
     if (url.origin === DB_URL) {
       const path = url.pathname.replace("/rest/v1/", "");
       const body = init?.body ? JSON.parse(String(init.body)) : {};
@@ -222,7 +230,7 @@ async function model(args: { prompt: string; schema: { shape: Row } }) {
   world.modelCalls++;
   world.prompts.push(args.prompt);
   await world.onModel?.();
-  return { data: "category" in args.schema.shape ? world.cls : world.reply, model: "fake", usage: world.usage };
+  return { data: "category" in args.schema.shape ? world.cls : "replies" in args.schema.shape ? world.help : world.reply, model: "fake", usage: world.usage };
 }
 export const llmMock = { fastStructured: model, writeStructured: model };
 

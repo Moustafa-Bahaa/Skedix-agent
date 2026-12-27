@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { BRAND } from "@/ui/brand";
 
 /** Lets people add Skedix to their phone's home screen and open it like an app. */
 export default function manifest(): MetadataRoute.Manifest {
@@ -10,8 +11,8 @@ export default function manifest(): MetadataRoute.Manifest {
     display: "standalone",
     dir: "rtl",
     lang: "ar",
-    background_color: "#f1f3ef",
-    theme_color: "#1f5f4a",
+    background_color: BRAND.background,
+    theme_color: BRAND.primary,
     icons: [
       { src: "/icon", sizes: "512x512", type: "image/png" },
       { src: "/apple-icon", sizes: "180x180", type: "image/png" },

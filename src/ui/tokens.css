@@ -1,0 +1,161 @@
+/**
+ * The visual foundation: every colour, size and distance on screen comes from here.
+ * Names say what a value is for, not what it looks like, so a value can change in one place.
+ * tests/design-tokens.test.ts keeps raw values out of the other stylesheets, and checks contrast.
+ */
+:root {
+  /* ---- Colour: surfaces, from the back to the front ---- */
+  --color-bg: #f6f7f5;
+  --color-surface: #ffffff;
+  /** A quiet area inside a surface: the messages, an open form. */
+  --color-surface-sunk: #fafbf9;
+  /** Filled parts of a surface: a segmented control, a plain tag. */
+  --color-fill: #eef1ed;
+
+  /* ---- Colour: lines ---- */
+  /** Separates one thing from another. Too faint to be the only edge of something people use. */
+  --color-border: #e5eae6;
+  --color-border-soft: #eef1ee;
+  /** The edge of a button that also has a label. */
+  --color-border-strong: #cbd4ce;
+  --color-border-strong-hover: #a9b7af;
+  /** The edge of a field: 3:1 or more on the page and on a surface, so an empty one can be found. */
+  --color-control: #7f8f88;
+
+  /* ---- Colour: text ---- */
+  --color-text: #102a24;
+  --color-text-secondary: #38504a;
+  --color-text-muted: #56665f;
+
+  /* ---- Colour: the brand ---- */
+  --color-primary: #175e4b;
+  --color-primary-hover: #124c3c;
+  --color-primary-active: #0d3b2f;
+  --color-primary-soft: #edf5f1;
+  --color-primary-line: #9cc4b4;
+  --color-on-primary: #ffffff;
+  --color-on-primary-muted: #d3e6de;
+
+  /* ---- Colour: what happened. The strong one is for words, the soft one goes behind them ---- */
+  --color-success: #1b7347;
+  --color-success-soft: #e8f4ed;
+  --color-warning: #7a4b00;
+  --color-warning-soft: #fdf3dc;
+  --color-warning-line: #d49a35;
+  --color-error: #b3321f;
+  --color-error-soft: #fcedea;
+  --color-info: #34489a;
+  --color-info-soft: #eef1fb;
+  --color-live: #2a9668;
+
+  /* ---- Colour: names of things, not states ---- */
+  --color-facebook: #2456c9;
+  --color-facebook-soft: #e8eefb;
+  --color-instagram: #b4235f;
+  --color-instagram-soft: #fbe9f0;
+  --color-praise: #5b3fa6;
+  --color-praise-soft: #f3f0fa;
+
+  /* ---- Colour: states ---- */
+  --color-focus: var(--color-primary);
+  --color-disabled-bg: #eef1ed;
+  --color-disabled-text: #7a8a83;
+  --color-disabled-border: #dde3de;
+  --color-veil: rgb(16 42 36 / .32);
+
+  /* ---- Type. Latin letters and digits come from Inter, Arabic ones from IBM Plex Sans Arabic ---- */
+  --font-sans: var(--font-inter), var(--font-plex-arabic), system-ui, sans-serif;
+  /** In rem, so that they follow the size a person chose in their browser. */
+  --text-2xs: .6875rem; /* 11: only the phone's bottom bar and counters */
+  --text-xs: .75rem;    /* 12: tags, times */
+  --text-sm: .8125rem;  /* 13: secondary text */
+  --text-base: .875rem; /* 14: everything else */
+  --text-md: 1rem;      /* 16: titles inside a page, fields on a phone */
+  --text-lg: 1.125rem;  /* 18: sections */
+  --text-xl: 1.25rem;   /* 20 */
+  --text-2xl: 1.5rem;   /* 24: the page */
+  --text-3xl: 1.875rem; /* 30: a number that matters */
+  --text-4xl: 2.5rem;   /* 40 */
+  --text-display: clamp(3.5rem, 5vw, 4.5rem);
+  --text-hero: clamp(2.125rem, 4vw, 3.25rem);
+  --text-headline: clamp(1.75rem, 3vw, 2.25rem);
+
+  /** The Arabic font is loaded in these three only. */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+
+  /** Arabic has marks above and below the line, so nothing people read is set tighter than "snug". */
+  --leading-none: 1;
+  --leading-snug: 1.4;
+  --leading-normal: 1.65;
+  --leading-relaxed: 1.85;
+  /** Never on Arabic: it pulls joined letters apart. */
+  --tracking-tight: normal;
+
+  /* ---- Distance: steps of 4, with the half steps small parts need ---- */
+  --space-0-5: 2px;
+  --space-1: 4px;
+  --space-1-5: 6px;
+  --space-2: 8px;
+  --space-2-5: 10px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-16: 64px;
+  --space-20: 80px;
+  --space-24: 96px;
+
+  /* ---- Corners ---- */
+  --radius-xs: 4px;
+  --radius-sm: 6px;   /* tags, parts inside a control */
+  --radius-md: 8px;   /* buttons, fields, rows */
+  --radius-lg: 12px;  /* panels, messages */
+  --radius-xl: 16px;  /* what slides up over a page */
+  --radius-full: 999px;
+
+  /* ---- Depth: lines do most of the work; shadows are for what floats ---- */
+  --shadow-xs: 0 1px 2px rgb(16 42 36 / .06);
+  --shadow-sm: 0 1px 2px rgb(16 42 36 / .08), 0 1px 1px rgb(16 42 36 / .04);
+  --shadow-md: 0 4px 12px -2px rgb(16 42 36 / .1), 0 2px 4px -2px rgb(16 42 36 / .06);
+  --shadow-lg: 0 16px 40px -8px rgb(16 42 36 / .2), 0 4px 12px -4px rgb(16 42 36 / .08);
+  /** For what sticks to the bottom of the screen. */
+  --shadow-up: 0 -4px 16px -4px rgb(16 42 36 / .1);
+  --ring: 0 0 0 3px var(--color-primary-soft);
+
+  /* ---- Sizes that must agree with each other ---- */
+  --control-height: 40px;
+  --control-height-sm: 34px;
+  --tabbar-height: 64px;
+  --topbar-height: 60px;
+
+  /* ---- Motion ---- */
+  --duration-fast: .12s;
+  --duration: .18s;
+  --ease: cubic-bezier(.2, 0, 0, 1);
+
+  /*
+   * Older names, still written inside a few screens (Thread, Backlog, BrandForm, QuickReplies,
+   * captions, Channels). Each goes away when its screen is redone. Don't use them in new code.
+   */
+  --line: var(--color-border);
+  --line-soft: var(--color-border-soft);
+  --ink-2: var(--color-text-secondary);
+  --ok: var(--color-success);
+  --bad: var(--color-error);
+}
+
+:root:lang(en) { --tracking-tight: -.011em; }
+
+/* A finger needs more room than a mouse. */
+@media (max-width: 900px), (pointer: coarse) {
+  :root { --control-height: 44px; --control-height-sm: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --duration-fast: 0s; --duration: 0s; }
+}

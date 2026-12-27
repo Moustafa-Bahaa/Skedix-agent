@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Skedix · لوحة التجربة</title>
+<style>
+  :root { --ink: #14201b; --soft: #5b6a63; --line: #dfe5e1; --bg: #f4f6f4; --go: #1c6248; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.7 system-ui, "Segoe UI", Tahoma, sans-serif; }
+  main { max-width: 1000px; margin: 0 auto; padding: 24px 16px 60px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); }
+  header, section { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  header { grid-column: 1 / -1; }
+  h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 17px; margin: 0 0 12px; }
+  p { margin: 0 0 8px; color: var(--soft); }
+  code { direction: ltr; unicode-bidi: isolate; background: var(--bg); padding: 1px 7px; border-radius: 6px; color: var(--ink); }
+  a { color: var(--go); font-weight: 600; }
+  label { display: block; margin-bottom: 10px; }
+  select, input, textarea { width: 100%; font: inherit; padding: 9px 11px; border: 1px solid var(--line); border-radius: 9px; background: #fff; color: inherit; }
+  .row { display: flex; gap: 10px; } .row > * { flex: 1; }
+  button { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 9px; border: 1px solid var(--line); background: #fff; color: inherit; cursor: pointer; }
+  button.go { background: var(--go); border-color: var(--go); color: #fff; }
+  button:disabled { opacity: .55; cursor: wait; }
+  :focus-visible { outline: 3px solid #8fc7b1; outline-offset: 1px; }
+  .stack { display: grid; gap: 10px; }
+  ul { list-style: none; margin: 0; padding: 0; } li { border-top: 1px solid var(--line); padding: 10px 0; overflow-wrap: anywhere; }
+  li small { color: var(--soft); display: block; }
+  #msg { min-height: 1.7em; margin-top: 10px; color: var(--ink); }
+</style>
+<main>
+  <header>
+    <h1>لوحة التجربة</h1>
+    <p>كل حاجة هنا وهمية وعلى جهازك بس. مفيش حاجة بتتبعت لفيسبوك أو إنستجرام أو تليجرام.</p>
+    <p><a id="app" target="_blank">افتح Skedix</a> وادخل بـ <code id="email"></code> وباسورد <code id="password"></code></p>
+    <p id="ai"></p>
+    <div id="msg" role="status"></div>
+  </header>
+  <section>
+    <h2>اكتب كأنك متابع</h2>
+    <form id="write">
+      <div class="row">
+        <label>المكان<select name="platform"><option value="instagram">إنستجرام</option><option value="facebook">فيسبوك</option></select></label>
+        <label>النوع<select name="kind"><option value="comment">كومنت</option><option value="message">رسالة خاصة</option></select></label>
+      </div>
+      <label>الاسم<input name="person" value="متابع تجريبي" required maxlength="60" /></label>
+      <label>الكلام<textarea name="text" rows="3" required maxlength="2000"></textarea></label>
+      <button class="go">ابعت</button>
+    </form>
+  </section>
+  <section>
+    <h2>شغّل بنفسك</h2>
+    <div class="stack">
+      <button data-run="sync">شغّل المزامنة دلوقتي</button>
+      <button data-run="daily">شغّل المهمة اليومية</button>
+      <label>لما Skedix يبعت رد<select id="sending"><option value="ok">يتقبل</option><option value="reject">يترفض، كأن ميتا فيها مشكلة</option></select></label>
+      <p>المزامنة بتشتغل لوحدها كل 5 دقايق.</p>
+    </div>
+  </section>
+  <section style="grid-column: 1 / -1">
+    <h2>اللي Skedix بعته</h2>
+    <ul id="sent"></ul>
+  </section>
+</main>
+<script>
+  const $ = (s) => document.querySelector(s);
+  const say = (t) => ($("#msg").textContent = t);
+  const post = async (path, body) => {
+    const r = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+    const out = await r.json();
+    if (!r.ok) throw new Error(out.error);
+    return out;
+  };
+  const busy = async (b, work) => {
+    b.disabled = true;
+    try { await work(); } catch (e) { say("حصلت مشكلة: " + e.message); } finally { b.disabled = false; refresh(); }
+  };
+  async function refresh() {
+    const s = await (await fetch("/panel/state")).json();
+    $("#app").href = s.app + "/inbox";
+    $("#email").textContent = s.login.email;
+    $("#password").textContent = s.login.password;
+    $("#sending").value = s.sending;
+    $("#ai").textContent = s.ai === "real" ? "الذكاء الاصطناعي: حقيقي، بالمفتاح اللي في ملف الإعدادات." : "الذكاء الاصطناعي: وهمي. حط GEMINI_API_KEY في ملف \u2066.env.local\u2069 وشغّل من جديد عشان يبقى حقيقي.";
+    $("#sent").replaceChildren(...(s.sent.length ? s.sent : [null]).map((r) => {
+      const li = document.createElement("li");
+      if (!r) { li.textContent = "لسه مفيش."; return li; }
+      const small = document.createElement("small");
+      small.textContent = [r.platform === "facebook" ? "فيسبوك" : "إنستجرام", r.kind === "message" ? "رسالة خاصة" : "كومنت", "إلى " + r.person, r.answered && "رد على: " + r.answered].filter(Boolean).join(" · ");
+      li.append(r.text, small);
+      return li;
+    }));
+  }
+  $("#write").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const f = e.target;
+    busy(f.querySelector("button"), async () => {
+      await post("/panel/write", Object.fromEntries(new FormData(f)));
+      f.text.value = "";
+      say("وصل لـSkedix. هيظهر في صندوق الوارد خلال ثواني.");
+    });
+  });
+  for (const b of document.querySelectorAll("[data-run]"))
+    b.addEventListener("click", () => busy(b, async () => {
+      say("شغال...");
+      const out = await post("/panel/run", { what: b.dataset.run });
+      const j = out.jobs ?? out;
+      say(j.ran === undefined ? "خلص." : `خلص. اتنفذ ${j.succeeded} من ${j.ran}${j.retried ? `، و${j.retried} هيتعاد بعدين` : ""}${j.failed ? `، و${j.failed} فشل` : ""}.`);
+    }));
+  $("#sending").addEventListener("change", (e) => post("/panel/sending", { value: e.target.value }));
+  refresh();
+  setInterval(refresh, 4000);
+</script>
+</html>

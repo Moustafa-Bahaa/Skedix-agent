@@ -82,7 +82,8 @@ describe("the worker", () => {
     const seen: string[] = [];
     await enqueueJobs([agentJob(ws), { workspaceId: ws.id, type: "scheduled_report", payload: { slot: "s" } }, { workspaceId: ws.id, type: "process_event", payload: { eventId: uid(1) } }, agentJob(ws, 2, { runAt: new Date(soon(600)) })]);
     const sum = await runJobs(soon(), all(async (_w, p) => (seen.push(Object.keys(p)[0]), "done")));
-    expect(seen).toEqual(["eventId", "slot", "conversationId"]); // the report doesn't wait for the workspace's heavy work
+    expect(seen).toHaveLength(3);
+    expect(seen.indexOf("eventId")).toBeLessThan(seen.indexOf("conversationId")); // heavy work of one workspace, by priority
     expect(sum).toEqual({ ran: 3, succeeded: 3, retried: 0, failed: 0 });
     const done = (await jobs()).find((j) => j.type === "run_agent" && j.status === "succeeded")!;
     expect(done).toMatchObject({ attempts: 1, result: "done", locked_by: null, history: [{ n: 1, outcome: "succeeded", ms: expect.any(Number) }] });

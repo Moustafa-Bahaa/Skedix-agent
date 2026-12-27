@@ -12,6 +12,7 @@ import { publicSupabase } from "@/config/public";
  */
 const PUBLIC_PATHS = new Set([
   "/",
+  "/robots.txt",
   "/api/waitlist",
   "/privacy",
   "/terms",

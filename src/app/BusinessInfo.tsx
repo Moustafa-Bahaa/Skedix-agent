@@ -5,7 +5,8 @@ export function BusinessLine() {
   if (!BUSINESS.addressAr && !BUSINESS.phone) return null;
   return (
     <address style={{ fontStyle: "normal" }}>
-      {BUSINESS.nameAr}
+      <span dir="ltr">{BUSINESS.nameEn}</span>
+      {BUSINESS.nameAr !== BUSINESS.nameEn && ` (${BUSINESS.nameAr})`}
       {BUSINESS.addressAr && ` · ${BUSINESS.addressAr}`}
       {BUSINESS.phone && (
         <>

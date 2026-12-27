@@ -381,5 +381,5 @@ describe("failures", () => {
       if (open.length) expect(broke, `request ${n}`).toBe(true); // only when closing the record was what failed
       if (n > 80) throw new Error("the run never finished");
     }
-  });
+  }, 120_000); // the database client waits and retries a failed read, once per round
 });

@@ -1,0 +1,214 @@
+import { markAnsweredOnPlatform, processInbound } from "@/lib/agent";
+import { findChannel, getOrCreateConversation, getWorkspace, insertMessage, knownMessageIds, listChannels, recordInbound } from "@/lib/db";
+import {
+  failIntake,
+  failProcessing,
+  finishEvent,
+  linkEvent,
+  listResumable,
+  loggedEventIds,
+  markInterrupted,
+  recordRejected,
+  retakeEvent,
+  takeEvent,
+} from "@/lib/event-log";
+import { brandOf, matchesAutomation } from "@/lib/brand";
+import { REASON } from "@/modules/conversations/rules";
+import { AppError } from "@/shared/errors";
+import type { ChannelRow, ConversationRow, EventRow, IncomingComment, IncomingEvent, InvalidEvent, MessageRow, WorkspaceRow } from "@/shared/types";
+import { invalidReason, normalize, NormalizedEventSchema, type EventSource, type NormalizedEvent } from "./event";
+import { MAX_ATTEMPTS } from "./failures";
+
+/**
+ * The one way in for comments and private messages, from the webhook, the sync and imports:
+ *
+ *   adapter (lib/meta/adapters) -> normalize -> validate -> take once -> inbox -> dispatch
+ *
+ * An event is written to the event log before anything else happens to it. The unique key
+ * there lets exactly one run take it. The engine itself never replies to anyone: it hands
+ * the event to the agent (lib/agent.ts), or leaves it in the queue.
+ *
+ * Who tries again: until an event is in the inbox, this file does (resumeEvents). After
+ * that its conversation does, as before: the queue, and the daily retry of failed ones.
+ */
+
+export type Received =
+  | { skipped: "unknown account" | "no workspace" | "invalid" | "duplicate" }
+  | { skipped?: undefined; row: EventRow; ws: WorkspaceRow; channel: ChannelRow; conv: ConversationRow; msg: MessageRow; event: NormalizedEvent };
+
+interface Place {
+  ws: WorkspaceRow;
+  channel: ChannelRow;
+}
+
+/** The connected channel an event is for, and its workspace, as they are right now. */
+async function placeOf(platform: ChannelRow["platform"], accountId: string): Promise<Place | "unknown account" | "no workspace"> {
+  const channel = await findChannel(platform, accountId);
+  if (!channel) return "unknown account"; // nobody here connected it: nothing of theirs is kept
+  const ws = await getWorkspace(channel.workspace_id);
+  return ws ? { ws, channel } : "no workspace";
+}
+
+/**
+ * First half: the event is checked, written down once, and put in the inbox. If this throws,
+ * it is not in the inbox: the caller must not treat it as received. With `queue`, the
+ * conversation waits there under that reason instead of being worked on now.
+ */
+export async function receive(ev: IncomingEvent, source: EventSource, o: { place?: Place; queue?: string } = {}): Promise<Received> {
+  const place = o.place ?? (await placeOf(ev.platform, ev.accountId));
+  if (typeof place === "string") return { skipped: place };
+  const event = normalize(ev, place.channel);
+  const reason = invalidReason(event);
+  if (reason) {
+    await recordRejected(place.channel, source, { platform: ev.platform, accountId: ev.accountId, type: ev.type, externalId: event.externalId || null, reason, raw: ev.raw });
+    console.error(`[events] rejected ${ev.platform} ${ev.type}: ${reason}`);
+    return { skipped: "invalid" };
+  }
+  const row = await takeEvent(event, source, ev.raw);
+  return row ? intoInbox(place, row, event, o.queue) : { skipped: "duplicate" };
+}
+
+/** Creates (or finds) the conversation and stores the message. Safe to repeat. */
+async function intoInbox({ ws, channel }: Place, row: EventRow, event: NormalizedEvent, queue?: string): Promise<Received> {
+  let conv: ConversationRow;
+  let msg: MessageRow | null;
+  try {
+    conv = await getOrCreateConversation({
+      workspace_id: ws.id,
+      channel_id: channel.id,
+      platform: channel.platform,
+      kind: event.type,
+      thread_key: event.threadKey,
+      contact_id: event.contactId,
+      contact_name: event.type === "comment" ? event.sender.name : null,
+      post_id: event.postId,
+    });
+    // A page that moved between workspaces still has its old threads: they stay with the old one.
+    if (conv.workspace_id !== ws.id) throw new AppError(409, "the conversation belongs to the workspace this channel was in before");
+    msg =
+      event.direction === "out"
+        ? await insertMessage({
+            conversation_id: conv.id,
+            workspace_id: ws.id,
+            direction: "out",
+            sent_by: "owner",
+            external_id: event.externalId,
+            text: event.content,
+            author_name: channel.name,
+            created_at: event.occurredAt,
+          })
+        : await recordInbound(
+            conv.id,
+            { external_id: event.externalId, text: event.content, author_name: event.type === "comment" ? event.sender.name : conv.contact_name, created_at: event.occurredAt },
+            queue ?? null,
+          );
+  } catch (err) {
+    await failIntake(row, err);
+    throw err;
+  }
+  if (!msg) {
+    // In the inbox already: stored before the event log existed, the echo of a reply sent from
+    // Skedix, or a run cut off right here (then the queue picks its conversation up).
+    await finishEvent(row.id, "already in the inbox", { conversation_id: conv.id });
+    return { skipped: "duplicate" };
+  }
+  const link = { conversation_id: conv.id, message_id: msg.id };
+  if (queue) await finishEvent(row.id, "queued", link);
+  else await linkEvent(row.id, link).catch((err) => console.error(`[events] ${row.id} not linked:`, err));
+  return { row, ws, channel, conv, msg, event };
+}
+
+/** Second half: the agent handles it, and the event log keeps how that ended. */
+export async function dispatch(r: Received): Promise<{ status?: string; skipped?: string }> {
+  if (r.skipped !== undefined) return r;
+  try {
+    const out = await processInbound(r.ws, r.channel, r.conv, r.msg, r.event);
+    await finishEvent(r.row.id, out.status, { conversation_id: r.conv.id, message_id: r.msg.id });
+    return out;
+  } catch (err) {
+    await failProcessing(r.row.id, err);
+    throw err;
+  }
+}
+
+export async function handleEvent(ev: IncomingEvent, source: EventSource = "webhook") {
+  return dispatch(await receive(ev, source));
+}
+
+/** Comments a Business Suite automation answers get their time first; the rest join the queue. */
+const queueFor = (ws: WorkspaceRow, type: IncomingEvent["type"], text: string) =>
+  type === "comment" && matchesAutomation(text, brandOf(ws).skip.keywords) ? REASON.waitingAutomation : REASON.backlog;
+
+/**
+ * Stores a comment in the queue without running the agent. The sync works through the queue
+ * a few at a time (processBacklog), so hundreds of comments don't turn into hundreds of AI
+ * calls or replies in one go. Returns false if it was known, or not valid.
+ */
+export async function enqueue(ev: IncomingComment, source: EventSource, place: Place, queue: string = queueFor(place.ws, ev.type, ev.text)): Promise<boolean> {
+  const r = await receive(ev, source, { place, queue });
+  if (r.skipped !== undefined) return false;
+  await closeIfAnswered(r);
+  return true;
+}
+
+/** A queued comment the account had already answered on the platform needs nothing more. */
+async function closeIfAnswered(r: Extract<Received, { row: EventRow }>) {
+  if (!r.event.ownReplies) return;
+  await markAnsweredOnPlatform(r.ws, r.channel, r.conv, r.event.ownReplies);
+  await finishEvent(r.row.id, "answered_on_platform");
+}
+
+/** Something an adapter could not read as an event: kept in the log of the channel it came to. */
+export async function reject(bad: InvalidEvent, source: EventSource) {
+  const place = await placeOf(bad.platform, bad.accountId);
+  console.error(`[events] rejected ${bad.platform} ${bad.type}: ${bad.reason}`);
+  if (typeof place !== "string") await recordRejected(place.channel, source, bad);
+}
+
+/** Which of these comments were taken in before, whatever became of them. */
+export async function seenComments(channel: ChannelRow, ids: string[]): Promise<Set<string>> {
+  const [logged, stored] = await Promise.all([loggedEventIds(channel.id, "comment", ids), knownMessageIds(channel.workspace_id, ids)]);
+  return new Set([...logged, ...stored]);
+}
+
+/**
+ * Finishes events that were written down but never reached the inbox, because the database
+ * failed or the run was cut off. They join the queue. Sends nothing.
+ */
+export async function resumeEvents(ws: WorkspaceRow, channel: ChannelRow, deadline: number): Promise<{ resumed: number; interrupted: number }> {
+  const interrupted = await markInterrupted(channel.id);
+  let resumed = 0;
+  for (const old of await listResumable(channel)) {
+    if (Date.now() > deadline) break;
+    const row = await retakeEvent(old);
+    if (!row) continue;
+    try {
+      const read = NormalizedEventSchema.safeParse(row.event);
+      if (!read.success || row.attempts > MAX_ATTEMPTS) {
+        await failIntake(row, new AppError(422, read.success ? "cut off too many times" : "the stored event can't be read"));
+        continue;
+      }
+      const event = read.data;
+      const r = await intoInbox({ ws, channel }, row, event, event.direction === "in" ? queueFor(ws, event.type, event.content) : undefined);
+      if (r.skipped !== undefined) continue;
+      if (event.direction === "out") await dispatch(r); // the owner's own message: only closes the conversation
+      else await closeIfAnswered(r);
+      resumed++;
+    } catch (err) {
+      console.error(`[events] ${row.id} still can't be stored:`, err);
+    }
+  }
+  return { resumed, interrupted };
+}
+
+/** Daily safety net, in case the sync's scheduler doesn't run. */
+export async function resumeWorkspaceEvents(ws: WorkspaceRow, deadline: number) {
+  const total = { resumed: 0, interrupted: 0 };
+  for (const ch of await listChannels(ws.id)) {
+    if (ch.status !== "active") continue;
+    const r = await resumeEvents(ws, ch, deadline);
+    total.resumed += r.resumed;
+    total.interrupted += r.interrupted;
+  }
+  return total;
+}

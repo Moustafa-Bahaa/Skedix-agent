@@ -26,6 +26,7 @@
 
 1. **قاعدة البيانات:** في Supabase افتح SQL Editor، وشغّل `supabase/migrations/0002_workspaces_inbox.sql`. ده بيضيف جداول جديدة بس، ومش بيلمس القديمة.
    - وبعده `0003` و`0004` بالترتيب. و`0005_send_safety.sql` لازم يتشغّل **قبل** رفع الكود اللي بيستخدمه: من غيره الردود مش هتتبعت خالص.
+   - و`0006_inbound_events.sql` كمان **قبل** الكود بتاعه: من غيره الكومنتات والرسايل الجديدة مش هتدخل لحد ما يتشغّل.
 2. **الدخول في Supabase:**
    1. من Authentication ← URL Configuration، خلي Site URL هو رابط الموقع، وضيف `https://<الموقع>/auth/callback` في Redirect URLs.
    2. من Authentication ← Sign In / Providers، فعّل Google وحط بيانات OAuth من Google Cloud.

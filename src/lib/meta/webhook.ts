@@ -1,5 +1,8 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import type { IncomingEvent, Platform } from "@/shared/types";
+import type { IncomingEvent, InvalidEvent, Platform } from "@/shared/types";
+import { facebookWebhook } from "./adapters/facebook";
+import { instagramWebhook } from "./adapters/instagram";
+import { obj, str, type WebhookEntry } from "./adapters/shared";
 
 /** Verifies X-Hub-Signature-256 against the raw request body. */
 export function verifySignature(rawBody: string, header: string | null, appSecret: string): boolean {
@@ -10,115 +13,33 @@ export function verifySignature(rawBody: string, header: string | null, appSecre
   return timingSafeEqual(Buffer.from(given, "hex"), Buffer.from(expected, "hex"));
 }
 
-interface Change {
-  field?: string;
-  value?: Record<string, unknown>;
-}
-
-interface MessagingItem {
-  sender?: { id?: string };
-  recipient?: { id?: string };
-  timestamp?: number;
-  message?: { mid?: string; text?: string; is_echo?: boolean; is_deleted?: boolean; attachments?: unknown[] };
-}
-
-interface Entry {
-  id?: string;
-  changes?: Change[];
-  messaging?: MessagingItem[];
-}
-
-const str = (v: unknown): string | null => (typeof v === "string" && v.length ? v : null);
-
-export const ATTACHMENT_TEXT = "(صورة أو ملف مرفق)";
+const ADAPTERS: Record<string, { platform: Platform; read: typeof facebookWebhook }> = {
+  page: { platform: "facebook", read: facebookWebhook },
+  instagram: { platform: "instagram", read: instagramWebhook },
+};
 
 /**
- * Turns a Meta webhook payload into new comments and private messages.
- * Skips comment edits/removals, empty comments, and comments written by the
- * account itself (otherwise the agent would answer its own replies).
- * Message echoes (sent by the Page) are kept so the thread shows them.
+ * Turns a Meta webhook payload into new comments and private messages, in order.
+ * Comment edits and removals, comments without text, and the account's own comments are
+ * left out (otherwise the agent would answer its own replies). Echoes of private messages
+ * are kept so the thread shows them. What should have been an event but can't be read
+ * comes back as `invalid`: one bad item never holds up the others.
  */
-export function parseWebhook(payload: unknown): IncomingEvent[] {
-  const out: IncomingEvent[] = [];
-  if (!payload || typeof payload !== "object") return out;
-  const p = payload as { object?: string; entry?: Entry[] };
-  const platform: Platform | null = p.object === "page" ? "facebook" : p.object === "instagram" ? "instagram" : null;
-  if (!platform) return out;
-
-  for (const entry of p.entry ?? []) {
-    const accountId = str(entry.id);
+export function readWebhook(payload: unknown): { events: IncomingEvent[]; invalid: InvalidEvent[] } {
+  const out: { events: IncomingEvent[]; invalid: InvalidEvent[] } = { events: [], invalid: [] };
+  const p = obj(payload) as { object?: string; entry?: WebhookEntry[] };
+  const adapter = Object.hasOwn(ADAPTERS, p.object ?? "") ? ADAPTERS[p.object as string] : null;
+  if (!adapter || !Array.isArray(p.entry)) return out;
+  for (const entry of p.entry) {
+    const accountId = str(entry?.id);
     if (!accountId) continue;
-
-    for (const change of entry.changes ?? []) {
-      const v = change.value ?? {};
-
-      if (platform === "facebook" && change.field === "feed") {
-        if (v.item !== "comment" || v.verb !== "add") continue;
-        const from = (v.from ?? {}) as Record<string, unknown>;
-        const text = str(v.message);
-        const commentId = str(v.comment_id);
-        const postId = str(v.post_id);
-        if (!text || !commentId || !postId) continue;
-        if (str(from.id) === accountId) continue;
-        const created =
-          typeof v.created_time === "number" ? new Date(v.created_time * 1000).toISOString() : new Date().toISOString();
-        out.push({
-          type: "comment",
-          platform,
-          accountId,
-          externalId: commentId,
-          postId,
-          parentId: str(v.parent_id) === postId ? null : str(v.parent_id),
-          authorId: str(from.id),
-          authorName: str(from.name),
-          text,
-          createdAt: created,
-        });
-      }
-
-      if (platform === "instagram" && change.field === "comments") {
-        const from = (v.from ?? {}) as Record<string, unknown>;
-        const media = (v.media ?? {}) as Record<string, unknown>;
-        const text = str(v.text);
-        const commentId = str(v.id);
-        const mediaId = str(media.id);
-        if (!text || !commentId || !mediaId) continue;
-        if (str(from.id) === accountId) continue;
-        out.push({
-          type: "comment",
-          platform,
-          accountId,
-          externalId: commentId,
-          postId: mediaId,
-          parentId: str(v.parent_id),
-          authorId: str(from.id),
-          authorName: str(from.username),
-          text,
-          createdAt: new Date().toISOString(),
-        });
-      }
-    }
-
-    for (const m of entry.messaging ?? []) {
-      const msg = m.message;
-      if (!msg?.mid || msg.is_deleted) continue;
-      const sender = str(m.sender?.id);
-      const recipient = str(m.recipient?.id);
-      if (!sender || !recipient) continue;
-      const fromPage = Boolean(msg.is_echo) || sender === accountId;
-      const text = str(msg.text) ?? (msg.attachments?.length ? ATTACHMENT_TEXT : null);
-      if (!text) continue;
-      out.push({
-        type: "message",
-        platform,
-        accountId,
-        contactId: fromPage ? recipient : sender,
-        messageId: msg.mid,
-        text,
-        fromPage,
-        createdAt: typeof m.timestamp === "number" ? new Date(m.timestamp).toISOString() : new Date().toISOString(),
-      });
+    for (const r of adapter.read(accountId, { changes: list(entry.changes), messaging: list(entry.messaging) })) {
+      if (!r) continue;
+      if ("invalid" in r) out.invalid.push(r.invalid);
+      else out.events.push(r);
     }
   }
   return out;
 }
+
+const list = <T>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);

@@ -21,6 +21,8 @@ export class GraphError extends PlatformError {
       certainlyNotSent: httpStatus < 500 && code !== 1 && code !== 2,
       gone: /does not exist|cannot be loaded/i.test(message),
       refused: code === 100,
+      // 190 and 102: the token is no longer good. 10 and 200-299: the permission was not given.
+      permission: code === 190 || code === 102 || code === 10 || (code !== undefined && code >= 200 && code <= 299),
     });
   }
 }
@@ -50,7 +52,7 @@ function appSecretProof(token: string) {
 }
 
 export function channelToken(ch: Pick<ChannelRow, "access_token" | "name">): string {
-  if (!ch.access_token) throw new PlatformError(`${ch.name} محتاجة تتربط تاني من الإعدادات`);
+  if (!ch.access_token) throw new PlatformError(`${ch.name} محتاجة تتربط تاني من الإعدادات`, { permission: true });
   return decryptSecret(ch.access_token, tokenEncryptionKey());
 }
 

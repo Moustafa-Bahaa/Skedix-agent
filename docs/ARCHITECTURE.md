@@ -8,7 +8,7 @@
 
 ```
 app/  (الشاشات والـ API)
-  -> modules/approvals, modules/analytics
+  -> modules/approvals, modules/analytics, modules/events
   -> lib/  (agent, sync, outbound, policy, brand, ai)
        -> modules/integrations  ->  lib/meta
        -> lib/llm  ->  gemini أو claude
@@ -29,6 +29,11 @@ app/  (الشاشات والـ API)
 | `modules/conversations/classification.ts` | شكل تصنيف الموديل للكومنت |
 | `modules/approvals/owner-actions.ts` | قرارات صاحب الصفحة: رد، قفل، سبام، إخفاء، مسودة جديدة |
 | `modules/analytics/` | أرقام صندوق الوارد والتقرير الأسبوعي |
+| `modules/events/engine.ts` | المدخل الوحيد للكومنتات والرسايل، من الـ webhook والمزامنة والاستيراد |
+| `modules/events/event.ts` | الشكل الموحد للحدث (`NormalizedEvent`) والتحقق منه |
+| `modules/events/failures.ts` | تصنيف الأخطاء، وإمتى نحاول تاني |
+| `lib/event-log.ts` | جدول `inbound_events`: إيه اللي وصل وحصل فيه إيه |
+| `lib/meta/adapters/` | قراية شكل فيسبوك وشكل إنستجرام |
 | `modules/integrations/` | واجهة المنصات (`SocialPlatform`) واختيار المنصة المناسبة لكل حساب |
 | `lib/agent.ts` | خطوات التعامل مع الرسالة: تصنيف، قرار، مسودة، ورد تلقائي لو مسموح |
 | `lib/outbound.ts` | المكان الوحيد اللي بيبعت ردود |
@@ -47,6 +52,40 @@ app/  (الشاشات والـ API)
 5. `shared/` مبيعتمدش على أي حاجة في المشروع، ومفيش اعتماد دائري.
 6. كود المتصفح بياخد من السيرفر الأنواع والقواعد النقية والقيم العامة بس.
 
+7. أي حدث جاي من بره بيدخل من `modules/events/engine.ts` بس، والمحرك نفسه عمره ما بيبعت رد.
+
+## مسار الحدث
+
+```
+قراية الشكل -> توحيد -> تحقق -> تسجيل مرة واحدة -> صندوق الوارد -> تسليم للمساعد أو الطابور
+```
+
+حالات الحدث في `inbound_events`:
+
+| الحالة | معناها |
+|---|---|
+| `received` | اتسجل، ولسه مدخلش صندوق الوارد |
+| `processing` | في صندوق الوارد والمساعد شغال عليه |
+| `processed` | خلص، و`result` بيقول انتهى بإيه |
+| `failed` | فشل، والسبب في `error` و`error_kind`، و`retryable` بيقول هينفع نحاول تاني ولا لأ |
+| `rejected` | مش حدث سليم، ومش هيتعالج |
+
+مين بيحاول تاني:
+
+- قبل صندوق الوارد: المحرك، لحد 6 محاولات بفواصل بتطول، وبعدها بيدخل الطابور.
+- بعد صندوق الوارد: المحادثة نفسها، بالطابور والمحاولة اليومية زي الأول.
+
+الصفوف بتتمسح بعد 30 يوم، والرسايل بتفضل في صندوق الوارد. لو حد طلب حذف بياناته قبل كده، امسح صفوفه من الجدول ده كمان.
+
+عشان تشوف اللي فشل أو اترفض آخر يوم:
+
+```sql
+select created_at, platform, type, source, status, error_kind, error, retryable, external_id
+from inbound_events
+where status in ('failed', 'rejected') and created_at > now() - interval '1 day'
+order by created_at desc;
+```
+
 ## الأخطاء
 
 - `AppError` وولاده: رسالتهم مكتوبة للمستخدم، وبتظهرله زي ما هي.
@@ -58,7 +97,7 @@ app/  (الشاشات والـ API)
 **منصة جديدة:**
 
 1. ضيف اسمها في `Platform`. المشروع مش هيتبني غير لما تضيف محوّل ليها.
-2. اكتب ملف بينفّذ `SocialPlatform`.
+2. اكتب ملف بينفّذ `SocialPlatform`، وملف قراية بيرجّع `IncomingEvent`، وضيف الاسم في `NormalizedEventSchema`.
 3. سجّله في `modules/integrations/index.ts`.
 4. عدّل قيد `platform` في جداول قاعدة البيانات بملف migration.
 
@@ -72,4 +111,4 @@ app/  (الشاشات والـ API)
 
 اللي في `lib/` فاضل مكانه عن قصد. أي ملف يتنقل لـ`modules/` لما يبقى فيه سبب حقيقي، مش عشان شكل الفولدرات.
 
-الأجزاء دي متعملتش لأن مفيش كود محتاجها لسه: `events` و`memory` و`tools` و`jobs` و`queue`. الطابور الحالي عايش في قاعدة البيانات، والمهام المجدولة في `app/api/cron`.
+الأجزاء دي متعملتش لأن مفيش كود محتاجها لسه: `memory` و`tools` و`jobs` و`queue`. الطابور الحالي عايش في قاعدة البيانات، والمهام المجدولة في `app/api/cron`.

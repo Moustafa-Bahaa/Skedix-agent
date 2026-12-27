@@ -6,7 +6,8 @@ vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock)
 const pending: Promise<unknown>[] = [];
 vi.mock("next/server", async (orig) => ({ ...(await orig<object>()), after: (fn: () => Promise<unknown>) => void pending.push(fn()) }));
 
-import { retryFailed, handleEvent } from "../src/lib/agent";
+import { retryFailed } from "../src/lib/agent";
+import { handleEvent } from "../src/modules/events/engine";
 import { sendOwnerReply } from "../src/modules/approvals/owner-actions";
 import { BrandProfileSchema } from "../src/lib/brand";
 import { countBuckets, countWaiting, getChannel, listConversations } from "../src/lib/db";

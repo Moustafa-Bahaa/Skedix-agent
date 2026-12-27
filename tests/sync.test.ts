@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { fbToEvents, igToEvents } from "../src/lib/meta/comments";
+import { fbToEvents } from "../src/lib/meta/adapters/facebook";
+import { igToEvents } from "../src/lib/meta/adapters/instagram";
 import { nextCursor } from "../src/lib/sync";
 
 const since = new Date("2026-12-12T01:00:00Z").getTime();

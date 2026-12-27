@@ -3,7 +3,8 @@ import { minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
-import { handleEvent, recoverInterrupted } from "../src/lib/agent";
+import { recoverInterrupted } from "../src/lib/agent";
+import { handleEvent } from "../src/modules/events/engine";
 import { reopenConversation, sendOwnerReply, settleUnknownSend } from "../src/modules/approvals/owner-actions";
 import { claimAction, getChannel, moveAction } from "../src/lib/db";
 import { findLinks, restrictedLink } from "../src/lib/links";

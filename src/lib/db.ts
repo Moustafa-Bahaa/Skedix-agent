@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { databaseConfig } from "@/config";
 import { BUCKETS, MAX_INTERRUPTED, REASON, STUCK_MS, WAITING, type Bucket } from "@/modules/conversations/rules";
 import { ConflictError, DatabaseError } from "@/shared/errors";
+import { storable } from "@/shared/text";
 import type {
   ActionRow,
   ActionStatus,
@@ -32,7 +33,7 @@ export function db(): SupabaseClient {
 
 type DbError = { message: string; code?: string };
 
-function check<T>(res: { data: T; error: DbError | null }): T {
+export function check<T>(res: { data: T; error: DbError | null }): T {
   if (res.error) throw new DatabaseError(res.error.message, res.error.code);
   return res.data;
 }
@@ -41,9 +42,6 @@ function checkCount(res: { count: number | null; error: DbError | null }): numbe
   if (res.error) throw new DatabaseError(res.error.message, res.error.code);
   return res.count ?? 0;
 }
-
-/** Text from outside without what Postgres can't store: NUL, and halves of a cut-off emoji. */
-const storable = (t: string) => t.replace(/\u0000/g, "").replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, "\ufffd");
 
 // ---------- Workspaces ----------
 

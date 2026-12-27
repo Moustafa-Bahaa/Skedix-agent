@@ -1,7 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { metaConfig } from "@/config";
-import { processEvent, storeEvent, type StoredEvent } from "@/lib/agent";
-import { parseWebhook, verifySignature } from "@/lib/meta/webhook";
+import { readWebhook, verifySignature } from "@/lib/meta/webhook";
+import { dispatch, receive, reject, type Received } from "@/modules/events/engine";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -33,16 +33,19 @@ export async function POST(req: NextRequest) {
   try {
     payload = JSON.parse(raw);
   } catch {
+    console.error("[webhook] signed, but not JSON:", raw.length, "characters");
     return new NextResponse("Bad JSON", { status: 400 });
   }
 
-  const events = parseWebhook(payload);
-  const ready: { label: string; stored: StoredEvent }[] = [];
+  const { events, invalid } = readWebhook(payload);
+  const ready: { label: string; received: Received }[] = [];
   let lost = 0;
+  // Delivering these again would not help, so they never make the answer a 500.
+  for (const bad of invalid) await reject(bad, "webhook").catch((err) => console.error("[webhook] rejected event not logged:", (err as Error).message));
   for (const ev of events) {
     const label = `${ev.platform}-${ev.type === "comment" ? ev.externalId : ev.messageId}`;
     try {
-      ready.push({ label, stored: await storeEvent(ev) });
+      ready.push({ label, received: await receive(ev, "webhook") });
     } catch (err) {
       lost++;
       console.error(`[webhook] ${label} not stored:`, (err as Error).message);
@@ -52,9 +55,9 @@ export async function POST(req: NextRequest) {
     after(async () => {
       // One at a time, to stay gentle with the free AI plan's rate limit.
       // A failure marks the conversation "error"; the daily cron tries it again.
-      for (const { label, stored } of ready) {
+      for (const { label, received } of ready) {
         try {
-          console.log(`[webhook] ${label}`, summary(await processEvent(stored)));
+          console.log(`[webhook] ${label}`, summary(await dispatch(received)));
         } catch (err) {
           console.error(`[webhook] ${label} failed:`, (err as Error).message);
         }
@@ -65,4 +68,4 @@ export async function POST(req: NextRequest) {
   return NextResponse.json({ received: events.length });
 }
 
-const summary = (r: object) => ("status" in r ? r.status : "skipped" in r ? r.skipped : "done");
+const summary = (r: { status?: string; skipped?: string }) => r.status ?? r.skipped ?? "done";

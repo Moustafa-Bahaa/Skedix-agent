@@ -4,6 +4,7 @@ import { findConversation, findOwnChannel, getConversation, getDraft, lastInboun
 import type { SendOutcome } from "@/lib/outbound";
 import type { Classification } from "@/modules/conversations/classification";
 import { REASON, settledByOwner } from "@/modules/conversations/rules";
+import { dropQuietly, enqueueQuietly } from "@/modules/jobs/queue";
 import { mayDecide } from "@/modules/policy/settings";
 import { tools } from "@/modules/tools/catalog";
 import { executeTool } from "@/modules/tools/engine";
@@ -60,8 +61,8 @@ const decided = (a: ApprovalRow) => new ConflictError(a.status === "expired" ? "
 
 /**
  * Approves and carries out. `fingerprint` is the one the person was shown: if the action is
- * not that one, nothing happens. Approving again after a crash picks up an approval nobody
- * had started on.
+ * not that one, nothing happens. An approval nobody had started on when the server went down
+ * is picked up by its job, or by approving again.
  */
 export async function approve(ws: WorkspaceRow, id: string, fingerprint: string, by: Person, registry: ToolRegistry = tools): Promise<ApprovalRow> {
   const a = await openRequest(ws, id, by);
@@ -72,8 +73,20 @@ export async function approve(ws: WorkspaceRow, id: string, fingerprint: string,
     if (!moved) throw decided((await findApproval(ws.id, id)) ?? a);
     await audit(ws, "approval_approved", moved, by.id);
   }
-  await carryOut(ws, a, by, registry);
+  // Written down first: if this call is cut off before it starts on it, a job carries it out.
+  const job = { workspaceId: ws.id, type: "execute_approval", payload: { approvalId: id }, runAt: new Date(Date.now() + 3 * 60_000) } as const;
+  await enqueueQuietly(job);
+  await carryOut(ws, a, by.id, registry);
+  await dropQuietly(job);
   return (await findApproval(ws.id, id))!;
+}
+
+/** The "execute_approval" job: an approval that was given, still holds, and that nobody started on. Everything is checked again. */
+export async function resumeApproval(ws: WorkspaceRow, id: string): Promise<string> {
+  await tidyApprovals(ws);
+  const a = await findApproval(ws.id, id);
+  if (a?.status === "approved" && !a.execution_started_at) await carryOut(ws, a, a.decided_by, tools);
+  return (await findApproval(ws.id, id))?.status ?? "gone";
 }
 
 /** Says no. The conversation stays with the owner, who may still answer it. */
@@ -108,12 +121,12 @@ async function outdated(a: ApprovalRow, place: Place | null): Promise<string | n
   return null;
 }
 
-async function carryOut(ws: WorkspaceRow, a: ApprovalRow, by: Person, registry: ToolRegistry) {
+async function carryOut(ws: WorkspaceRow, a: ApprovalRow, by: string | null, registry: ToolRegistry) {
   // Without having used the approval up, only one nobody has started on may be ended: another call may be carrying it out right now.
   const settle = async (patch: Parameters<typeof moveApproval>[3] & { status: ApprovalStatus }, used = false) => {
     const moved = await moveApproval(ws.id, a.id, "approved", patch, { fresh: !used });
     // A reply that went out is marked by lib/outbound.ts first.
-    if (moved || (used && patch.status === "executed")) await audit(ws, `approval_${patch.status}`, a, by.id, patch.error_code ? { code: patch.error_code } : {});
+    if (moved || (used && patch.status === "executed")) await audit(ws, `approval_${patch.status}`, a, by, patch.error_code ? { code: patch.error_code } : {});
   };
   const conv = await findConversation(ws.id, a.conversation_id);
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));

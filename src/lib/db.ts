@@ -162,7 +162,7 @@ export async function upsertChannel(c: Omit<ChannelRow, "id" | "created_at" | "s
 
 export async function updateChannel(
   id: string,
-  patch: Partial<Pick<ChannelRow, "status" | "error" | "access_token" | "synced_at">>,
+  patch: Partial<Pick<ChannelRow, "name" | "username" | "status" | "error" | "access_token" | "synced_at">>,
 ) {
   check(await db().from("channels").update(patch).eq("id", id));
 }

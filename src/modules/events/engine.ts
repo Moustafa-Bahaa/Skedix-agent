@@ -1,8 +1,9 @@
-import { markAnsweredOnPlatform, processInbound } from "@/lib/agent";
-import { findChannel, getOrCreateConversation, getWorkspace, insertMessage, knownMessageIds, listChannels, recordInbound } from "@/lib/db";
+import { markAnsweredOnPlatform, processInbound, retryLater } from "@/lib/agent";
+import { findChannel, findOwnChannel, getOrCreateConversation, getWorkspace, insertMessage, knownMessageIds, listChannels, recordInbound } from "@/lib/db";
 import {
   failIntake,
   failProcessing,
+  findUnfinishedEvent,
   finishEvent,
   linkEvent,
   listResumable,
@@ -14,6 +15,7 @@ import {
 } from "@/lib/event-log";
 import { brandOf, matchesAutomation } from "@/lib/brand";
 import { REASON } from "@/modules/conversations/rules";
+import { enqueueQuietly } from "@/modules/jobs/queue";
 import { AppError } from "@/shared/errors";
 import type { ChannelRow, ConversationRow, EventRow, IncomingComment, IncomingEvent, InvalidEvent, MessageRow, WorkspaceRow } from "@/shared/types";
 import { invalidReason, normalize, NormalizedEventSchema, type EventSource, type NormalizedEvent } from "./event";
@@ -28,8 +30,9 @@ import { MAX_ATTEMPTS } from "./failures";
  * there lets exactly one run take it. The engine itself never replies to anyone: it hands
  * the event to the agent (lib/agent.ts), or leaves it in the queue.
  *
- * Who tries again: until an event is in the inbox, this file does (resumeEvents). After
- * that its conversation does, as before: the queue, and the daily retry of failed ones.
+ * Who tries again: a job (modules/jobs), "process_event" until the event is in the inbox and
+ * "run_agent" after that. If even the job could not be written, the sync finds the event
+ * (resumeEvents), and the daily run finds the conversation (retryFailed).
  */
 
 export type Received =
@@ -103,7 +106,8 @@ async function intoInbox({ ws, channel }: Place, row: EventRow, event: Normalize
             queue ?? null,
           );
   } catch (err) {
-    await failIntake(row, err);
+    const next = await failIntake(row, err);
+    if (next) await enqueueQuietly({ workspaceId: ws.id, type: "process_event", payload: { eventId: row.id }, runAt: new Date(next) });
     throw err;
   }
   if (!msg) {
@@ -127,6 +131,7 @@ export async function dispatch(r: Received): Promise<{ status?: string; skipped?
     return out;
   } catch (err) {
     await failProcessing(r.row.id, err);
+    await retryLater(r.ws, r.conv.id, r.msg.id, err);
     throw err;
   }
 }
@@ -171,6 +176,32 @@ export async function seenComments(channel: ChannelRow, ids: string[]): Promise<
   return new Set([...logged, ...stored]);
 }
 
+/** Takes one unfinished event again and puts it in the queue. */
+async function resumeOne({ ws, channel }: Place, old: EventRow): Promise<"resumed" | "taken" | "gave up" | "known"> {
+  const row = await retakeEvent(old);
+  if (!row) return "taken";
+  const read = NormalizedEventSchema.safeParse(row.event);
+  if (!read.success || row.attempts > MAX_ATTEMPTS) {
+    await failIntake(row, new AppError(422, read.success ? "cut off too many times" : "the stored event can't be read"));
+    return "gave up";
+  }
+  const event = read.data;
+  const r = await intoInbox({ ws, channel }, row, event, event.direction === "in" ? queueFor(ws, event.type, event.content) : undefined);
+  if (r.skipped !== undefined) return "known";
+  if (event.direction === "out") await dispatch(r); // the owner's own message: only closes the conversation
+  else await closeIfAnswered(r);
+  return "resumed";
+}
+
+/** The "process_event" job. */
+export async function resumeEvent(ws: WorkspaceRow, eventId: string): Promise<string> {
+  const e = await findUnfinishedEvent(ws.id, eventId);
+  if (!e) return "finished already";
+  if (e === "busy") throw new Error("someone is on this event");
+  const channel = await findOwnChannel(ws.id, e.channel_id);
+  return channel?.status === "active" ? resumeOne({ ws, channel }, e) : "the channel is not connected";
+}
+
 /**
  * Finishes events that were written down but never reached the inbox, because the database
  * failed or the run was cut off. They join the queue. Sends nothing.
@@ -180,22 +211,10 @@ export async function resumeEvents(ws: WorkspaceRow, channel: ChannelRow, deadli
   let resumed = 0;
   for (const old of await listResumable(channel)) {
     if (Date.now() > deadline) break;
-    const row = await retakeEvent(old);
-    if (!row) continue;
     try {
-      const read = NormalizedEventSchema.safeParse(row.event);
-      if (!read.success || row.attempts > MAX_ATTEMPTS) {
-        await failIntake(row, new AppError(422, read.success ? "cut off too many times" : "the stored event can't be read"));
-        continue;
-      }
-      const event = read.data;
-      const r = await intoInbox({ ws, channel }, row, event, event.direction === "in" ? queueFor(ws, event.type, event.content) : undefined);
-      if (r.skipped !== undefined) continue;
-      if (event.direction === "out") await dispatch(r); // the owner's own message: only closes the conversation
-      else await closeIfAnswered(r);
-      resumed++;
+      if ((await resumeOne({ ws, channel }, old)) === "resumed") resumed++;
     } catch (err) {
-      console.error(`[events] ${row.id} still can't be stored:`, err);
+      console.error(`[events] ${old.id} still can't be stored:`, err);
     }
   }
   return { resumed, interrupted };

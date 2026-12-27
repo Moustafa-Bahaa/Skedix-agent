@@ -115,8 +115,8 @@ describe("dependency boundaries", () => {
   });
 
   it("only modules/approvals decides, and only it hands an approval to the tool engine", () => {
-    expect(files.filter((f) => /\bapprovalId:/.test(text.get(f)!) && !inside(f, "modules/approvals")).sort()).toEqual([]);
-    expect(broken((i) => i.to === "modules/approvals/decisions.ts" && !inside(i.from, "app/api", "modules/approvals"))).toEqual([]);
+    expect(files.filter((f) => /\bapprovalId:/.test(text.get(f)!) && !inside(f, "modules/approvals", "modules/jobs/job.ts")).sort()).toEqual([]);
+    expect(broken((i) => i.to === "modules/approvals/decisions.ts" && !inside(i.from, "app/api", "modules/approvals", "modules/jobs/handlers.ts"))).toEqual([]);
     expect(broken((i) => inside(i.from, "modules/agent") && inside(i.to, "modules/approvals"))).toEqual([]);
     expect(broken((i) => i.to === "lib/approval-store.ts" && !i.typeOnly && !inside(i.from, "modules/approvals")).sort()).toEqual(["lib/drafts.ts -> lib/approval-store.ts", "lib/outbound.ts -> lib/approval-store.ts"]);
     expect(files.filter((f) => /\b(insertDraftRow|rejectPendingDrafts)\b/.test(text.get(f)!)).sort()).toEqual(["lib/db.ts", "lib/drafts.ts"]);
@@ -148,6 +148,18 @@ describe("dependency boundaries", () => {
     const put = text.get("app/api/policy/route.ts")!.split("export async function PUT")[1];
     expect(put).toContain("requireApi({ admin: true })");
     expect(text.get("app/api/approvals/[id]/route.ts")!).toMatch(/const \{ ws, user, role \} = await requireApi\(\)/);
+  });
+
+  it("anyone may add a job, only the scheduler's routes run them, and the queue lives in the database", () => {
+    expect(broken((i) => ["modules/jobs/worker.ts", "modules/jobs/tick.ts", "modules/jobs/handlers.ts"].includes(i.to) && !inside(i.from, "modules/jobs", "app/api/cron"))).toEqual([]);
+    expect(files.filter((f) => /from\("jobs"\)|enqueue_jobs|claim_jobs/.test(text.get(f)!) && f !== "lib/job-store.ts" && f !== "modules/jobs/job.ts")).toEqual([]);
+    expect(broken((i) => i.from === "modules/jobs/job.ts" && !i.typeOnly && !inside(i.to, "shared", "modules/events/failures.ts") && i.to !== "zod")).toEqual([]);
+    expect(text.get("app/api/jobs/[id]/route.ts")!).toContain("requireApi({ admin: true })");
+  });
+
+  it("the scheduler's route stays the only one, and nothing adds a schedule of its own", () => {
+    expect(readFileSync(path.join(process.cwd(), "vercel.json"), "utf8").match(/"schedule"/g)).toHaveLength(1);
+    expect(files.filter((f) => /setInterval\(/.test(text.get(f)!) && !inside(f, "app/(app)", "app/(site)"))).toEqual([]);
   });
 
   it("tools have no open door: no raw database, no network, no code from text", () => {

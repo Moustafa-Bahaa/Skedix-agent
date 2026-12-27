@@ -23,6 +23,8 @@ export class GraphError extends PlatformError {
       refused: code === 100,
       // 190 and 102: the token is no longer good. 10 and 200-299: the permission was not given.
       permission: code === 190 || code === 102 || code === 10 || (code !== undefined && code >= 200 && code <= 299),
+      // 4, 17, 32, 613: too many calls, by app, user, page or custom limit. 80000 and up: the same, by kind of business use.
+      rateLimited: code === 4 || code === 17 || code === 32 || code === 613 || (code !== undefined && code >= 80000 && code <= 80014),
     });
   }
 }
@@ -212,6 +214,14 @@ export async function fetchOwnMessages(ch: ChannelRow, personId: string): Promis
     .flatMap((t) => t.messages?.data ?? [])
     .filter((m) => m.message && m.from?.id && m.from.id !== personId)
     .map((m) => ({ id: m.id, text: m.message as string, createdAt: new Date(m.created_time).toISOString() }));
+}
+
+/** What the account is called now. Fails when its connection no longer works. */
+export async function getChannelInfo(ch: ChannelRow): Promise<{ name: string | null; username: string | null }> {
+  const fields = ch.platform === "instagram" ? "username,name" : "name";
+  const r = await graph<{ name?: string; username?: string }>(ch.external_id, channelToken(ch), { params: { fields } });
+  // As when it was connected: an Instagram account goes by its username.
+  return { name: r.username || r.name || null, username: r.username ?? null };
 }
 
 /** Hides a comment from the public (spam). */

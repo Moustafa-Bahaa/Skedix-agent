@@ -1,0 +1,97 @@
+import { randomUUID } from "node:crypto";
+import { getWorkspace } from "@/lib/db";
+import { claimJobs, settleJob } from "@/lib/job-store";
+import { classifyFailure } from "@/modules/events/failures";
+import { storable } from "@/shared/text";
+import type { JobRow } from "@/shared/types";
+import { HANDLERS } from "./handlers";
+import { isJobType, JOB_TYPES, JobError, LEASE_SECONDS, mayRetry, retryDelay, type JobTypeName } from "./job";
+
+/**
+ * The worker. It lives as long as the call that started it: it takes jobs until none is due
+ * or its time is nearly up, and then ends. Nothing is kept in memory between calls; a worker
+ * that is cut off leaves an expired lease behind, and the next one takes the job back.
+ */
+
+/** Jobs at once in one worker. Heavy ones of the same workspace still wait for each other. */
+const PARALLEL = 3;
+/** With less time than this left, a new job would only be cut off. */
+const MIN_TIME_MS = 8_000;
+const KEEP_HISTORY = 20;
+
+export interface WorkSummary {
+  ran: number;
+  succeeded: number;
+  retried: number;
+  failed: number;
+}
+
+export async function runJobs(deadline: number, handlers: typeof HANDLERS = HANDLERS): Promise<WorkSummary> {
+  const worker = randomUUID();
+  const sum: WorkSummary = { ran: 0, succeeded: 0, retried: 0, failed: 0 };
+  const running = new Set<Promise<void>>();
+  const timeLeft = () => deadline - Date.now() > MIN_TIME_MS;
+  while (timeLeft()) {
+    const got = running.size < PARALLEL ? await claimJobs(worker, PARALLEL - running.size, LEASE_SECONDS).catch(orWait(running)) : [];
+    for (const job of got) {
+      sum.ran++;
+      const p: Promise<void> = runOne(job, deadline, handlers)
+        .then((how) => void (how && sum[how]++))
+        .finally(() => running.delete(p));
+      running.add(p);
+    }
+    if (!running.size) break; // nothing due
+    await Promise.race(running); // one ending may let another of its workspace start
+  }
+  await Promise.all(running);
+  return sum;
+}
+
+/** Work under way must be finished and recorded, even if no more can be taken. */
+const orWait = (running: Set<unknown>) => (err: unknown): JobRow[] => {
+  if (!running.size) throw err;
+  console.error("[jobs] no more could be taken:", err);
+  return [];
+};
+
+async function runOne(job: JobRow, deadline: number, handlers: typeof HANDLERS): Promise<"succeeded" | "retried" | "failed" | null> {
+  const started = Date.now();
+  const log = (outcome: string, error?: string) => [...job.history, { n: job.attempts, at: new Date(started).toISOString(), ms: Date.now() - started, outcome, ...(error ? { error } : {}) }].slice(-KEEP_HISTORY);
+  const finished_at = () => new Date().toISOString();
+  try {
+    const result = await perform(job, deadline, handlers);
+    // Done is done, even if someone asked to stop it meanwhile.
+    const held = await settleJob(job, { status: "succeeded", result: result === undefined ? null : result, error: null, error_kind: null, finished_at: finished_at(), history: log("succeeded") });
+    if (!held) console.error(`[jobs] ${job.type} ${job.id} was finished after its lease ran out`);
+    return "succeeded";
+  } catch (err) {
+    const f = err instanceof JobError ? err.failure : classifyFailure(err);
+    const error = storable(f.message).slice(0, 500);
+    console.error(`[jobs] ${job.type} ${job.id}, try ${job.attempts} of ${job.max_attempts}: ${error}`);
+    try {
+      if (mayRetry(job, f)) {
+        const run_at = new Date(Date.now() + retryDelay(job.type as JobTypeName, job.attempts, f, Math.random())).toISOString();
+        if (await settleJob(job, { status: "queued", run_at, error, error_kind: f.kind, history: log("retry", error) }, { unlessCancelled: true })) return "retried";
+        await settleJob(job, { status: "cancelled", error, error_kind: f.kind, finished_at: finished_at(), history: log("cancelled", error) });
+        return null;
+      }
+      await settleJob(job, { status: "failed", error, error_kind: f.kind, finished_at: finished_at(), history: log("failed", error) });
+      return "failed";
+    } catch (dbErr) {
+      console.error(`[jobs] ending of ${job.id} not recorded; its lease will run out:`, dbErr);
+      return null;
+    }
+  }
+}
+
+/** Runs the handler with a payload that is checked again: the row may be from an older version of the code. */
+async function perform(job: JobRow, deadline: number, handlers: typeof HANDLERS): Promise<unknown> {
+  const never = (message: string) => new JobError({ kind: "invalid", retryable: false, message });
+  if (!isJobType(job.type)) throw never(`there is no job type "${job.type}"`);
+  const payload = JOB_TYPES[job.type].payload.safeParse(job.payload);
+  if (!payload.success) throw never("the payload doesn't fit this type");
+  const ws = await getWorkspace(job.workspace_id);
+  if (!ws) throw never("the workspace is gone");
+  const run = handlers[job.type] as (w: typeof ws, p: unknown, o: { deadline: number }) => Promise<unknown>;
+  return run(ws, payload.data, { deadline });
+}

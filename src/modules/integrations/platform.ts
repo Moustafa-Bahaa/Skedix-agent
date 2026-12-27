@@ -33,6 +33,10 @@ export interface SocialPlatform {
   postText(ch: ChannelRow, postId: string): Promise<string | null>;
   posts(ch: ChannelRow, sinceDays: number): Promise<PostMetrics[]>;
 
+  // ---- The account itself ----
+  /** What it is called now. Throws when the connection no longer works. */
+  channelInfo(ch: ChannelRow): Promise<{ name: string | null; username: string | null }>;
+
   // ---- Sending. Only lib/outbound.ts may call these (tests/architecture.test.ts checks it). ----
   replyToComment(ch: ChannelRow, commentId: string, text: string): Promise<{ id: string }>;
   sendPrivateMessage(ch: ChannelRow, personId: string, text: string): Promise<{ id: string }>;

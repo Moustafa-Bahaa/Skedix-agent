@@ -248,7 +248,7 @@ describe("failures", () => {
     const of = (e: unknown) => (({ kind, retryable }) => [kind, retryable])(classifyFailure(e));
     expect(of(new GraphError("expired", 401, 190))).toEqual(["permission", false]);
     expect(of(new GraphError("no permission", 403, 200))).toEqual(["permission", false]);
-    expect(of(new GraphError("limit", 400, 4))).toEqual(["platform", true]);
+    expect(of(new GraphError("limit", 400, 4))).toEqual(["rate_limited", true]);
     expect(of(new GraphError("oops", 500, 2))).toEqual(["platform", true]);
     expect(of(new GraphError("bad id", 400, 100))).toEqual(["platform", false]);
     expect(of(new GraphNetworkError("dropped"))).toEqual(["platform", true]);

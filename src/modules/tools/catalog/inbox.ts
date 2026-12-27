@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { pendingDraft, updateConversation } from "@/lib/db";
 import { approvedText, violatesBrand } from "@/lib/policy";
-import { sendTelegram, telegramReady } from "@/lib/telegram";
 import { proposeReply, replyRisk } from "@/modules/approvals/requests";
-import { CATEGORY_LABEL, isReservedReason } from "@/modules/conversations/rules";
+import { isReservedReason } from "@/modules/conversations/rules";
 import { restrictedTopic } from "@/modules/knowledge/item";
+import { tellOwner } from "@/modules/notifications/owner";
 import { NotFoundError } from "@/shared/errors";
 import type { DraftRow } from "@/shared/types";
 import { defineTool } from "../tool";
@@ -82,17 +82,8 @@ export const notifyOwner = defineTool({
   permissions: ["owner:notify"],
   risk: "medium",
   approval: "never",
-  async run({ ws, channel, conv, msg, classification }) {
-    if (!ws.telegram_chat_id || !telegramReady()) return { output: { delivered: false }, detail: "Telegram is not linked" };
-    await sendTelegram(
-      ws.telegram_chat_id,
-      [
-        `${CATEGORY_LABEL[classification?.category ?? ""] ?? "محتاج ردك"} من ${conv.contact_name ?? "حد"}`,
-        conv.kind === "message" ? `رسالة خاصة على ${channel.name}` : `كومنت على ${channel.name}`,
-        "",
-        msg.text.slice(0, 700),
-      ].join("\n"),
-    );
-    return { output: { delivered: true }, detail: "delivered" };
+  async run({ ws, conv }) {
+    const how = await tellOwner(ws, { about: "needs_owner", conversationId: conv.id });
+    return { output: { delivered: how === "delivered" }, detail: how };
   },
 });

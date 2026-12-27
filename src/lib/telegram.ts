@@ -19,9 +19,11 @@ export async function telegramApi<T = unknown>(method: string, body: object): Pr
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   });
   const json = (await res.json().catch(() => ({}))) as { ok?: boolean; result?: T; description?: string };
-  if (!json.ok) throw new Error(`Telegram ${method}: ${json.description ?? res.status}`);
+  // The status tells whether trying again can help: 403 is a blocked bot, 429 too many messages.
+  if (!json.ok) throw Object.assign(new Error(`Telegram ${method}: ${json.description ?? res.status}`), { status: res.status });
   return json.result as T;
 }
 

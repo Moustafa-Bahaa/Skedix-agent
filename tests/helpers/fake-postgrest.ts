@@ -194,7 +194,7 @@ export class FakePostgrest {
       const over = j.cancel_requested || Number(j.attempts) >= Number(j.max_attempts);
       Object.assign(j, {
         status: j.cancel_requested ? "cancelled" : over ? "failed" : "queued", finished_at: over ? now() : null, error: "the worker was cut off", error_kind: "interrupted", locked_by: null, lease_until: null,
-        run_at: now(), history: [...(j.history as unknown[]), { n: j.attempts, at: now(), outcome: "interrupted" }],
+        run_at: new Date(t).toISOString(), history: [...(j.history as unknown[]), { n: j.attempts, at: now(), outcome: "interrupted" }],
       });
     }
     const rank = (j: Row) => Number(j.priority) - (t - Date.parse(j.run_at as string)) / 60_000;

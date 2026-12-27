@@ -90,6 +90,27 @@ describe("dependency boundaries", () => {
     expect(broken((i) => inside(i.from, "modules/events") && (i.to === "lib/outbound.ts" || inside(i.to, "lib/llm", "lib/ai", "lib/meta")))).toEqual([]);
   });
 
+  it("the agent reaches the outside only through its tools, and the model only through its thoughts", () => {
+    const agent = (i: Import) => inside(i.from, "modules/agent");
+    const outside = ["lib/outbound.ts", "lib/telegram.ts", "modules/integrations"];
+    expect(broken((i) => agent(i) && !i.typeOnly && inside(i.to, ...outside) && i.from !== "modules/agent/tools.ts")).toEqual([]);
+    expect(broken((i) => agent(i) && !i.typeOnly && inside(i.to, "lib/ai", "lib/llm") && i.from !== "modules/agent/thoughts.ts")).toEqual([]);
+    expect(broken((i) => agent(i) && inside(i.to, "lib/meta"))).toEqual([]);
+    expect(broken((i) => i.to === "lib/ai/comments.ts" && !agent(i))).toEqual([]);
+  });
+
+  it("automatic replies leave from two places only: the fixed rules and the agent's gated tool", () => {
+    const senders = files.filter((f) => /\bsendOnce\(/.test(text.get(f)!) && f !== "lib/outbound.ts");
+    expect(senders.sort()).toEqual(["lib/agent.ts", "modules/agent/tools.ts", "modules/approvals/owner-actions.ts"]);
+    expect(text.get("lib/agent.ts")!.match(/kind: "auto_reply"/)).toBeNull();
+    expect(files.filter((f) => /\bTOOLS\b/.test(text.get(f)!)).sort()).toEqual(["modules/agent/runtime.ts", "modules/agent/tools.ts"]);
+  });
+
+  it("the planner and the run state decide without touching anything", () => {
+    const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "lib/policy.ts", "lib/links.ts"];
+    expect(broken((i) => ["modules/agent/planners.ts", "modules/agent/state.ts"].includes(i.from) && !i.typeOnly && !inside(i.to, ...pure))).toEqual([]);
+  });
+
   it("the event model and failure rules stay pure", () => {
     expect(broken((i) => ["modules/events/event.ts", "modules/events/failures.ts"].includes(i.from) && !inside(i.to, "shared") && i.to !== "zod")).toEqual([]);
   });

@@ -198,7 +198,7 @@ describe("persistence", () => {
     world.dbFault = (r) => (r.method === "POST" && order.push(r.path), false);
     world.onModel = async () => void order.push("model");
     await handleEvent(comment("C1"));
-    expect(order.slice(0, 4)).toEqual(["inbound_events", "conversations", "rpc/record_inbound_message", "model"]);
+    expect(order.slice(0, 5)).toEqual(["inbound_events", "conversations", "rpc/record_inbound_message", "agent_executions", "model"]);
   });
 
   it("text Postgres can't store doesn't lose the event", async () => {

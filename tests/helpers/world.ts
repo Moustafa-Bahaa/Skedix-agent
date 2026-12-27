@@ -53,6 +53,8 @@ export class World {
   /** Awaited inside every model call. */
   onModel: (() => Promise<void>) | null = null;
   modelCalls = 0;
+  /** Tokens every model call reports. */
+  usage = { input_tokens: 0, output_tokens: 0 };
   private n = 0;
 
   private meta(method: string, url: URL, init?: RequestInit): Promise<Response> | Response {
@@ -203,7 +205,7 @@ export async function newWorld() {
 async function model(args: { schema: { shape: Row } }) {
   world.modelCalls++;
   await world.onModel?.();
-  return { data: "category" in args.schema.shape ? world.cls : world.reply, model: "fake", usage: { input_tokens: 0, output_tokens: 0 } };
+  return { data: "category" in args.schema.shape ? world.cls : world.reply, model: "fake", usage: world.usage };
 }
 export const llmMock = { fastStructured: model, writeStructured: model };
 

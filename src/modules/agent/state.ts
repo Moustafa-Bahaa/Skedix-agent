@@ -1,4 +1,5 @@
 import type { Classification } from "@/modules/conversations/classification";
+import type { ResultOf, ToolName } from "@/modules/tools/catalog";
 
 /**
  * What one agent run is, where it stands, and how it may end. Pure: no database, no
@@ -33,7 +34,7 @@ const NEXT: Record<Stage, Stage[]> = {
 };
 
 export interface Limits {
-  /** Times round the loop. The longest normal run takes 7. */
+  /** Times round the loop. The longest normal run takes 5. */
   maxIterations: number;
   maxModelCalls: number;
   /** Input and output tokens together, as the provider reports them. Checked before each model call. */
@@ -42,20 +43,20 @@ export interface Limits {
 }
 export const LIMITS: Limits = { maxIterations: 12, maxModelCalls: 4, maxTokens: 60_000, timeoutMs: 120_000 };
 
-export type ThoughtName = "classify" | "draft";
-export type ToolName = "read_post" | "find_examples" | "send_reply" | "request_approval" | "close_conversation" | "alert_owner";
+export type ThoughtName = "classify";
 
 /** What the planner may ask for next. `why` is for the record. */
 export type Step =
   | { do: "think"; what: ThoughtName; why: string }
-  | { do: "use_tool"; tool: ToolName; input: Record<string, unknown>; why: string }
+  /** `tool` is any name: the tool engine finds out whether there is such a tool. `optional`: a failure doesn't stop the run. */
+  | { do: "use_tool"; tool: string; input: unknown; why: string; optional?: boolean }
   | { do: "finish"; ending: Extract<Ending, "completed" | "awaiting_approval" | "escalated" | "yielded" | "uncertain">; outcome: string; why: string };
 
 /** One line of the trace. Never holds what people wrote, or the reply itself: those are in the inbox. */
 export interface StepRecord {
   n: number;
   do: "think" | "use_tool";
-  name: ThoughtName | ToolName;
+  name: string;
   why: string;
   status: "running" | "ok" | "denied" | "failed";
   at: string;
@@ -66,22 +67,11 @@ export interface StepRecord {
   tokens?: number;
 }
 
-export type SendResult =
-  | { status: "sent" | "superseded" | "unknown" | "gone" }
-  | { status: "held"; draftId: string; reason: string }
-  /** The policy gate said no. `text`: this wording may not go out. `policy`: nothing may go out by itself. */
-  | { status: "denied"; because: "text" | "policy"; text: string; reason: string };
-
-/** What the run has learned so far. Absent: not looked at yet. */
+/** What the run has learned so far. */
 export interface Facts {
-  postText?: string | null;
   classification?: Classification;
-  examples?: { draft: string; final: string }[];
-  draft?: { text: string; model: string; confidence: number };
-  send?: SendResult;
-  approvalRequested?: boolean;
-  closed?: boolean;
-  alerted?: boolean;
+  /** The last result of every tool that was used. A refusal is a result too. */
+  results: { [N in ToolName]?: ResultOf<N> };
 }
 
 export interface RunState {
@@ -101,7 +91,7 @@ export interface RunState {
 }
 
 export const newState = (task: string): RunState => ({
-  task, stage: "received", iterations: 0, steps: [], facts: {}, modelCalls: 0, inputTokens: 0, outputTokens: 0, end: null, seen: new Set(), cancelled: false,
+  task, stage: "received", iterations: 0, steps: [], facts: { results: {} }, modelCalls: 0, inputTokens: 0, outputTokens: 0, end: null, seen: new Set(), cancelled: false,
 });
 
 /** Moves to the next stage, or throws: a step out of order is a bug, never something to carry on from. */

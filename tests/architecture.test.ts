@@ -90,20 +90,34 @@ describe("dependency boundaries", () => {
     expect(broken((i) => inside(i.from, "modules/events") && (i.to === "lib/outbound.ts" || inside(i.to, "lib/llm", "lib/ai", "lib/meta")))).toEqual([]);
   });
 
-  it("the agent reaches the outside only through its tools, and the model only through its thoughts", () => {
-    const agent = (i: Import) => inside(i.from, "modules/agent");
-    const outside = ["lib/outbound.ts", "lib/telegram.ts", "modules/integrations"];
-    expect(broken((i) => agent(i) && !i.typeOnly && inside(i.to, ...outside) && i.from !== "modules/agent/tools.ts")).toEqual([]);
-    expect(broken((i) => agent(i) && !i.typeOnly && inside(i.to, "lib/ai", "lib/llm") && i.from !== "modules/agent/thoughts.ts")).toEqual([]);
-    expect(broken((i) => agent(i) && inside(i.to, "lib/meta"))).toEqual([]);
-    expect(broken((i) => i.to === "lib/ai/comments.ts" && !agent(i))).toEqual([]);
+  it("the agent reaches the outside only through tools, and the model only through its thoughts", () => {
+    const agent = (i: Import) => inside(i.from, "modules/agent") && !i.typeOnly;
+    expect(broken((i) => agent(i) && inside(i.to, "lib/outbound.ts", "lib/telegram.ts", "modules/integrations", "lib/meta"))).toEqual([]);
+    expect(broken((i) => agent(i) && inside(i.to, "lib/ai", "lib/llm") && i.from !== "modules/agent/thoughts.ts")).toEqual([]);
+    // Of the tools, the agent takes the registry and the engine, never a tool itself.
+    expect(broken((i) => agent(i) && inside(i.to, "modules/tools/catalog") && i.to !== "modules/tools/catalog/index.ts")).toEqual([]);
+    expect(broken((i) => i.to === "lib/ai/comments.ts" && !i.typeOnly && !["modules/agent/thoughts.ts", "modules/tools/catalog/reading.ts"].includes(i.from))).toEqual([]);
+  });
+
+  it("a tool runs only through the engine, and the core knows no tool by name", () => {
+    expect(files.filter((f) => /\bexecuteTool\(/.test(text.get(f)!)).sort()).toEqual(["modules/agent/runtime.ts", "modules/tools/engine.ts"]);
+    const core = ["modules/agent/runtime.ts", "modules/agent/state.ts", "modules/tools/engine.ts", "modules/tools/registry.ts", "modules/tools/tool.ts"];
+    const called = [...["reading", "replies", "inbox"].map((f) => text.get(`modules/tools/catalog/${f}.ts`)!).join("").matchAll(/(?:name: |replyTool\()"(\w+)"/g)].map((m) => m[1]);
+    expect(called).toHaveLength(12);
+    expect(core.filter((f) => called.some((n) => text.get(f)!.includes(n)))).toEqual([]);
+  });
+
+  it("tools have no open door: no raw database, no network, no code from text", () => {
+    const own = files.filter((f) => inside(f, "modules/tools"));
+    expect(own.filter((f) => /\bfetch\(|\beval\b|new Function|child_process|\.rpc\(|\.from\("/.test(text.get(f)!))).toEqual([]);
+    expect(own.filter((f) => /import \{[^}]*\bdb\b[^}]*\} from "@\/lib\/db"/.test(text.get(f)!))).toEqual([]);
+    expect(broken((i) => inside(i.from, "modules/tools") && !i.typeOnly && inside(i.to, "lib/meta", "lib/llm", "modules/agent"))).toEqual([]);
   });
 
   it("automatic replies leave from two places only: the fixed rules and the agent's gated tool", () => {
     const senders = files.filter((f) => /\bsendOnce\(/.test(text.get(f)!) && f !== "lib/outbound.ts");
-    expect(senders.sort()).toEqual(["lib/agent.ts", "modules/agent/tools.ts", "modules/approvals/owner-actions.ts"]);
+    expect(senders.sort()).toEqual(["lib/agent.ts", "modules/approvals/owner-actions.ts", "modules/tools/catalog/replies.ts"]);
     expect(text.get("lib/agent.ts")!.match(/kind: "auto_reply"/)).toBeNull();
-    expect(files.filter((f) => /\bTOOLS\b/.test(text.get(f)!)).sort()).toEqual(["modules/agent/runtime.ts", "modules/agent/tools.ts"]);
   });
 
   it("the planner and the run state decide without touching anything", () => {

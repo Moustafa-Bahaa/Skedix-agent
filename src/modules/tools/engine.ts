@@ -1,0 +1,100 @@
+import { closeToolCall, openToolCall, recordToolCall } from "@/lib/tool-log";
+import { classifyFailure } from "@/modules/events/failures";
+import { unlessAborted } from "@/shared/abort";
+import type { ToolRegistry } from "./registry";
+import { belongsTogether, type ToolScope } from "./scope";
+import type { AnyTool, CallStage, Done, Permission, ToolErrorCode, ToolResult } from "./tool";
+
+export interface ToolCall {
+  tool: string;
+  input: unknown;
+  scope: ToolScope;
+  /** What the caller may do. Set by our own code for each kind of task, never by the model. */
+  granted: ReadonlySet<Permission>;
+  /** The agent run this is part of, and whether that run is on record. Null: called on its own. */
+  run?: { id: string | null; onRecord: boolean } | null;
+  /** Stops the call before it starts to act. Low risk work is also dropped half way. */
+  signal?: AbortSignal;
+}
+
+/** Ends a call early, with the reason for the caller. */
+class Halt extends Error {
+  constructor(
+    readonly code: ToolErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/**
+ * The only way a tool runs:
+ *
+ *   lookup -> input -> permission -> policy -> approval -> execution -> result -> record
+ *
+ * Never throws: a refusal or a fault comes back as a structured error, and is on record too.
+ * It knows no tool by name.
+ */
+export async function executeTool(registry: ToolRegistry, call: ToolCall): Promise<ToolResult> {
+  const started = Date.now();
+  const signal = call.signal ?? new AbortController().signal;
+  const { scope } = call;
+  let stage: CallStage = "lookup";
+  let tool: AnyTool | null = null;
+  let input: unknown;
+  let recordId: string | null = null;
+  let result: ToolResult;
+
+  try {
+    tool = registry.get(call.tool);
+    if (!tool) throw new Halt("unknown_tool", "there is no such tool");
+
+    stage = "input";
+    const parsed = tool.input.safeParse(call.input);
+    if (!parsed.success) throw new Halt("invalid_input", parsed.error.issues.map((i) => `${i.path.join(".") || "input"}: ${i.message}`).join("; "));
+    input = parsed.data;
+
+    stage = "permission";
+    if (!belongsTogether(scope)) throw new Halt("wrong_workspace", "the conversation, its channel and the workspace don't belong together");
+    const missing = tool.permissions.filter((p) => !call.granted.has(p));
+    if (missing.length) throw new Halt("permission_denied", `needs ${missing.join(", ")}`);
+    const unfit = tool.unfit?.(scope);
+    if (unfit) throw new Halt("not_applicable", unfit);
+
+    stage = "policy";
+    if (tool.risk === "high" && call.run && !call.run.onRecord) throw new Halt("not_recorded", "this run could not be recorded, so nothing is sent by itself");
+    const v = tool.policy ? await tool.policy(scope, input) : { verdict: "allow" as const };
+    if (v.verdict === "deny") throw new Halt("policy_denied", v.reason);
+
+    // A person approves in the inbox (modules/approvals), which sends by itself: a caller can't claim to be approved.
+    stage = "approval";
+    if (v.verdict === "ask") throw new Halt("approval_required", v.reason);
+    if (tool.approval === "always") throw new Halt("approval_required", "a person must approve this");
+
+    stage = "execution";
+    if (tool.risk !== "low") {
+      recordId = await openToolCall(call, tool.risk);
+      if (!recordId && tool.risk === "high") throw new Halt("not_recorded", "this could not be recorded, so it was not done");
+    }
+    if (signal.aborted) throw new Halt("cancelled", "stopped before it started");
+    const work = tool.run(scope, input, signal);
+    const done: Done<unknown> = tool.risk === "low" ? await unlessAborted(work, signal) : await work; // acting is never abandoned: its outcome would be unknown
+
+    stage = "result";
+    const output = tool.output.safeParse(done.output);
+    if (!output.success) throw new Halt("invalid_output", `unexpected result: ${output.error.issues.map((i) => i.path.join(".") || "output").join(", ")}`);
+    result = { tool: tool.name, ms: Date.now() - started, ok: true, input, output: output.data, detail: done.detail, model: done.model, usage: done.usage };
+  } catch (err) {
+    const base = { tool: call.tool, ms: Date.now() - started, ok: false as const, input };
+    const halt = err instanceof Halt ? err : signal.aborted && err === signal.reason ? new Halt("cancelled", "stopped before it finished") : null;
+    if (halt) {
+      const retryable = halt.code === "not_recorded" || halt.code === "cancelled";
+      result = { ...base, error: { code: halt.code, stage, message: halt.message.slice(0, 500), kind: null, retryable } };
+    } else {
+      const f = classifyFailure(err);
+      result = { ...base, error: { code: "execution_failed", stage, message: f.message, kind: f.kind, retryable: f.retryable, cause: err } };
+    }
+  }
+  await (recordId ? closeToolCall(recordId, result) : recordToolCall(call, tool?.risk ?? null, result));
+  return result;
+}

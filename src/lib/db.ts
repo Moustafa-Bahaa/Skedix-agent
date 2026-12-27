@@ -218,6 +218,20 @@ export async function findConversation(workspaceId: string, id: string): Promise
   ) as ConversationRow | null;
 }
 
+/** One person's conversations on one of the workspace's channels, newest first. */
+export async function listContactConversations(workspaceId: string, channelId: string, contactId: string, limit = 50): Promise<ConversationRow[]> {
+  return check(
+    await db()
+      .from("conversations")
+      .select("*")
+      .eq("workspace_id", workspaceId)
+      .eq("channel_id", channelId)
+      .eq("contact_id", contactId)
+      .order("created_at", { ascending: false })
+      .limit(limit),
+  ) as ConversationRow[];
+}
+
 export async function updateConversation(
   id: string,
   patch: Partial<
@@ -561,6 +575,14 @@ export async function listMessages(conversationId: string): Promise<MessageRow[]
   return check(
     await db().from("messages").select("*").eq("conversation_id", conversationId).order("created_at").limit(200),
   ) as MessageRow[];
+}
+
+/** The latest messages of a conversation, oldest first. */
+export async function recentMessages(conversationId: string, limit: number): Promise<MessageRow[]> {
+  const rows = check(
+    await db().from("messages").select("*").eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(limit),
+  ) as MessageRow[];
+  return rows.reverse();
 }
 
 export async function lastInboundMessage(conversationId: string): Promise<MessageRow | null> {

@@ -30,6 +30,8 @@ export interface StructuredArgs<S extends z.ZodType> {
   schema: S;
   maxTokens?: number;
   effort?: "low" | "medium" | "high";
+  /** Gives up on the call (and on trying it again) when it fires. */
+  signal?: AbortSignal;
 }
 
 /** What a model provider must do. Both calls return data that already fits the schema, or throw. */

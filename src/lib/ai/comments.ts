@@ -49,7 +49,7 @@ function describeExamples(examples: StyleExample[]) {
 }
 
 /** Fast model: classify every incoming comment. */
-export async function classifyComment(brand: BrandProfile, c: CommentInput) {
+export async function classifyComment(brand: BrandProfile, c: CommentInput, signal?: AbortSignal) {
   return fastStructured({
     system: baseSystem(
       brand,
@@ -59,6 +59,7 @@ export async function classifyComment(brand: BrandProfile, c: CommentInput) {
     schema: ClassificationSchema,
     maxTokens: 1000,
     effort: "low",
+    signal,
   });
 }
 
@@ -76,6 +77,7 @@ export async function draftReply(
   c: CommentInput,
   cls: Classification,
   examples: StyleExample[] = [],
+  signal?: AbortSignal,
 ) {
   const faq = cls.faqId ? brand.faqs.find((f) => f.id === cls.faqId) : undefined;
   const guidance =
@@ -96,7 +98,7 @@ export async function draftReply(
   );
 
   if (cls.category === "question") {
-    return writeStructured({ system, prompt, schema: ReplySchema, maxTokens: 2000, effort: "medium" });
+    return writeStructured({ system, prompt, schema: ReplySchema, maxTokens: 2000, effort: "medium", signal });
   }
-  return fastStructured({ system, prompt, schema: ReplySchema, maxTokens: 800, effort: "low" });
+  return fastStructured({ system, prompt, schema: ReplySchema, maxTokens: 800, effort: "low", signal });
 }

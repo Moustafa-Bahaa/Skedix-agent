@@ -21,6 +21,10 @@ const DEFAULTS: Record<string, () => Row> = {
   messages: () => ({ external_id: null, author_name: null, sent_by: "contact", processing_until: null, processing_attempts: 0 }),
   drafts: () => ({ message_id: null, final_text: null, model: null, confidence: null, status: "pending", sent_external_id: null, error: null, decided_at: null }),
   action_log: () => ({ ref_id: null, detail: {}, workspace_id: null }),
+  agent_executions: () => ({
+    message_id: null, status: "running", stage: "received", outcome: null, reason: null, steps: [], model_calls: 0, input_tokens: 0, output_tokens: 0,
+    error: null, error_kind: null, cancel_requested: false, finished_at: null,
+  }),
   inbound_events: () => ({
     status: "received", result: null, event: null, raw: null, conversation_id: null, message_id: null, attempts: 1, claimed_until: null,
     next_attempt_at: now(), error: null, error_kind: null, retryable: true, occurred_at: null, processed_at: null,

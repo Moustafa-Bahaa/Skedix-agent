@@ -29,6 +29,9 @@ export const REASON = {
   doneByOwner: "handled by owner",
   spamByOwner: "spam by owner",
   hiddenByOwner: "hidden as spam by owner",
+  /** Prefix: the agent hit one of its limits; which one follows. */
+  agentStopped: "agent: stopped, ",
+  agentCancelled: "agent: cancelled",
 } as const;
 
 /** After this many runs were cut off in a row, a message goes to the owner instead of another try. */
@@ -67,6 +70,8 @@ export function canReplyPrivately(lastInboundAt: string | null, now = Date.now()
 export function personalizeReply(text: string, name: string | null) {
   return text.replace(/\{name\}/g, name ?? "").replace(/[ \t]{2,}/g, " ").replace(/\s+([،,.!؟?])/g, "$1").trim();
 }
+
+export const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
 
 export const COMMENT_CATEGORIES = ["praise", "faq", "question", "complaint", "job_request", "spam", "other"] as const;
 export type CommentCategory = (typeof COMMENT_CATEGORIES)[number];

@@ -7,6 +7,7 @@ import { executeTool } from "@/modules/tools/engine";
 import type { ToolRegistry } from "@/modules/tools/registry";
 import { isRefusal, type Permission } from "@/modules/tools/tool";
 import { unlessAborted } from "@/shared/abort";
+import { inTrace, log } from "@/shared/log";
 import { assertTogether, buildContext, scopeOf, type AgentTask, type RunContext } from "./context";
 import { permissionsFor } from "./permissions";
 import { PLANNERS } from "./planners";
@@ -58,9 +59,15 @@ interface Run {
  */
 export async function runAgent(task: AgentTask, o: RunOptions = {}): Promise<{ status: string; executionId: string | null }> {
   assertTogether(task); // before anything is written: an error may only mark a conversation of this workspace
+  const executionId = await beginExecution(task);
+  return inTrace({ workspace: task.ws.id, execution: executionId ?? undefined }, () => run(task, executionId, o));
+}
+
+async function run(task: AgentTask, executionId: string | null, o: RunOptions): Promise<{ status: string; executionId: string | null }> {
+  const started = Date.now();
   const limits = { ...LIMITS, ...o.limits };
   const state = newState(task.type);
-  const executionId = await beginExecution(task);
+  log.info("[agent] started", { task: task.type, conversation: task.conv.id, message: task.msg.id, on_record: Boolean(executionId) });
   const timer = new AbortController();
   const timeout = setTimeout(() => timer.abort(new Stop("timed_out", `took longer than ${limits.timeoutMs / 1000}s`)), limits.timeoutMs);
   const onCancel = () => timer.abort(new Stop("cancelled", "stopped by the caller"));
@@ -79,6 +86,9 @@ export async function runAgent(task: AgentTask, o: RunOptions = {}): Promise<{ s
     o.signal?.removeEventListener("abort", onCancel);
   }
   await endExecution(executionId, state, failure ? classifyFailure(failure) : null);
+  log[failure ? "warn" : "info"]("[agent] finished", {
+    ending: state.end!.ending, outcome: state.end!.outcome, reason: state.end!.reason, ms: Date.now() - started, steps: state.steps.length, model_calls: state.modelCalls, input: state.inputTokens, output: state.outputTokens,
+  });
   if (failure) throw failure;
   return { status: state.end!.outcome, executionId };
 }

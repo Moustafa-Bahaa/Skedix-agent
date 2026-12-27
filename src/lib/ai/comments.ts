@@ -10,6 +10,7 @@ export type { CommentInput, DraftMaterial, StyleExample } from "./describe";
 /** Fast model: classify every incoming comment. */
 export async function classifyComment(brand: BrandProfile, c: CommentInput, signal?: AbortSignal) {
   return fastStructured({
+    purpose: "classify",
     system: baseSystem(
       brand,
       "Your job right now: classify one public comment or private message. Do not write a reply.",
@@ -58,7 +59,7 @@ export async function draftReply(
   );
 
   if (cls.category === "question") {
-    return writeStructured({ system, prompt, schema: ReplySchema, maxTokens: 2000, effort: "medium", signal });
+    return writeStructured({ purpose: "draft", system, prompt, schema: ReplySchema, maxTokens: 2000, effort: "medium", signal });
   }
-  return fastStructured({ system, prompt, schema: ReplySchema, maxTokens: 800, effort: "low", signal });
+  return fastStructured({ purpose: "draft", system, prompt, schema: ReplySchema, maxTokens: 800, effort: "low", signal });
 }

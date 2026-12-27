@@ -1,4 +1,5 @@
 import { dropJob, insertJobs } from "@/lib/job-store";
+import { log } from "@/shared/log";
 import type { JobRow } from "@/shared/types";
 import { jobRow, type JobSpec, type JobTypeName } from "./job";
 
@@ -12,9 +13,9 @@ export const enqueueJobs = (specs: JobSpec[]): Promise<JobRow[]> => insertJobs(s
  * written is logged, and never stops what the caller was doing.
  */
 export async function enqueueQuietly<T extends JobTypeName>(spec: JobSpec<T>): Promise<void> {
-  await enqueueJobs([spec as JobSpec]).catch((err) => console.error(`[jobs] ${spec.type} not queued:`, err));
+  await enqueueJobs([spec as JobSpec]).catch((err) => log.error(`[jobs] ${spec.type} not queued:`, err));
 }
 
 export async function dropQuietly<T extends JobTypeName>(spec: JobSpec<T>): Promise<void> {
-  await dropJob(jobRow(spec).dedupe_key).catch((err) => console.error(`[jobs] ${spec.type} not dropped:`, err));
+  await dropJob(jobRow(spec).dedupe_key).catch((err) => log.error(`[jobs] ${spec.type} not dropped:`, err));
 }

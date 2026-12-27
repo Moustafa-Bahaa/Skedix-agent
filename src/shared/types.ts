@@ -178,6 +178,22 @@ export interface ToolCallRow {
   finished_at: string | null;
 }
 
+export interface LlmCallRow {
+  id: string;
+  workspace_id: string;
+  agent_execution_id: string | null;
+  trace_id: string;
+  purpose: string;
+  provider: string;
+  model: string;
+  status: "ok" | "failed" | "refused" | "cancelled";
+  error_kind: string | null;
+  ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  created_at: string;
+}
+
 // ---------- Approvals (see modules/approvals) ----------
 
 export const APPROVAL_STATUSES = ["pending", "approved", "rejected", "expired", "cancelled", "executed", "execution_failed"] as const;

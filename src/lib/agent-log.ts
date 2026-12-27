@@ -1,6 +1,7 @@
 import type { AgentTask } from "@/modules/agent/context";
 import type { RunState } from "@/modules/agent/state";
 import type { Failure } from "@/modules/events/failures";
+import { log } from "@/shared/log";
 import { storable } from "@/shared/text";
 import type { ExecutionRow } from "@/shared/types";
 import { check, db } from "./db";
@@ -25,7 +26,7 @@ export async function beginExecution(task: AgentTask): Promise<string | null> {
     ) as { id: string };
     return row.id;
   } catch (err) {
-    console.error(`[agent] run on conversation ${task.conv.id} not recorded:`, err);
+    log.error(`[agent] run on conversation ${task.conv.id} not recorded:`, err);
     return null;
   }
 }
@@ -45,7 +46,7 @@ export async function saveExecution(id: string | null, state: RunState): Promise
     const rows = check(await table().update(progress(state)).eq("id", id).eq("status", "running").select("cancel_requested")) as { cancel_requested: boolean }[];
     return { ok: rows.length === 1, cancelled: rows[0]?.cancel_requested ?? false };
   } catch (err) {
-    console.error(`[agent] progress of ${id} not recorded:`, err);
+    log.error(`[agent] progress of ${id} not recorded:`, err);
     return { ok: false, cancelled: false };
   }
 }
@@ -69,7 +70,7 @@ export async function endExecution(id: string | null, state: RunState, failure: 
         .eq("id", id),
     );
   } catch (err) {
-    console.error(`[agent] ending of ${id} (${ending}) not recorded:`, err);
+    log.error(`[agent] ending of ${id} (${ending}) not recorded:`, err);
   }
 }
 

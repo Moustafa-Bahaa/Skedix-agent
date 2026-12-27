@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { NextResponse } from "next/server";
 import type { z } from "zod";
 import { AppError, publicError } from "@/shared/errors";
+import { traceWorkspace } from "@/shared/log";
 import type { Role, WorkspaceRow } from "@/shared/types";
 import { listMyWorkspaces } from "./db";
 import { authClient } from "./supabase/server";
@@ -52,6 +53,7 @@ export async function requireApi(opts: { admin?: boolean } = {}): Promise<Ctx> {
   const ctx = await resolve(user);
   if (!ctx) throw new AppError(403, "No workspace");
   if (opts.admin && ctx.role === "member") throw new AppError(403, "Only the owner or an admin can do this");
+  traceWorkspace(ctx.ws.id);
   return ctx;
 }
 

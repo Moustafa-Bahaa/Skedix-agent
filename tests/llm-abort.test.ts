@@ -10,7 +10,7 @@ it("a stopped run doesn't wait for Gemini's retry pauses, and doesn't call it ag
   generateContent.mockRejectedValue(Object.assign(new Error("quota"), { status: 429 }));
   const stop = new AbortController();
   const started = Date.now();
-  const call = geminiProvider.fast({ system: "s", prompt: "p", schema: z.object({}), signal: stop.signal });
+  const call = geminiProvider.fast({ purpose: "classify" as const, system: "s", prompt: "p", schema: z.object({}), signal: stop.signal });
   setTimeout(() => stop.abort(), 30);
   await expect(call).rejects.toThrow();
   expect(Date.now() - started).toBeLessThan(2000); // the first pause is 5 seconds

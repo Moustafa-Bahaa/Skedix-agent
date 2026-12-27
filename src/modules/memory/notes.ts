@@ -3,6 +3,7 @@ import { findConversation, logAction } from "@/lib/db";
 import { findLinks, plainText } from "@/lib/links";
 import { countMemories, deleteMemory, insertMemory, listMemoryRows } from "@/lib/memory-store";
 import { AppError, NotFoundError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import { isUuid, storable } from "@/shared/text";
 import type { WorkspaceRow } from "@/shared/types";
 
@@ -31,7 +32,7 @@ export async function addNote(ws: WorkspaceRow, input: NoteInput, actor: string)
   if (input.conversationId && !(await findConversation(ws.id, input.conversationId))) throw new NotFoundError();
   if ((await countMemories(ws.id)) >= MAX_NOTES) throw new AppError(422, `وصلت لأقصى عدد ملاحظات (${MAX_NOTES}). امسح حاجة قديمة الأول`);
   const row = await insertMemory({ workspace_id: ws.id, text: storable(input.text), conversation_id: input.conversationId, created_by: actor, expires_at: input.expiresAt });
-  await logAction(ws, "memory_added", row.id, { actor }).catch((e) => console.error("[audit]", e));
+  await logAction(ws, "memory_added", row.id, { actor }).catch((e) => log.error("[audit]", e));
   return row;
 }
 
@@ -40,5 +41,5 @@ export const listNotes = (ws: Pick<WorkspaceRow, "id">, limit = MAX_NOTES) => li
 
 export async function removeNote(ws: WorkspaceRow, id: string, actor: string) {
   if (!isUuid(id) || !(await deleteMemory(ws.id, id))) throw new NotFoundError();
-  await logAction(ws, "memory_deleted", id, { actor }).catch((e) => console.error("[audit]", e));
+  await logAction(ws, "memory_deleted", id, { actor }).catch((e) => log.error("[audit]", e));
 }

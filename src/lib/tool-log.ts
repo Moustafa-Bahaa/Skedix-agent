@@ -1,6 +1,7 @@
 import type { ToolCall } from "@/modules/tools/engine";
 import { belongsTogether } from "@/modules/tools/scope";
 import { isRefusal, type Risk, type ToolResult } from "@/modules/tools/tool";
+import { log } from "@/shared/log";
 import { storable } from "@/shared/text";
 import type { ToolCallRow } from "@/shared/types";
 import { check, db } from "./db";
@@ -37,19 +38,19 @@ export async function openToolCall(c: ToolCall, risk: Risk): Promise<string | nu
   try {
     return (check(await table().insert({ ...about(c, risk), stage: "execution" }).select("id").single()) as { id: string }).id;
   } catch (err) {
-    console.error(`[tool] ${c.tool} not recorded:`, err);
+    log.error(`[tool] ${c.tool} not recorded:`, err);
     return null;
   }
 }
 
 /** The call is over by now, so a failure to write it down is only logged. */
 export async function closeToolCall(id: string, r: ToolResult) {
-  await Promise.resolve(table().update(ending(r)).eq("id", id)).then(check).catch((err) => console.error(`[tool] ending of ${r.tool} (${id}) not recorded:`, err));
+  await Promise.resolve(table().update(ending(r)).eq("id", id)).then(check).catch((err) => log.error(`[tool] ending of ${r.tool} (${id}) not recorded:`, err));
 }
 
 /** Records a call that is already over: it only read something, or never got to act. */
 export async function recordToolCall(c: ToolCall, risk: Risk | null, r: ToolResult) {
-  await Promise.resolve(table().insert({ ...about(c, risk), ...ending(r) })).then(check).catch((err) => console.error(`[tool] ${c.tool} not recorded:`, err));
+  await Promise.resolve(table().insert({ ...about(c, risk), ...ending(r) })).then(check).catch((err) => log.error(`[tool] ${c.tool} not recorded:`, err));
 }
 
 /** The calls one run made, in order. */

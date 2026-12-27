@@ -38,6 +38,7 @@ export async function draftCaptions(brand: BrandProfile, req: CaptionRequest) {
     .join("\n");
 
   return writeStructured({
+    purpose: "caption",
     system: baseSystem(brand, "Your job right now: draft captions for the owner to approve."),
     prompt,
     schema: CaptionResultSchema,

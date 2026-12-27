@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, timingSafeEqual } from "node:crypto";
 
 /**
  * Page tokens are stored encrypted (AES-256-GCM). The key is derived from
@@ -24,6 +24,14 @@ export function decryptSecret(sealed: string, secret: string): string {
   const decipher = createDecipheriv("aes-256-gcm", key(secret), Buffer.from(iv, "base64url"));
   decipher.setAuthTag(Buffer.from(tag, "base64url"));
   return Buffer.concat([decipher.update(Buffer.from(data, "base64url")), decipher.final()]).toString("utf8");
+}
+
+/** Compares a secret someone gave with ours, taking as long whatever they gave. An empty secret never matches. */
+export function sameText(given: string | null, expected: string): boolean {
+  if (!given || !expected) return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 /** Short random code for links (Telegram connect, OAuth state). */

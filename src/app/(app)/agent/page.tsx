@@ -6,6 +6,7 @@ import { brandOf } from "@/lib/brand";
 import { listChannels } from "@/lib/db";
 import { toolCallsOf } from "@/lib/tool-log";
 import { readAgentStats } from "@/modules/analytics/agent";
+import { readHealth } from "@/modules/analytics/health";
 import { approvalQueue, pendingApprovals } from "@/modules/approvals/view";
 import { workspaceRules } from "@/modules/knowledge/retrieve";
 import { autonomyOf, policyOf, PolicySettings } from "@/modules/policy/settings";
@@ -16,6 +17,7 @@ import { Empty, PageHead, Stats, Subnav } from "../ui";
 import Approvals from "./Approvals";
 import Autonomy from "./Autonomy";
 import BrandForm from "./BrandForm";
+import Health from "./Health";
 import { PERMISSION, TOOL } from "./labels";
 import Run, { endingOf } from "./Run";
 
@@ -33,6 +35,7 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
     { id: "status", label: "الحالة والاستقلالية" },
     { id: "approvals", label: "الموافقات", count: pending },
     { id: "activity", label: "سجل الشغل" },
+    { id: "health", label: "الأداء" },
     { id: "instructions", label: "التعليمات" },
     { id: "tools", label: "الأدوات" },
   ];
@@ -46,6 +49,7 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
         {on === "status" && <Status />}
         {on === "approvals" && <Queue />}
         {on === "activity" && <Activity />}
+        {on === "health" && <Monitoring />}
         {on === "instructions" && <Instructions />}
         {on === "tools" && <Tools />}
       </main>
@@ -76,6 +80,11 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
         <Autonomy level={level} settings={settings ?? PolicySettings.parse({})} canEdit={canEdit} />
       </>
     );
+  }
+
+  async function Monitoring() {
+    const [stats, health] = await Promise.all([readAgentStats(ws.id, 7), readHealth(ws.id, 7)]);
+    return <Health health={health} stats={stats} />;
   }
 
   async function Queue() {

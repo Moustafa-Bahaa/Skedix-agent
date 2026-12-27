@@ -5,6 +5,7 @@ import { restrictedTopic } from "@/modules/knowledge/item";
 import { workspaceRules } from "@/modules/knowledge/retrieve";
 import { evaluate } from "@/modules/policy/engine";
 import { autonomyOf, policyOf } from "@/modules/policy/settings";
+import { log } from "@/shared/log";
 import type { ToolScope } from "./scope";
 import type { AnyTool, Verdict } from "./tool";
 
@@ -21,7 +22,7 @@ export async function authorize(tool: AnyTool, scope: ToolScope, input: unknown)
   const ws = await getWorkspace(scope.ws.id);
   if (!ws) return { verdict: "deny", reason: "the workspace is gone" };
   const brand = brandOf(ws);
-  const rules = await workspaceRules(ws.id).catch((err) => (console.error("[policy] rules not read:", err), null));
+  const rules = await workspaceRules(ws.id).catch((err) => (log.error("[policy] rules not read:", err), null));
   const outgoing = tool.outgoing?.(input) ?? null;
   const said = `${scope.msg.text}\n${outgoing ?? ""}`;
   const d = evaluate(

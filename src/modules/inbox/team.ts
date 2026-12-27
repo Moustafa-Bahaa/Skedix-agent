@@ -1,5 +1,6 @@
 import { findConversation, logAction, memberRole, setAssignee, setReadUpTo } from "@/lib/db";
 import { AppError, DatabaseError, NotFoundError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import { isUuid } from "@/shared/text";
 import type { ConversationRow, WorkspaceRow } from "@/shared/types";
 
@@ -22,7 +23,7 @@ export async function assign(ws: WorkspaceRow, conversationId: string, to: strin
   await setAssignee(ws.id, conv.id, to).catch((err) => {
     throw missing(err) ? new AppError(503, "التوزيع على الفريق لسه مش جاهز على السيرفر") : err;
   });
-  await logAction(ws, "assigned", conv.id, { actor, from: conv.assigned_to ?? null, to }).catch((e) => console.error("[audit]", e));
+  await logAction(ws, "assigned", conv.id, { actor, from: conv.assigned_to ?? null, to }).catch((e) => log.error("[audit]", e));
 }
 
 /** Read as far as the person could see (`upTo`), so a message that arrives meanwhile stays new. */

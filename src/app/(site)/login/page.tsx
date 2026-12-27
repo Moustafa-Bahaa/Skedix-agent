@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { localPath } from "@/shared/text";
 import AuthForm from "../AuthForm";
 
 export const metadata: Metadata = { title: "تسجيل الدخول · Skedix Agent" };
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
-  const next = sp.next?.startsWith("/") && !sp.next.startsWith("//") ? sp.next : "/inbox";
+  const next = localPath(sp.next);
   return (
     <main className="auth">
       <div className="panel">

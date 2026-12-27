@@ -4,13 +4,17 @@ import { recoverInterrupted, retryFailed } from "@/lib/agent";
 import { tidyExecutions } from "@/lib/agent-log";
 import { isCronAuthorized } from "@/lib/cron-auth";
 import { purgeJobs } from "@/lib/job-store";
+import { purgeLlmCalls } from "@/lib/llm-log";
 import { purgeExpiredMemories } from "@/lib/memory-store";
 import { listAllWorkspaces } from "@/lib/db";
 import { purgeOldEvents } from "@/lib/event-log";
+import { purgeRateLimits } from "@/lib/rate-limit";
+import { traced } from "@/lib/route";
 import { tidyToolCalls } from "@/lib/tool-log";
 import { tidyApprovals } from "@/modules/approvals/decisions";
 import { resumeWorkspaceEvents } from "@/modules/events/engine";
 import { dailyTick } from "@/modules/jobs/tick";
+import { log } from "@/shared/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -26,7 +30,7 @@ export const maxDuration = 300;
  * marks agent runs and tool calls that were cut off, and drops old event, run, tool and job
  * records, and notes past their date.
  */
-export async function GET(req: NextRequest) {
+export const GET = traced("cron:daily", async (req: NextRequest) => {
   if (!isCronAuthorized(req.headers.get("authorization"), scheduleConfig().cronSecret)) {
     return new NextResponse("Unauthorized", { status: 401 });
   }
@@ -40,11 +44,13 @@ export async function GET(req: NextRequest) {
     out[ws.slug] = { approvals, events, recovered, retried };
   }
   const jobs = await dailyTick(Date.now() + 100_000).catch((err: Error) => ({ error: err.message }));
-  await purgeJobs().catch((err: Error) => console.error("[cron] old jobs not removed:", err.message));
-  await tidyExecutions().catch((err: Error) => console.error("[cron] agent runs not tidied:", err.message));
-  await tidyToolCalls().catch((err: Error) => console.error("[cron] tool calls not tidied:", err.message));
-  await purgeExpiredMemories().catch((err: Error) => console.error("[cron] expired notes not removed:", err.message));
-  await purgeOldEvents().catch((err: Error) => console.error("[cron] old events not removed:", err.message));
-  console.log("[cron] daily", JSON.stringify({ ...out, jobs }));
+  await purgeJobs().catch((err) => log.error("[cron] old jobs not removed:", err));
+  await tidyExecutions().catch((err) => log.error("[cron] agent runs not tidied:", err));
+  await tidyToolCalls().catch((err) => log.error("[cron] tool calls not tidied:", err));
+  await purgeExpiredMemories().catch((err) => log.error("[cron] expired notes not removed:", err));
+  await purgeOldEvents().catch((err) => log.error("[cron] old events not removed:", err));
+  await purgeLlmCalls().catch((err) => log.error("[cron] old model calls not removed:", err));
+  await purgeRateLimits().catch((err) => log.error("[cron] old limits not removed:", err));
+  log.info("[cron] daily", { result: JSON.stringify({ ...out, jobs }) });
   return NextResponse.json({ ...out, jobs });
-}
+});

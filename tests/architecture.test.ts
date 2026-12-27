@@ -40,7 +40,7 @@ describe("dependency boundaries", () => {
   });
 
   it("shared/ depends on nothing in the project", () => {
-    expect(broken((i) => inside(i.from, "shared") && text.has(i.to))).toEqual([]);
+    expect(broken((i) => inside(i.from, "shared") && text.has(i.to) && !inside(i.to, "shared"))).toEqual([]);
   });
 
   it("the conversation rules stay pure: only shared/ and each other, and zod", () => {
@@ -155,6 +155,35 @@ describe("dependency boundaries", () => {
     expect(files.filter((f) => /from\("jobs"\)|enqueue_jobs|claim_jobs/.test(text.get(f)!) && f !== "lib/job-store.ts" && f !== "modules/jobs/job.ts")).toEqual([]);
     expect(broken((i) => i.from === "modules/jobs/job.ts" && !i.typeOnly && !inside(i.to, "shared", "modules/events/failures.ts") && i.to !== "zod")).toEqual([]);
     expect(text.get("app/api/jobs/[id]/route.ts")!).toContain("requireApi({ admin: true })");
+  });
+
+  it("everything that is logged goes through shared/log.ts, which hides secrets, and never with what people wrote", () => {
+    expect(files.filter((f) => /\bconsole\./.test(text.get(f)!) && f !== "shared/log.ts")).toEqual([]);
+    const lines = files.flatMap((f) => [...text.get(f)!.matchAll(/log\.(?:info|warn|error)\([^\n]*/g)].map((m) => `${f}: ${m[0]}`));
+    expect(lines.length).toBeGreaterThan(60);
+    expect(lines.filter((l) => /\.text\b|content|prompt|token\b|author_name|contact_name|email\b(?! not read)/.test(l))).toEqual([]);
+  });
+
+  it("requests to other services have a time limit and a line in the log", () => {
+    expect(files.filter((f) => /\bfetch\(/.test(text.get(f)!) && !inside(f, "app"))).toEqual(["lib/external.ts"]);
+  });
+
+  it("whoever costs money is counted: every route that asks the model has a limit", () => {
+    const asks = files.filter((f) => inside(f, "app/api") && /draftCaptions|draftWeeklyPlan|generateWeeklyReport|assist\(|redraft\(/.test(text.get(f)!));
+    expect(asks).toHaveLength(4);
+    expect(asks.filter((f) => !text.get(f)!.includes("limitRate("))).toEqual([]);
+  });
+
+  it("every table is closed to browsers, and every function to anyone but the server", () => {
+    const dir = path.join(process.cwd(), "supabase/migrations");
+    const sql = readdirSync(dir).map((f) => readFileSync(path.join(dir, f), "utf8")).join("\n");
+    const tables = [...sql.matchAll(/create table if not exists (\w+)/g)].map((m) => m[1]);
+    expect(tables.length).toBeGreaterThan(18);
+    expect(tables.filter((t) => !new RegExp(`alter table ${t}\\s+enable row level security`).test(sql))).toEqual([]);
+    expect(sql).not.toMatch(/create policy|to anon|to authenticated/i);
+    const functions = [...sql.matchAll(/create or replace function (\w+)/g)].map((m) => m[1]);
+    expect(functions.length).toBeGreaterThan(4);
+    expect(functions.filter((f) => !new RegExp(`revoke all on function ${f}\\(`).test(sql))).toEqual([]);
   });
 
   it("the scheduler's route stays the only one, and nothing adds a schedule of its own", () => {

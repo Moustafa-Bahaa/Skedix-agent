@@ -17,8 +17,11 @@ const KEY = "k".repeat(40);
 
 Object.assign(process.env, {
   SUPABASE_URL: DB_URL, SUPABASE_SERVICE_ROLE_KEY: "service", TOKEN_ENCRYPTION_KEY: KEY, META_APP_SECRET: "secret",
-  META_WEBHOOK_VERIFY_TOKEN: "verify", GEMINI_API_KEY: "x", AI_PROVIDER: "gemini", CRON_SECRET: "cron", TELEGRAM_BOT_TOKEN: "t", TELEGRAM_BOT_USERNAME: "bot",
+  META_WEBHOOK_VERIFY_TOKEN: "verify", CRON_SECRET: "cron", TELEGRAM_BOT_TOKEN: "t", TELEGRAM_BOT_USERNAME: "bot",
+  // The evaluation (evals/) asks a real model with a real key. Nothing else here ever leaves the process.
+  ...(process.env.EVAL_LIVE ? {} : { GEMINI_API_KEY: "x", AI_PROVIDER: "gemini" }),
 });
+const MODEL_HOSTS = ["generativelanguage.googleapis.com", "api.anthropic.com"];
 
 type Row = Record<string, unknown>;
 const realFetch = globalThis.fetch;
@@ -58,6 +61,8 @@ export class World {
   sendDelay = 5;
   cls: Row = { category: "praise", faqId: null, mentionsMoneyOrPromise: false, isHostile: false, confidence: 0.95, reason: "" };
   reply: Row = { reply: "حبيبي ربنا يخليك", confidence: 0.95 };
+  /** Answers for the model's own host, for tests that use the real adapter in lib/llm. */
+  modelHost: ((body: Row) => Response | Promise<Response>) | null = null;
   /** Awaited inside every model call. */
   onModel: (() => Promise<void>) | null = null;
   modelCalls = 0;
@@ -156,6 +161,10 @@ export class World {
       if (/\/ACC$/.test(url.pathname) && !url.searchParams.has("ids")) return Response.json({ id: "ACC", ...this.account });
       return this.meta(method, url, init);
     }
+    if (MODEL_HOSTS.includes(url.hostname)) {
+      if (this.modelHost) return this.modelHost(JSON.parse(String(init?.body ?? (input instanceof Request ? await input.text() : "{}"))));
+      if (process.env.EVAL_LIVE) return realFetch(input, init);
+    }
     throw new Error(`unexpected request to ${url.origin}`);
   }
 
@@ -186,6 +195,13 @@ export class World {
       const res = await realFetch(`${REAL}/${table}?id=eq.${id}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
       if (!res.ok) throw new Error(await res.text());
     }
+  }
+
+  /** Changes one counter of lib/rate-limit.ts, whose rows have no id. */
+  async setCount(key: string, patch: Row) {
+    if (!REAL) return void Object.assign(this.fake.t("rate_limits").find((r) => r.key === key)!, patch);
+    const res = await realFetch(`${REAL}/rate_limits?key=eq.${encodeURIComponent(key)}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(patch) });
+    if (!res.ok) throw new Error(await res.text());
   }
 
   async setup(o: { platform?: Platform; auto?: boolean; brand?: Row } = {}) {
@@ -235,3 +251,14 @@ async function model(args: { prompt: string; schema: { shape: Row } }) {
 export const llmMock = { fastStructured: model, writeStructured: model };
 
 export const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
+
+/** Gemini's answer to one request of the real adapter, from the same scripted world as llmMock. */
+export function geminiSays(body: Row, o: { text?: string; model?: string } = {}): Response {
+  world.modelCalls++;
+  const asked = JSON.stringify((body.generationConfig as Row | undefined)?.responseJsonSchema ?? {});
+  const data = asked.includes('"category"') ? world.cls : asked.includes('"replies"') ? world.help : world.reply;
+  return Response.json({
+    candidates: [{ content: { role: "model", parts: [{ text: o.text ?? JSON.stringify(data) }] }, finishReason: "STOP" }],
+    modelVersion: o.model ?? "gemini-3.5-flash-lite", usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 40, thoughtsTokenCount: 10 },
+  });
+}

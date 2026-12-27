@@ -1,6 +1,7 @@
 import { countPendingApprovals, latestApprovalOf } from "@/lib/approval-store";
 import { findConversationsById, textsOfMessages } from "@/lib/db";
 import { mayDecide } from "@/modules/policy/settings";
+import { log } from "@/shared/log";
 import type { ApprovalRow, ApprovalStatus, ConversationRow, Role, WorkspaceRow } from "@/shared/types";
 import { listApprovals } from "./decisions";
 
@@ -34,4 +35,4 @@ export async function approvalQueue(ws: WorkspaceRow, role: Role, status: Approv
 export const latestApproval = (ws: WorkspaceRow, conversationId: string) => latestApprovalOf(ws.id, conversationId);
 
 /** For the badge in the menu. A failure there must not take the page down. */
-export const pendingApprovals = (ws: WorkspaceRow) => countPendingApprovals(ws.id).catch((err) => (console.error("[approval] not counted:", err), 0));
+export const pendingApprovals = (ws: WorkspaceRow) => countPendingApprovals(ws.id).catch((err) => (log.error("[approval] not counted:", err), 0));

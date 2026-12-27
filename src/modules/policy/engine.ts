@@ -50,6 +50,9 @@ interface BuiltIn {
 const is = (r: ActionRequest, c: Classification["category"]) => r.classification?.category === c;
 const PERSONAL = "complaint, job request or hostile comment: owner handles it";
 
+/** Said in a complaint, and hardly ever in thanks. For when the model takes one for the other. */
+const UNHAPPY = ["ضيعت", "ضعيف", "وحش", "وحشه", "زباله", "نصب", "نصاب", "نصابين", "حرامي", "حراميه", "زعلان", "للاسف", "ندمت", "سيئ", "مشكله", "مش شغال", "مش طالع", "مفتحش", "محدش بيرد", "محدش رد", "scam", "terrible", "awful", "worst", "refund"];
+
 /** For replies, in the order a person would give the reasons. */
 const REPLY_RULES: BuiltIn[] = [
   { id: "unclassified", effect: "require_approval", when: (r) => !r.classification, reason: "the message was not classified" },
@@ -65,6 +68,7 @@ const REPLY_RULES: BuiltIn[] = [
   { id: "faq_unmatched", effect: "require_approval", when: (r) => is(r, "faq") && !r.classification?.faqId, reason: "faq without a matching answer" },
   { id: "faq_unanswered", effect: "require_approval", when: (r) => is(r, "faq") && !r.answerKnown, reason: "faq answer is missing or not filled in" },
   { id: "praise_question", effect: "require_approval", when: (r) => is(r, "praise") && /[?؟]/.test(r.message), reason: "praise with a question in it" },
+  { id: "praise_unhappy", effect: "require_approval", when: (r) => is(r, "praise") && mentions(r.message, UNHAPPY), reason: "praise with a complaint's words in it" },
   { id: "confidence", effect: "require_approval", when: (r) => (r.classification?.confidence ?? 0) < r.limits.minConfidence, reason: "low classification confidence" },
   { id: "reply_confidence", effect: "require_approval", when: (r) => r.replyConfidence !== undefined && r.replyConfidence < r.limits.minConfidence, reason: "low reply confidence" },
   { id: "hourly_limit", effect: "require_approval", when: (r) => r.actionsLastHour >= r.limits.maxPerHour, reason: "hourly auto-reply limit reached" },

@@ -1,3 +1,4 @@
+import type { Purpose } from "@/lib/llm/types";
 import type { Ending } from "@/modules/agent/state";
 import type { ToolName } from "@/modules/tools/catalog";
 import type { Permission } from "@/modules/tools/tool";
@@ -36,6 +37,15 @@ export const TOOL: Record<ToolName, { label: string; what: string }> = {
   escalate_conversation: { label: "يحوّلها ليك", what: "لما الموضوع محتاج شخص" },
 };
 export const toolLabel = (name: string) => (Object.hasOwn(TOOL, name) ? TOOL[name as ToolName].label : name === "classify" ? "يفهم الرسالة" : name);
+
+export const PURPOSE: Record<Purpose, string> = {
+  classify: "فهم الرسايل",
+  draft: "كتابة المسودات",
+  assist: "مساعد الردود",
+  caption: "الكابشن",
+  plan: "خطة الأسبوع",
+  report: "التقرير الأسبوعي",
+};
 
 export const PERMISSION: Record<Permission, string> = {
   "conversation:read": "قراية المحادثات",

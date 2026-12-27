@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { getWorkspace } from "@/lib/db";
 import { claimJobs, settleJob } from "@/lib/job-store";
 import { classifyFailure } from "@/modules/events/failures";
+import { inTrace, log } from "@/shared/log";
 import { storable } from "@/shared/text";
 import type { JobRow } from "@/shared/types";
 import { HANDLERS } from "./handlers";
@@ -50,35 +51,44 @@ export async function runJobs(deadline: number, handlers: typeof HANDLERS = HAND
 /** Work under way must be finished and recorded, even if no more can be taken. */
 const orWait = (running: Set<unknown>) => (err: unknown): JobRow[] => {
   if (!running.size) throw err;
-  console.error("[jobs] no more could be taken:", err);
+  log.error("[jobs] no more could be taken:", err);
   return [];
 };
 
-async function runOne(job: JobRow, deadline: number, handlers: typeof HANDLERS): Promise<"succeeded" | "retried" | "failed" | null> {
+async function runOne(job: JobRow, deadline: number, handlers: typeof HANDLERS) {
+  return inTrace({ workspace: job.workspace_id, job: job.id }, async () => {
+    const started = Date.now();
+    const how = await attempt(job, deadline, handlers);
+    log.info("[jobs] finished", { type: job.type, how: how ?? "not settled", try: job.attempts, ms: Date.now() - started, waited_ms: started - Date.parse(job.run_at) });
+    return how;
+  });
+}
+
+async function attempt(job: JobRow, deadline: number, handlers: typeof HANDLERS): Promise<"succeeded" | "retried" | "failed" | null> {
   const started = Date.now();
-  const log = (outcome: string, error?: string) => [...job.history, { n: job.attempts, at: new Date(started).toISOString(), ms: Date.now() - started, outcome, ...(error ? { error } : {}) }].slice(-KEEP_HISTORY);
+  const tried = (outcome: string, error?: string) => [...job.history, { n: job.attempts, at: new Date(started).toISOString(), ms: Date.now() - started, outcome, ...(error ? { error } : {}) }].slice(-KEEP_HISTORY);
   const finished_at = () => new Date().toISOString();
   try {
     const result = await perform(job, deadline, handlers);
     // Done is done, even if someone asked to stop it meanwhile.
-    const held = await settleJob(job, { status: "succeeded", result: result === undefined ? null : result, error: null, error_kind: null, finished_at: finished_at(), history: log("succeeded") });
-    if (!held) console.error(`[jobs] ${job.type} ${job.id} was finished after its lease ran out`);
+    const held = await settleJob(job, { status: "succeeded", result: result === undefined ? null : result, error: null, error_kind: null, finished_at: finished_at(), history: tried("succeeded") });
+    if (!held) log.error(`[jobs] ${job.type} ${job.id} was finished after its lease ran out`);
     return "succeeded";
   } catch (err) {
     const f = err instanceof JobError ? err.failure : classifyFailure(err);
     const error = storable(f.message).slice(0, 500);
-    console.error(`[jobs] ${job.type} ${job.id}, try ${job.attempts} of ${job.max_attempts}: ${error}`);
+    log.error(`[jobs] ${job.type} ${job.id}, try ${job.attempts} of ${job.max_attempts}: ${error}`);
     try {
       if (mayRetry(job, f)) {
         const run_at = new Date(Date.now() + retryDelay(job.type as JobTypeName, job.attempts, f, Math.random())).toISOString();
-        if (await settleJob(job, { status: "queued", run_at, error, error_kind: f.kind, history: log("retry", error) }, { unlessCancelled: true })) return "retried";
-        await settleJob(job, { status: "cancelled", error, error_kind: f.kind, finished_at: finished_at(), history: log("cancelled", error) });
+        if (await settleJob(job, { status: "queued", run_at, error, error_kind: f.kind, history: tried("retry", error) }, { unlessCancelled: true })) return "retried";
+        await settleJob(job, { status: "cancelled", error, error_kind: f.kind, finished_at: finished_at(), history: tried("cancelled", error) });
         return null;
       }
-      await settleJob(job, { status: "failed", error, error_kind: f.kind, finished_at: finished_at(), history: log("failed", error) });
+      await settleJob(job, { status: "failed", error, error_kind: f.kind, finished_at: finished_at(), history: tried("failed", error) });
       return "failed";
     } catch (dbErr) {
-      console.error(`[jobs] ending of ${job.id} not recorded; its lease will run out:`, dbErr);
+      log.error(`[jobs] ending of ${job.id} not recorded; its lease will run out:`, dbErr);
       return null;
     }
   }

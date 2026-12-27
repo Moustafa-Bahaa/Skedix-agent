@@ -1,4 +1,5 @@
 import { meta } from "@/lib/meta";
+import { log } from "@/shared/log";
 import type { ChannelRow, Platform, PostMetrics } from "@/shared/types";
 import type { SocialPlatform } from "./platform";
 
@@ -14,7 +15,7 @@ export async function getRecentPosts(channels: ChannelRow[], sinceDays = 7): Pro
   const out: PostMetrics[] = [];
   results.forEach((r, i) => {
     if (r.status === "fulfilled") out.push(...r.value);
-    else console.error(`[posts] ${active[i].name} failed:`, r.reason);
+    else log.error(`[posts] ${active[i].name} failed:`, r.reason);
   });
   return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

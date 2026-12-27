@@ -11,3 +11,6 @@ AGENTS.md
 next-env.d.ts
 coverage/
 .DS_Store
+# What "npm run eval" measured on this machine
+evals/results/
+.vitest/

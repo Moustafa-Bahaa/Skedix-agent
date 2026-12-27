@@ -33,6 +33,7 @@
    - و`0010_policy_approvals.sql` قبل الكود بتاعه: من غيره الإرسال من صندوق الوارد هيفضل شغال، بس الموافقات مش هتتسجل.
    - و`0011_jobs.sql` قبل الكود بتاعه: من غيره المزامنة والتقرير هيشتغلوا زي الأول، بس من غير إعادة محاولة سريعة.
    - و`0012_inbox_workspace.sql` قبل الكود بتاعه: من غيره صندوق الوارد بيفتح عادي، بس من غير «غير مقروءة» و«مهمة» وتوزيع المحادثات.
+   - و`0013_observability.sql` قبل الكود بتاعه: من غيره كل حاجة شغالة، بس من غير أرقام سرعة الموديل وتكلفته، ومن غير حدود للطلبات.
 2. **الدخول في Supabase:**
    1. من Authentication ← URL Configuration، خلي Site URL هو رابط الموقع، وضيف `https://<الموقع>/auth/callback` في Redirect URLs.
    2. من Authentication ← Sign In / Providers، فعّل Google وحط بيانات OAuth من Google Cloud.
@@ -118,11 +119,7 @@ cp .env.example .env.local
    `https://<الرابط بتاعك>/api/webhooks/meta`
 8. لو غيّرت أي متغير بعد كده، اعمل **Redeploy** عشان يتطبّق.
 
-**المتغيرات اللي Vercel محتاجها:**
-
-1. لازم تتحط بنفسك (سرية): `GEMINI_API_KEY`, `META_APP_SECRET`, `META_WEBHOOK_VERIFY_TOKEN`, `FB_PAGE_ID`, `FB_PAGE_ACCESS_TOKEN`, `IG_USER_ID`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `DASHBOARD_PASSWORD`, `CRON_SECRET`
-2. ليها قيمة جاهزة في `.env.example`، ومش لازم تتغيّر: `AI_PROVIDER`, `GEMINI_WRITER_MODEL`, `GEMINI_FAST_MODEL`, `META_GRAPH_VERSION`, `IG_USERNAME`, `DASHBOARD_USER`, `BRAND_ID`, `AUTO_REPLY_ENABLED`, `REPORT_CRON`, `REPORT_TIMEZONE`
-3. لما ترجع لـ Claude بس: `ANTHROPIC_API_KEY`, `CLAUDE_WRITER_MODEL`, `CLAUDE_FAST_MODEL`
+**المتغيرات:** القايمة الحالية بالكامل، وإيه السري منها، في `docs/OPERATIONS.md`.
 
 **حدود الخطة المجانية، خد بالك منها:**
 
@@ -190,6 +187,14 @@ TEST_POSTGREST_URL=http://127.0.0.1:3999 npm test
 5. الـ agent بيتجاهل الكومنتات اللي الصفحة نفسها كاتبتها، عشان ميردش على نفسه.
 6. كل الجداول عليها Row Level Security، والسيرفر بس هو اللي بيقرا ويكتب.
 7. كل طلب جاي من Meta بيتأكد من توقيعه قبل أي حاجة.
+
+## التوثيق
+
+1. `docs/ARCHITECTURE.md`: أجزاء المشروع، وقواعدها، ومسار الحدث والمساعد والأدوات، وقاعدة البيانات، وإزاي تضيف أداة.
+2. `docs/OPERATIONS.md`: الرفع، والمتغيرات، والمراقبة، والتصرف لما حاجة تقع.
+3. `docs/SECURITY.md`: مراجعة الأمان.
+4. `docs/EVALUATION.md`: قياس جودة المساعد.
+5. `docs/PRODUCTION_READINESS.md`: التقرير النهائي، والمخاطر الباقية.
 
 ## شكل المشروع
 

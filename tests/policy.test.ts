@@ -62,4 +62,21 @@ describe("violatesBrand", () => {
     expect(violatesBrand("شوف https://x.y", brand)).toMatch(/link/);
     expect(violatesBrand("شكراً يا صاحبي", brand)).toBeNull();
   });
+  it("doesn't take code for a link, and still takes a link for a link", () => {
+    expect(violatesBrand("جرّب تطبع arr.length الأول، وبعدها console.log", brand)).toBeNull();
+    expect(violatesBrand("شوف evil.length/pay", brand)).toMatch(/link/);
+    expect(violatesBrand("شوف evil.shop", brand)).toMatch(/link/);
+  });
+  it("knows a price by the name of its money, but not another price or another money", () => {
+    const fact = "كورس JavaScript\n450 EGP";
+    expect(violatesBrand("الكورس بـ450 جنيه", brand, fact)).toBeNull();
+    expect(violatesBrand("الكورس بـ400 جنيه", brand, fact)).toMatch(/400/);
+    expect(violatesBrand("الكورس بـ450 دولار", brand, fact)).toMatch(/دولار/);
+    expect(violatesBrand("الكورس بـ450 جنيه", brand)).toMatch(/450/);
+  });
+});
+
+it("a complaint the model takes for praise waits for a person", () => {
+  for (const text of ["بصراحة الكورس ضعيف وضيعت فلوسي", "شكرا على النصب يا حرامي", "worst course ever, thanks"]) expect(decide(cls({}), brand, { ...on, text }).action, text).toBe("needs_approval");
+  for (const text of ["عظمة يا هندسة", "الشرح ده حل كل حاجة", "بجد شكرا"]) expect(decide(cls({}), brand, { ...on, text }).action, text).toBe("auto_reply");
 });

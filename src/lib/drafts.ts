@@ -1,10 +1,11 @@
+import { log } from "@/shared/log";
 import type { DraftRow, DraftSource } from "@/shared/types";
 import { cancelApprovalsOf } from "./approval-store";
 import { insertDraftRow, pendingDraft, rejectPendingDrafts, updateDraft } from "./db";
 
 /** Drafts and the approvals asked for them change together. The draft leads: failing to cancel is logged, and approving checks the draft again. */
 
-const cancel = (ids: string[], note: string) => cancelApprovalsOf(ids, note).catch((err) => console.error("[approval] not cancelled:", err));
+const cancel = (ids: string[], note: string) => cancelApprovalsOf(ids, note).catch((err) => log.error("[approval] not cancelled:", err));
 
 /** A newer draft replaces any pending one for the same conversation. */
 export async function insertDraft(d: { conversation_id: string; message_id: string | null; text: string; model: string; confidence: number; sources?: DraftSource[] }): Promise<DraftRow> {

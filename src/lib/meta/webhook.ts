@@ -6,10 +6,9 @@ import { obj, str, type WebhookEntry } from "./adapters/shared";
 
 /** Verifies X-Hub-Signature-256 against the raw request body. */
 export function verifySignature(rawBody: string, header: string | null, appSecret: string): boolean {
-  if (!header || !header.startsWith("sha256=")) return false;
+  const given = header?.match(/^sha256=([0-9a-f]{64})$/i)?.[1];
+  if (!given) return false;
   const expected = createHmac("sha256", appSecret).update(rawBody, "utf8").digest("hex");
-  const given = header.slice("sha256=".length);
-  if (given.length !== expected.length) return false;
   return timingSafeEqual(Buffer.from(given, "hex"), Buffer.from(expected, "hex"));
 }
 

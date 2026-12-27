@@ -4,6 +4,8 @@ import { draftCaptions } from "@/lib/ai/caption";
 import { apiError, requireApi } from "@/lib/auth";
 import { brandOf } from "@/lib/brand";
 import { saveCaptionDraft } from "@/lib/db";
+import { limitRate } from "@/lib/rate-limit";
+import { traced } from "@/lib/route";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -15,15 +17,16 @@ const Body = z.object({
   variants: z.number().int().min(1).max(3).optional(),
 });
 
-export async function POST(req: NextRequest) {
+export const POST = traced("captions", async (req: NextRequest) => {
   try {
     const { ws } = await requireApi();
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    await limitRate("captions", ws.id);
     const { data, model } = await draftCaptions(brandOf(ws), parsed.data);
     const saved = await saveCaptionDraft(ws, parsed.data, data, model);
     return NextResponse.json({ id: saved.id, ...data });
   } catch (err) {
     return apiError(err);
   }
-}
+});

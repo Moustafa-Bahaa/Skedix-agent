@@ -5,6 +5,7 @@ import { countBuckets, countFocus, findConversation, findOwnChannel, listChannel
 import { listMembers } from "@/lib/members";
 import { attachmentsOf, copilotPanel } from "@/modules/copilot/panel";
 import { canReplyPrivately, isStuck, REASON, WAITING, type Bucket } from "@/modules/conversations/rules";
+import { log } from "@/shared/log";
 import type { ConversationRow, Platform } from "@/shared/types";
 import { num } from "../format";
 import AutoRefresh from "./AutoRefresh";
@@ -99,7 +100,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     listConversations(ws.id, { platform, kind, bucket: tab, search: sp.q, focus, userId: user.id }),
     listChannels(ws.id),
     countBuckets(ws.id, { platform, kind }),
-    listMembers(ws.id).catch((err) => (console.error("[inbox] team not read:", err), [])),
+    listMembers(ws.id).catch((err) => (log.error("[inbox] team not read:", err), [])),
   ]);
   const names = new Map(members.map((m) => [m.id, nameOf(m)]));
 

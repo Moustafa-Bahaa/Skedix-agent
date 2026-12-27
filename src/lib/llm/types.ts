@@ -24,7 +24,11 @@ export interface StructuredResult<T> {
   usage: Usage;
 }
 
+/** What a call is for. Goes on record, so that time and cost can be told apart. */
+export type Purpose = "classify" | "draft" | "assist" | "caption" | "plan" | "report";
+
 export interface StructuredArgs<S extends z.ZodType> {
+  purpose: Purpose;
   system: string; // stable text (cached where the provider supports it)
   prompt: string; // per-request text
   schema: S;

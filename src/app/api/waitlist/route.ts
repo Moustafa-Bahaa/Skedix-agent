@@ -1,6 +1,10 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { joinWaitlist } from "@/lib/db";
+import { limitRate, visitor } from "@/lib/rate-limit";
+import { traced } from "@/lib/route";
+import { AppError } from "@/shared/errors";
+import { log } from "@/shared/log";
 
 export const runtime = "nodejs";
 
@@ -13,15 +17,17 @@ const Body = z.object({
 });
 
 /** Public: the waitlist form on the home page. */
-export async function POST(req: NextRequest) {
+export const POST = traced("waitlist", async (req: NextRequest) => {
   const parsed = Body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "اكتب إيميل صحيح" }, { status: 400 });
   const { email, page, business } = parsed.data;
   try {
+    await limitRate("waitlist", visitor(req));
     const added = await joinWaitlist({ email, page: page || null, business: business || null });
     return NextResponse.json({ ok: true, already: !added });
   } catch (err) {
-    console.error("[waitlist]", err);
+    if (err instanceof AppError) return NextResponse.json({ error: err.message }, { status: err.status });
+    log.error("[waitlist]", err);
     return NextResponse.json({ error: "حصلت مشكلة، جرّب تاني بعد شوية" }, { status: 500 });
   }
-}
+});

@@ -74,6 +74,13 @@ app/  (الشاشات والـ API)
 | `lib/db.ts` | كل التعامل مع قاعدة البيانات |
 | `lib/llm/` | واجهة الموديل (`LlmProvider`) وتنفيذها لـ Gemini وClaude |
 | `lib/meta/` | كل حاجة خاصة بـ Graph API |
+| `shared/log.ts` | المكان الوحيد اللي بيكتب في سجل السيرفر: سطر JSON من غير أسرار، ومعاه رقم التتبع |
+| `lib/route.ts` | بيدّي كل طلب رقم تتبع، ويرجّعه في `x-trace-id` |
+| `lib/external.ts` | المكان الوحيد اللي بيكلم خدمة بره: مهلة، وسطر في السجل |
+| `lib/llm-log.ts` | جدول `llm_calls`: وقت كل طلب للموديل وتوكنزه ونتيجته |
+| `lib/rate-limit.ts` | حدود الطلبات اللي بتكلف، وفورم الانتظار المفتوح |
+| `modules/analytics/health.ts` و`cost.ts` | سرعة الموديل وتكلفته، وفشل الأدوات، وحالة الطابور |
+| `evals/` | قياس جودة المساعد. راجع `docs/EVALUATION.md` |
 
 ## قواعد متتكسرش
 
@@ -84,7 +91,9 @@ app/  (الشاشات والـ API)
 5. `shared/` مبيعتمدش على أي حاجة في المشروع، ومفيش اعتماد دائري.
 6. كود المتصفح بياخد من السيرفر الأنواع والقواعد النقية والقيم العامة بس.
 
-7. أي حدث جاي من بره بيدخل من `modules/events/engine.ts` بس، والمحرك نفسه عمره ما بيبعت رد.
+7. أي سطر في السجل بيعدي على `shared/log.ts`، ومفيهوش كلام الناس ولا الردود.
+8. أي route بيطلب الموديل ليه حد في `lib/rate-limit.ts`.
+9. أي حدث جاي من بره بيدخل من `modules/events/engine.ts` بس، والمحرك نفسه عمره ما بيبعت رد.
 
 ## مسار الحدث
 
@@ -269,7 +278,7 @@ select created_at, type, attempts, error_kind, error, history from jobs where st
 |---|---|---|
 | `/overview` | نظرة عامة | `modules/analytics` |
 | `/inbox` | صندوق الوارد، تلات أعمدة | `lib/db`، و`modules/copilot/panel` |
-| `/agent` | مركز المساعد: الاستقلالية، الموافقات، السجل، التعليمات، الأدوات | `modules/approvals/view`، و`lib/agent-log`، و`modules/tools` |
+| `/agent` | مركز المساعد: الاستقلالية، الموافقات، السجل، الأداء، التعليمات، الأدوات | `modules/approvals/view`، و`lib/agent-log`، و`modules/analytics/health`، و`modules/tools` |
 | `/captions`، `/reports` | المحتوى، والتحليلات. زي ما هم، بأسماء جديدة | |
 | `/knowledge` | المعلومات والقواعد والمستندات والملاحظات | `modules/knowledge`، و`modules/memory` |
 | `/accounts` | الحسابات المربوطة | `lib/db` |
@@ -313,6 +322,36 @@ select created_at, type, attempts, error_kind, error, history from jobs where st
 6. كلام الشات الخاص مبيدخلش في رد على كومنت عام.
 7. لو غيّرت `keywords` في `lib/words.ts`، احفظ المعلومات من جديد عشان تتلاقى.
 
+## قاعدة البيانات
+
+كل الجداول مقفولة على المتصفح (RLS من غير أي policy)، والسيرفر بس بيوصلها بمفتاح الخدمة. وأي صف فيه `workspace_id`، ما عدا الجداول العامة.
+
+| الجدول | فيه إيه | ملف | بيتمسح |
+|---|---|---|---|
+| `workspaces`, `workspace_members` | المساحة وإعداداتها، ومين فيها ودوره | 0002 | مع المساحة |
+| `channels` | الحسابات، والتوكن متشفر | 0002 | لما تتفصل |
+| `conversations`, `messages`, `drafts` | صندوق الوارد | 0002، 0012 | مبيتمسحش لوحده |
+| `outbound_actions` | كل رد خرج أو حاول، ومفتاح منع التكرار | 0005 | مبيتمسحش لوحده |
+| `inbound_events` | كل حدث وصل | 0006 | 30 يوم |
+| `agent_executions` | كل تشغيل للمساعد | 0007 | 30 يوم |
+| `tool_executions` | كل استخدام لأداة | 0008 | 30 يوم |
+| `knowledge_items`, `knowledge_documents`, `workspace_memories` | المعرفة والملاحظات | 0009 | بإيد صاحبها، أو تاريخ الملاحظة |
+| `approval_requests` | كل طلب موافقة وقراره | 0010 | مبيتمسحش لوحده |
+| `jobs` | الشغل المؤجل | 0011 | 3 أيام، والفاشل 30 |
+| `llm_calls` | كل طلب للموديل | 0013 | 30 يوم |
+| `rate_limits` | عدّاد الطلبات | 0013 | يومين |
+| `caption_drafts`, `weekly_plans`, `reports`, `action_log`, `waitlist` | الكابشن والخطط والتقارير وسجل الإجراءات وقايمة الانتظار | 0001، 0004 | مبيتمسحش لوحده |
+
+## التتبع
+
+كل طلب أو نداء جدولة بياخد رقم تتبع. الرقم ده في كل سطر سجل تحته، وفي `llm_calls.trace_id`، وفي هيدر `x-trace-id`. وتشغيل المساعد ليه رقمه (`agent_executions.id`)، وبيربط الأدوات والموافقات وطلبات الموديل.
+
+```
+webhook (trace) -> events received -> agent started (execution) -> llm call, tool finished, external call -> approval -> agent finished -> events finished
+```
+
+السجل فيه أرقام وأسماء أدوات وأسباب. مفيهوش كلام الناس، ولا أسماءهم، ولا نص الردود، ولا طلب الموديل أو إجابته. وأي توكن أو إيميل أو رقم تليفون في رسالة خطأ بيتخفي.
+
 ## الأخطاء
 
 - `AppError` وولاده: رسالتهم مكتوبة للمستخدم، وبتظهرله زي ما هي.
@@ -338,13 +377,35 @@ select created_at, type, attempts, error_kind, error, history from jobs where st
 1. اكتبها بـ`defineTool` في `modules/tools/catalog/`: اسم، ووصف، ومدخلات (`z.strictObject`)، ومخرجات، وصلاحيات، وخطورة، والموافقة.
 2. ضيفها في `CATALOG`. مفيش حاجة تتغير في `runtime.ts` ولا `engine.ts`.
 3. لو محتاجة صلاحية جديدة، ضيفها في `Permission` وفي `permissions.ts`.
-4. خلي مخطط يطلبها.
+4. لو الناس بره هتشوف أثرها: `risk: "high"`، و`outgoing` اللي بيرجّع الكلام اللي هيظهر. المحرك بيعرضها على السياسات ويسجلها قبل ما تتنفذ من غير كود منك.
+5. متكتبش `fetch` ولا استعلام جوه الأداة. نادي على `lib/` أو `modules/integrations`.
+6. خلي مخطط يطلبها في `planners.ts`، وضيف اسمها بالعربي في `agent/labels.ts`.
+7. ضيف حالة ليها في `evals/cases.ts`، واختبار في `tests/tools.test.ts`: اتنفذت، واترفضت، وفشلت.
+
+شكل الأداة:
+
+```ts
+defineTool({
+  name: "check_stock",
+  description: "Looks up whether a product is available now.",
+  input: z.strictObject({ product: z.string().max(200) }),
+  output: z.object({ available: z.boolean() }),
+  permissions: ["knowledge:read"],
+  risk: "low",
+  approval: "never",
+  async run({ ws }, { product }) {
+    const available = await isAvailable(ws.id, product);
+    return { output: { available }, detail: available ? "available" : "not available" }; // detail بيتسجل: من غير كلام الناس
+  },
+});
+```
 
 **موديل جديد:**
 
 1. اكتب ملف بينفّذ `LlmProvider` جوه `lib/llm/`.
 2. سجّله في `lib/llm/index.ts`.
-3. ضيف إعداداته في `config/index.ts`.
+3. ضيف إعداداته في `config/index.ts`، وسعره في `modules/analytics/cost.ts`.
+4. شغّل `npm run eval` قبل ما تعتمده.
 
 ## النقل التدريجي
 

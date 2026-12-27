@@ -3,6 +3,7 @@ import { workspaceRules } from "@/modules/knowledge/retrieve";
 import { conversationMemory } from "@/modules/memory/conversation";
 import { belongsTogether, type ToolScope } from "@/modules/tools/scope";
 import { AppError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import type { Facts } from "./state";
 
 /** What the agent can be asked to do. A new kind of task is a new member here, with a planner in planners.ts. */
@@ -27,7 +28,7 @@ export async function buildContext({ type: _, ...task }: AgentTask): Promise<Run
   const [history, rules] = await Promise.all([
     conversationMemory(conv, msg),
     // Without them the run goes on, but nothing it writes goes out by itself.
-    workspaceRules(ws.id).catch((err) => (console.error("[agent] rules not read:", err), null)),
+    workspaceRules(ws.id).catch((err) => (log.error("[agent] rules not read:", err), null)),
   ]);
   return { ...task, brand: brandOf(ws), history, rules };
 }

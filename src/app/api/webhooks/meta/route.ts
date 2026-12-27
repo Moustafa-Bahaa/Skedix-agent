@@ -1,7 +1,10 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { metaConfig } from "@/config";
+import { sameText } from "@/lib/crypto";
 import { readWebhook, verifySignature } from "@/lib/meta/webhook";
+import { traced } from "@/lib/route";
 import { dispatch, receive, reject, type Received } from "@/modules/events/engine";
+import { log } from "@/shared/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -11,7 +14,7 @@ export const maxDuration = 300;
 /** Meta calls this once when you save the webhook URL in the app dashboard. */
 export async function GET(req: NextRequest) {
   const p = req.nextUrl.searchParams;
-  if (p.get("hub.mode") === "subscribe" && p.get("hub.verify_token") === metaConfig().webhookVerifyToken) {
+  if (p.get("hub.mode") === "subscribe" && sameText(p.get("hub.verify_token"), metaConfig().webhookVerifyToken)) {
     return new NextResponse(p.get("hub.challenge") ?? "", { status: 200 });
   }
   return new NextResponse("Forbidden", { status: 403 });
@@ -23,7 +26,7 @@ export async function GET(req: NextRequest) {
  * answer 500, so Meta delivers it again (stored ones are skipped as duplicates). The slow
  * part (classify, draft, maybe auto-reply) runs after the answer, in the same function call.
  */
-export async function POST(req: NextRequest) {
+export const POST = traced("webhook", async (req: NextRequest) => {
   const raw = await req.text();
   if (!verifySignature(raw, req.headers.get("x-hub-signature-256"), metaConfig().appSecret)) {
     return new NextResponse("Bad signature", { status: 401 });
@@ -33,7 +36,7 @@ export async function POST(req: NextRequest) {
   try {
     payload = JSON.parse(raw);
   } catch {
-    console.error("[webhook] signed, but not JSON:", raw.length, "characters");
+    log.error("[webhook] signed, but not JSON", undefined, { characters: raw.length });
     return new NextResponse("Bad JSON", { status: 400 });
   }
 
@@ -41,14 +44,14 @@ export async function POST(req: NextRequest) {
   const ready: { label: string; received: Received }[] = [];
   let lost = 0;
   // Delivering these again would not help, so they never make the answer a 500.
-  for (const bad of invalid) await reject(bad, "webhook").catch((err) => console.error("[webhook] rejected event not logged:", (err as Error).message));
+  for (const bad of invalid) await reject(bad, "webhook").catch((err) => log.error("[webhook] rejected event not logged:", err));
   for (const ev of events) {
     const label = `${ev.platform}-${ev.type === "comment" ? ev.externalId : ev.messageId}`;
     try {
       ready.push({ label, received: await receive(ev, "webhook") });
     } catch (err) {
       lost++;
-      console.error(`[webhook] ${label} not stored:`, (err as Error).message);
+      log.error(`[webhook] ${label} not stored:`, err);
     }
   }
   if (ready.length) {
@@ -57,15 +60,13 @@ export async function POST(req: NextRequest) {
       // A failure marks the conversation "error"; the daily cron tries it again.
       for (const { label, received } of ready) {
         try {
-          console.log(`[webhook] ${label}`, summary(await dispatch(received)));
+          await dispatch(received);
         } catch (err) {
-          console.error(`[webhook] ${label} failed:`, (err as Error).message);
+          log.error(`[webhook] ${label} failed:`, err);
         }
       }
     });
   }
   if (lost) return NextResponse.json({ received: ready.length, failed: lost }, { status: 500 });
   return NextResponse.json({ received: events.length });
-}
-
-const summary = (r: { status?: string; skipped?: string }) => r.status ?? r.skipped ?? "done";
+});

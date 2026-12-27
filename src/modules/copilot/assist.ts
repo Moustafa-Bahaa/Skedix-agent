@@ -9,6 +9,7 @@ import { conversationMemory } from "@/modules/memory/conversation";
 import { customerMemory } from "@/modules/memory/customer";
 import { listNotes } from "@/modules/memory/notes";
 import { AppError, NotFoundError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import type { WorkspaceRow } from "@/shared/types";
 
 export interface AssistResult {
@@ -42,7 +43,7 @@ export async function assist(ws: WorkspaceRow, conversationId: string, actor: st
     { platform: channel.platform, kind: conv.kind, text: msg.text, authorName: msg.author_name ?? conv.contact_name, postText: conv.post_text, history },
     { knowledge, guidelines: rules.guidelines.slice(0, 30), avoid: rules.restricted.map((t) => t.title), notes: notes.map((n) => n.text), earlier: customer.earlier },
   );
-  await logAction(ws, "copilot_used", conv.id, { actor, model: r.model, input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens }).catch((e) => console.error("[audit]", e));
+  await logAction(ws, "copilot_used", conv.id, { actor, model: r.model, input_tokens: r.usage.input_tokens, output_tokens: r.usage.output_tokens }).catch((e) => log.error("[audit]", e));
   const verified = approvedText(brand, conv.classification as Classification | null, knowledge);
   return {
     summary: r.data.summary,

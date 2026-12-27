@@ -29,6 +29,7 @@ const DEFAULTS: Record<string, () => Row> = {
   tool_executions: () => ({
     conversation_id: null, agent_execution_id: null, risk: null, status: "running", error_code: null, error: null, detail: null, ms: null, finished_at: null,
   }),
+  llm_calls: () => ({ agent_execution_id: null, error_kind: null, input_tokens: 0, output_tokens: 0 }),
   knowledge_documents: () => ({ source_ref: null, valid_from: null, valid_until: null, version: 1, created_by: null, updated_by: null, updated_at: now() }),
   knowledge_items: () => ({
     body: "", data: {}, terms: [], source_type: "owner", source_ref: null, document_id: null, position: null, valid_from: null, valid_until: null,
@@ -219,8 +220,17 @@ export class FakePostgrest {
     return out;
   }
 
+  private countHit(a: Row): number {
+    const r = this.t("rate_limits").find((x) => x.key === a.p_key);
+    if (!r) return Number(this.insert("rate_limits", { key: a.p_key, window_start: now(), hits: 1 }).hits);
+    const over = Date.parse(r.window_start as string) < Date.now() - Number(a.p_window_seconds) * 1000;
+    Object.assign(r, over ? { hits: 1, window_start: now() } : { hits: Number(r.hits) + 1 });
+    return Number(r.hits);
+  }
+
   private rpc(name: string, a: Row): unknown {
     if (name === "enqueue_jobs") return this.enqueueJobs(a.p_jobs as Row[]);
+    if (name === "count_hit") return this.countHit(a);
     if (name === "claim_jobs") return this.claimJobs(a);
     if (name === "save_knowledge_document") return this.saveDocument(a);
     if (name !== "record_inbound_message") throw new PgError("PGRST202", `fake: function ${name}`);

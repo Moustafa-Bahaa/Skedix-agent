@@ -2,6 +2,7 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { databaseConfig } from "@/config";
 import { BUCKETS, MAX_INTERRUPTED, REASON, STUCK_MS, WAITING, type Bucket } from "@/modules/conversations/rules";
 import { ConflictError, DatabaseError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import { storable } from "@/shared/text";
 import type {
   ActionRow,
@@ -494,7 +495,7 @@ export async function countFocus(workspaceId: string, userId: string): Promise<R
     const [unread, important, mine] = await Promise.all([count("unread", true), count("priority", 2), count("assigned_to", userId)]);
     return { unread, important, mine };
   } catch (err) {
-    console.error("[inbox] unread and assigned not counted:", err);
+    log.error("[inbox] unread and assigned not counted:", err);
     return null;
   }
 }

@@ -6,7 +6,7 @@ import { createRest } from "./rest.mjs";
 const { pg } = await openDatabase();
 await pg.exec(`
   alter table workspace_members drop constraint workspace_members_user_id_fkey;
-  create function test_reset() returns void language sql as $$ truncate workspaces, waitlist, comments, action_log cascade $$;
+  create function test_reset() returns void language sql as $$ truncate workspaces, waitlist, comments, action_log, rate_limits cascade $$;
 `);
 const rest = createRest(pg);
 createServer(async (req, res) => {

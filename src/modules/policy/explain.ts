@@ -15,6 +15,7 @@ const EXACT: Record<string, string> = {
   "faq without a matching answer": "سؤال متكرر، بس ملوش إجابة مطابقة عندك",
   "faq answer is missing or not filled in": "سؤال متكرر، وإجابته لسه ماتكتبتش",
   "praise with a question in it": "مدح، بس جواه سؤال",
+  "praise with a complaint's words in it": "اتصنفت مدح، بس فيها كلام شكوى",
   "low classification confidence": "المساعد مش متأكد من معنى الرسالة",
   "low reply confidence": "المساعد مش متأكد من الرد",
   "hourly auto-reply limit reached": "وصلنا لأقصى عدد ردود تلقائية في الساعة",

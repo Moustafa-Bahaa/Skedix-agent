@@ -1,3 +1,4 @@
+import { log } from "./log";
 /**
  * How things fail, for the whole app.
  *
@@ -74,6 +75,6 @@ export class DatabaseError extends Error {
 /** What to tell the person about any error. Faults of ours are logged here, under `where`. */
 export function publicError(err: unknown, where: string): { status: number; message: string } {
   if (err instanceof AppError) return { status: err.status, message: err.message };
-  console.error(`[${where}]`, err);
+  log.error(`[${where}]`, err);
   return { status: 500, message: "حصلت مشكلة عندنا، جرّب تاني بعد شوية" };
 }

@@ -1,6 +1,7 @@
 import { logAction } from "@/lib/db";
 import { cancelJobRow, findJob, listJobs, reviveJob } from "@/lib/job-store";
 import { ConflictError, NotFoundError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import { isUuid } from "@/shared/text";
 import type { JobRow, JobStatus, WorkspaceRow } from "@/shared/types";
 
@@ -12,7 +13,7 @@ async function change(ws: WorkspaceRow, id: string, actor: string, kind: string,
   if (!isUuid(id) || !(await findJob(ws.id, id))) throw new NotFoundError();
   const job = await run();
   if (!job) throw new ConflictError(no);
-  await logAction(ws, kind, id, { actor, type: job.type }).catch((e) => console.error("[audit]", e));
+  await logAction(ws, kind, id, { actor, type: job.type }).catch((e) => log.error("[audit]", e));
   return job;
 }
 

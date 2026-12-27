@@ -10,6 +10,7 @@ import type {
   ConversationRow,
   ConversationStatus,
   DraftRow,
+  DraftSource,
   MessageRow,
   Platform,
   ReportRow,
@@ -38,7 +39,7 @@ export function check<T>(res: { data: T; error: DbError | null }): T {
   return res.data;
 }
 
-function checkCount(res: { count: number | null; error: DbError | null }): number {
+export function checkCount(res: { count: number | null; error: DbError | null }): number {
   if (res.error) throw new DatabaseError(res.error.message, res.error.code);
   return res.count ?? 0;
 }
@@ -219,7 +220,7 @@ export async function findConversation(workspaceId: string, id: string): Promise
 }
 
 /** One person's conversations on one of the workspace's channels, newest first. */
-export async function listContactConversations(workspaceId: string, channelId: string, contactId: string, limit = 50): Promise<ConversationRow[]> {
+export async function listContactConversations(workspaceId: string, channelId: string, contactId: string, kinds: ConversationRow["kind"][], limit = 50): Promise<ConversationRow[]> {
   return check(
     await db()
       .from("conversations")
@@ -227,6 +228,7 @@ export async function listContactConversations(workspaceId: string, channelId: s
       .eq("workspace_id", workspaceId)
       .eq("channel_id", channelId)
       .eq("contact_id", contactId)
+      .in("kind", kinds)
       .order("created_at", { ascending: false })
       .limit(limit),
   ) as ConversationRow[];
@@ -585,6 +587,14 @@ export async function recentMessages(conversationId: string, limit: number): Pro
   return rows.reverse();
 }
 
+/** The latest messages of a few conversations together, oldest first. */
+export async function messagesOf(conversationIds: string[], limit: number): Promise<MessageRow[]> {
+  const rows = check(
+    await db().from("messages").select("*").in("conversation_id", conversationIds).order("created_at", { ascending: false }).limit(limit),
+  ) as MessageRow[];
+  return rows.reverse();
+}
+
 export async function lastInboundMessage(conversationId: string): Promise<MessageRow | null> {
   return check(
     await db()
@@ -606,6 +616,8 @@ export async function insertDraft(d: {
   text: string;
   model: string;
   confidence: number;
+  /** Left out when there are none. */
+  sources?: DraftSource[];
 }): Promise<DraftRow> {
   // A newer draft replaces any pending one for the same conversation.
   check(

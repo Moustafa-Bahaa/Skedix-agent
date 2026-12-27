@@ -2,7 +2,7 @@ import type { z } from "zod";
 import { ToolRegistry } from "../registry";
 import type { ToolResult } from "../tool";
 import { escalate, markHandled, notifyOwner, requestApproval } from "./inbox";
-import { generateReplyDraft, getConversation, getCustomer, readPost, searchBrandKnowledge } from "./reading";
+import { generateReplyDraft, getConversation, getCustomer, readPost, recallMemory, searchBrandKnowledge } from "./reading";
 import { replyToFacebookComment, replyToInstagramComment, replyToPrivateMessage } from "./replies";
 
 /** Every tool there is. A new one is written next to these and added here; nothing else changes. */
@@ -10,6 +10,7 @@ const CATALOG = [
   getConversation,
   getCustomer,
   searchBrandKnowledge,
+  recallMemory,
   readPost,
   generateReplyDraft,
   replyToFacebookComment,

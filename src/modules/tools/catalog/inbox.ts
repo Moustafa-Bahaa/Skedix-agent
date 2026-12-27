@@ -4,6 +4,7 @@ import { sendTelegram, telegramReady } from "@/lib/telegram";
 import { CATEGORY_LABEL, isReservedReason } from "@/modules/conversations/rules";
 import { NotFoundError } from "@/shared/errors";
 import { defineTool } from "../tool";
+import { SourceSchema } from "./reading";
 
 /** Tools that move a conversation in our own inbox, or tell the owner. Nothing changes on the platform. */
 
@@ -15,7 +16,7 @@ export const requestApproval = defineTool({
   description: "Leaves a reply in the inbox for the owner to approve, edit or drop.",
   input: z.union([
     z.strictObject({ draftId: z.string().min(1), reason: Reason }),
-    z.strictObject({ text: z.string().max(20_000), model: z.string(), confidence: z.number(), reason: Reason }),
+    z.strictObject({ text: z.string().max(20_000), model: z.string(), confidence: z.number(), sources: z.array(SourceSchema).max(100).optional(), reason: Reason }),
   ]),
   output: z.object({ draftId: z.string() }),
   permissions: ["reply:draft", "conversation:write"],
@@ -27,8 +28,8 @@ export const requestApproval = defineTool({
       if ((await pendingDraft(conv.id))?.id !== input.draftId) throw new NotFoundError();
       draftId = input.draftId;
     } else {
-      const { text, model, confidence } = input;
-      draftId = (await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model, confidence })).id;
+      const { text, model, confidence, sources } = input;
+      draftId = (await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model, confidence, ...(sources?.length ? { sources } : {}) })).id;
     }
     await updateConversation(conv.id, { status: "pending_approval", decision_reason: input.reason });
     return { output: { draftId }, detail: "draft waiting" };

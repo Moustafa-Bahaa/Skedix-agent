@@ -46,6 +46,12 @@ app/  (الشاشات والـ API)
 | `modules/tools/catalog/` | الأدوات نفسها |
 | `modules/tools/reply-policy.ts` | البوابة قبل أي رد تلقائي |
 | `lib/tool-log.ts` | جدول `tool_executions` |
+| `modules/knowledge/item.ts` | أنواع المعلومات، والتحقق منها، وإمتى تعتبر قديمة |
+| `modules/knowledge/manage.ts` | إضافة وتعديل وحذف المعلومات والمستندات، للناس بس |
+| `modules/knowledge/retrieve.ts` | البحث في المعلومات وقواعد مساحة العمل |
+| `modules/memory/` | ذاكرة المحادثة، وذاكرة العميل، والملاحظات الطويلة المدى |
+| `lib/words.ts` | مقارنة الكلام العربي والإنجليزي، في مكان واحد |
+| `lib/knowledge-store.ts` و`lib/memory-store.ts` | جداول المعرفة والملاحظات |
 | `lib/agent-log.ts` | جدول `agent_executions` |
 | `modules/integrations/` | واجهة المنصات (`SocialPlatform`) واختيار المنصة المناسبة لكل حساب |
 | `lib/agent.ts` | القواعد الثابتة قبل المساعد (سبام، ردود سريعة)، والطابور، وإعادة المحاولة |
@@ -154,9 +160,9 @@ from agent_executions order by created_at desc limit 20;
 | `medium` | بتغيّر صندوق الوارد أو بتنبه صاحب الصفحة | قبل وبعد |
 | `high` | الناس بره بتشوفها | قبل وبعد، ولو التسجيل فشل مبتتنفذش |
 
-الأدوات: `get_conversation`, `get_customer`, `search_brand_knowledge`, `read_post`, `generate_reply_draft`, `reply_to_facebook_comment`, `reply_to_instagram_comment`, `reply_to_private_message`, `request_approval`, `send_telegram_notification`, `mark_conversation_handled`, `escalate_conversation`.
+الأدوات: `get_conversation`, `get_customer`, `search_brand_knowledge`, `recall_memory`, `read_post`, `generate_reply_draft`, `reply_to_facebook_comment`, `reply_to_instagram_comment`, `reply_to_private_message`, `request_approval`, `send_telegram_notification`, `mark_conversation_handled`, `escalate_conversation`.
 
-أول تلاتة مسجلين ومتجربين، بس مخطط الرد الحالي مش محتاجهم.
+`get_conversation` مسجلة ومتجربة، بس مخطط الرد الحالي مش محتاجها لأن المحادثة بتيجي مع السياق.
 
 عشان تشوف اللي اترفض أو فشل آخر يوم:
 
@@ -168,6 +174,37 @@ order by created_at desc;
 ```
 
 الصفوف بتتمسح بعد 30 يوم، ومفيهاش كلام الناس ولا نص الردود. نص أي رد اتبعت موجود في `outbound_actions`.
+
+## المعرفة والذاكرة
+
+دول حاجتين منفصلتين، ومفيش كود في واحدة بيستخدم التانية:
+
+- **المعرفة** حقايق وقواعد كتبها أو وافق عليها شخص. المساعد ينفع يقولها للناس.
+- **الذاكرة** سياق بس. المساعد بيسترشد بيها ومينفعش يقدمها كحقيقة.
+
+| المعلومة | مكانها |
+|---|---|
+| وصف البراند، والأسلوب، والأسئلة المتكررة | الإعدادات (`workspaces.brand`)، زي الأول |
+| منتج، سعر، سياسة، سؤال شائع | `knowledge_items` |
+| إرشادات الرد، والمواضيع الممنوعة | `knowledge_items`، وبتتطبق على كل رد |
+| مستند طويل | `knowledge_documents`، وأجزاؤه في `knowledge_items` |
+
+| الذاكرة | منين |
+|---|---|
+| المحادثة | آخر رسايل في نفس الشات أو نفس الكومنت |
+| العميل | محادثاته التانية على نفس الحساب. مبتتنسخش، فلو اتمسحت المحادثة اتمسحت معاها |
+| التنفيذ | `Facts` جوه التشغيل الواحد، وبتنتهي معاه |
+| طويلة المدى | `workspace_memories`: ملاحظات كتبها شخص، وممكن يبقى ليها تاريخ انتهاء |
+
+القواعد:
+
+1. مفيش أداة ولا موديل يقدر يكتب في المعرفة أو الملاحظات. الكتابة من الـ API لصاحب المساحة أو الأدمن بس.
+2. البحث بالكلمات المشتركة (`terms` بفهرس GIN)، مش بالمتجهات. لو عدد المعلومات كبر وبقى فيه أسئلة مش بتلاقي إجابتها، غيّر `searchKnowledge` بس.
+3. المعلومة اللي تاريخها عدّى مبتستخدمش. والسعر اللي محدش أكده من 90 يوم كمان. حفظ المعلومة تاني بيأكدها.
+4. كل مسودة بتسجل في `drafts.sources` اتكتبت من إيه: الرقم والعنوان والإصدار.
+5. الموضوع الممنوع بيتفحص بالكلمات في كودنا، قبل المسودة وبعدها وعند بوابة الإرسال. لو القواعد متقرتش، مفيش رد تلقائي.
+6. كلام الشات الخاص مبيدخلش في رد على كومنت عام.
+7. لو غيّرت `keywords` في `lib/words.ts`، احفظ المعلومات من جديد عشان تتلاقى.
 
 ## الأخطاء
 

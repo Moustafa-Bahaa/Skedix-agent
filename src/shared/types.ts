@@ -110,10 +110,74 @@ export interface DraftRow {
   model: string | null;
   confidence: number | null;
   status: "pending" | "sent" | "rejected" | "failed";
+  /** What it was written from. Null for fixed texts and older drafts. */
+  sources?: DraftSource[] | null;
   sent_external_id: string | null;
   error: string | null;
   created_at: string;
   decided_at: string | null;
+}
+
+/** One thing a draft was written from: enough to find it again, never its text. */
+export interface DraftSource {
+  type: "knowledge" | "guideline" | "memory";
+  id: string;
+  /** faq, product, pricing, document... */
+  kind: string;
+  title: string;
+  version: number | null;
+}
+
+// ---------- Knowledge and memory ----------
+
+/** Something the workspace knows, written by a person (see modules/knowledge). */
+export interface KnowledgeRow {
+  id: string;
+  workspace_id: string;
+  kind: "product" | "pricing" | "policy" | "question" | "guideline" | "restricted_topic" | "document";
+  title: string;
+  body: string;
+  data: Record<string, unknown>;
+  terms: string[];
+  source_type: "owner" | "import" | "document";
+  source_ref: string | null;
+  /** Set on the parts of a document. */
+  document_id: string | null;
+  position: number | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  confirmed_at: string;
+  version: number;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentRow {
+  id: string;
+  workspace_id: string;
+  title: string;
+  content: string;
+  source_ref: string | null;
+  valid_from: string | null;
+  valid_until: string | null;
+  version: number;
+  created_by: string | null;
+  updated_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A long-term note about the business (see modules/memory/notes.ts). */
+export interface MemoryRow {
+  id: string;
+  workspace_id: string;
+  text: string;
+  conversation_id: string | null;
+  created_by: string;
+  expires_at: string | null;
+  created_at: string;
 }
 
 // ---------- Replies on their way out (see lib/outbound.ts) ----------

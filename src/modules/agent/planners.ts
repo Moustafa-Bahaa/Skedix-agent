@@ -1,6 +1,7 @@
 import { approvedReplies, decide, verifiedAnswer, violatesBrand } from "@/lib/policy";
 import { publicName } from "@/lib/links";
 import { pick, REASON } from "@/modules/conversations/rules";
+import { restrictedTopic } from "@/modules/knowledge/item";
 import type { InputOf, ToolName } from "@/modules/tools/catalog";
 import type { Platform } from "@/shared/types";
 import type { AgentTask, RunContext } from "./context";
@@ -20,7 +21,7 @@ const done = (ending: Extract<Step, { do: "finish" }>["ending"], outcome: string
 const COMMENT_REPLY = { facebook: "reply_to_facebook_comment", instagram: "reply_to_instagram_comment" } as const satisfies Record<Platform, ToolName>;
 
 const answerMessage: Planner = (ctx, { classification: cls, results }) => {
-  const { brand, msg, conv } = ctx;
+  const { brand, msg, conv, rules } = ctx;
   if (conv.kind === "comment" && conv.post_id && !conv.post_text && !results.read_post) return use("read_post", {}, "a comment is read with its post");
   if (!cls) return { do: "think", what: "classify", why: "what is this message?" };
 
@@ -31,6 +32,8 @@ const answerMessage: Planner = (ctx, { classification: cls, results }) => {
     autoRepliesLastHour: 0,
     text: msg.text,
     aiMayCloseSpam: brand.spam.useAi,
+    restrictedTopic: rules && restrictedTopic(rules, msg.text),
+    rulesUnread: !rules,
   });
   if (results.mark_conversation_handled?.ok) return done("completed", "ignore", plan.reason);
   if (plan.action === "ignore") return use("mark_conversation_handled", { as: "ignored", reason: plan.reason }, plan.reason);
@@ -74,10 +77,19 @@ const answerMessage: Planner = (ctx, { classification: cls, results }) => {
     }
   }
 
+  // A draft can do without any of these, so none of them may stop it.
+  const question = msg.text.trim().slice(0, 500).trim();
+  if (question && !results.search_brand_knowledge) return use("search_brand_knowledge", { query: question }, "what does the owner say about this?", { optional: true });
+  if (conv.contact_id && !results.get_customer) return use("get_customer", {}, "have we talked before?", { optional: true });
+  if (!results.recall_memory) return use("recall_memory", {}, "is there anything to keep in mind?", { optional: true });
+
   const draft = results.generate_reply_draft;
   if (!draft?.ok) return use("generate_reply_draft", {}, reason);
-  const verified = cls.category === "faq" ? (verifiedAnswer(brand, cls.faqId) ?? "") : "";
-  const doubt = violatesBrand(draft.output.text, brand, verified);
+  // Only what a person approved counts as known: never an earlier reply, and never a note.
+  const facts = results.search_brand_knowledge?.ok ? results.search_brand_knowledge.output.matches.map((m) => `${m.title}\n${m.text}`) : [];
+  const verified = [cls.category === "faq" ? (verifiedAnswer(brand, cls.faqId) ?? "") : "", ...facts].join("\n");
+  const topic = rules && restrictedTopic(rules, draft.output.text);
+  const doubt = topic ? `touches a restricted topic (${topic})` : violatesBrand(draft.output.text, brand, verified);
   return use("request_approval", { ...draft.output, reason: doubt ? `held: ${doubt}` : reason }, reason);
 };
 

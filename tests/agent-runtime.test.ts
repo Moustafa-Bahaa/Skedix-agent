@@ -57,7 +57,7 @@ describe("the lifecycle, start to end", () => {
     expect(await run()).toMatchObject({ status: "pending_approval" });
     const e = await last();
     expect([e.status, e.model_calls]).toEqual(["awaiting_approval", 2]);
-    expect(names(e)).toEqual(["read_post:ok", "classify:ok", "generate_reply_draft:ok", "request_approval:ok"]);
+    expect(names(e)).toEqual(["read_post:ok", "classify:ok", "search_brand_knowledge:ok", "get_customer:ok", "recall_memory:ok", "generate_reply_draft:ok", "request_approval:ok"]);
     expect(world.sent).toHaveLength(0);
     expect((await world.rows("drafts")).map((d) => d.status)).toEqual(["pending"]);
   });

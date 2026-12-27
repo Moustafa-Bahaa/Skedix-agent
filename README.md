@@ -29,6 +29,7 @@
    - و`0006_inbound_events.sql` كمان **قبل** الكود بتاعه: من غيره الكومنتات والرسايل الجديدة مش هتدخل لحد ما يتشغّل.
    - و`0007_agent_executions.sql` قبل الكود بتاعه: من غيره المساعد هيكتب مسودات بس، ومش هيرد لوحده.
    - و`0008_tool_executions.sql` قبل الكود بتاعه، لنفس السبب.
+   - و`0009_knowledge_memory.sql` قبل الكود بتاعه: من غيره المساعد هيعرف اللي في الإعدادات بس، ومش هيرد لوحده.
 2. **الدخول في Supabase:**
    1. من Authentication ← URL Configuration، خلي Site URL هو رابط الموقع، وضيف `https://<الموقع>/auth/callback` في Redirect URLs.
    2. من Authentication ← Sign In / Providers، فعّل Google وحط بيانات OAuth من Google Cloud.

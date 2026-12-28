@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { draftReply } from "@/lib/ai/comments";
-import { listEditedReplies, recentMessages, updateConversation } from "@/lib/db";
+import { recentMessages, updateConversation } from "@/lib/db";
 import { platformOf } from "@/modules/integrations";
 import { searchKnowledge } from "@/modules/knowledge/retrieve";
 import { customerMemory } from "@/modules/memory/customer";
@@ -125,10 +125,11 @@ export const generateReplyDraft = defineTool({
   usesModel: true,
   async run(scope, _input, signal) {
     if (!scope.classification) throw new AppError(409, "a draft needs a classification first");
-    const examples = (await listEditedReplies(scope.ws.id)).map((r) => ({ draft: r.text, final: r.final_text }));
+    // Historical edits remain in the inbox, not in another conversation's model context.
+    // Use explicit brand instructions and approved knowledge until curated style examples exist.
     const guidelines = scope.rules?.guidelines.slice(0, 30) ?? [];
     const r = await draftReply(scope.brand, modelInput(scope), scope.classification, {
-      examples,
+      examples: [],
       knowledge: scope.recalled.knowledge,
       guidelines,
       avoid: scope.rules?.restricted.map((t) => t.title) ?? [],
@@ -142,7 +143,7 @@ export const generateReplyDraft = defineTool({
     ];
     return {
       output: { text: r.data.reply, model: r.model, confidence: r.data.confidence, sources },
-      detail: `${r.data.reply.length} characters, ${examples.length} examples, ${sources.length} sources`,
+      detail: `${r.data.reply.length} characters, 0 examples, ${sources.length} sources`,
       model: r.model,
       usage: r.usage,
     };

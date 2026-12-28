@@ -37,7 +37,9 @@ const SECRETS: [RegExp, string][] = [
   [/\b(access_token|appsecret_proof|client_secret|fb_exchange_token|refresh_token|api[_-]?key|apikey|password|secret_token|token|code|key)(=|["']\s*[:=]\s*["'])[^\s"'&,;)}]+/gi, "$1$2[hidden]"],
   [/\bBearer\s+[\w.~+/=-]+/gi, "Bearer [hidden]"],
   [/\bbot\d{6,}:[\w-]+/g, "bot[hidden]"],
-  [/\b(?:EAA|IGAA)[A-Za-z0-9]{12,}/g, "[hidden]"], // Meta
+  [/\b(?:EAA|IGAA|IGQ)[\w-]{12,}/g, "[hidden]"], // Meta
+  [/(\baccess token:?\s+["']?)(?=[\w|.-]*\d)[\w|.-]{16,}/gi, "$1[hidden]"], // "Malformed access token ..."
+  [/\b[0-9a-f]{32,}\b/gi, "[hidden]"], // an app secret, or a proof made with it
   [/\bAIza[\w-]{20,}/g, "[hidden]"], // Google
   [/\b(?:sk|sb_secret|sb_publishable|ghp|gho)[-_][\w-]{12,}/g, "[hidden]"],
   [/\beyJ[\w-]{8,}\.[\w-]+\.[\w-]*/g, "[hidden]"], // JWT
@@ -47,6 +49,9 @@ const SECRETS: [RegExp, string][] = [
 ];
 
 export const redact = (t: string, max = 500) => SECRETS.reduce((s, [re, to]) => s.replace(re, to), t.slice(0, max * 2)).slice(0, max);
+
+/** What an error may say anywhere it is kept: a row, a job, an answer. Whoever wrote the message may have put a token in it. */
+export const reason = (err: unknown, max = 500) => redact(err instanceof Error ? err.message : String(err), max);
 
 /** What an error may say in the log: its message, its kind, and where in our code it came from. */
 function describe(err: unknown) {

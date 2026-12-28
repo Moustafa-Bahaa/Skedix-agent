@@ -24,11 +24,16 @@ import type {
 let sb: SupabaseClient | null = null;
 
 /** Server-only client with the service role. Never import this into a client component. */
+/** The database itself stops a statement long before this. */
+export const DB_TIMEOUT_MS = 30_000;
+
 export function db(): SupabaseClient {
   if (!sb) {
     const c = databaseConfig();
     sb = createClient(c.url, c.serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
+      // Without a limit, one answer that never comes holds its route for as long as the host allows.
+      global: { fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(DB_TIMEOUT_MS) }) },
     });
   }
   return sb;

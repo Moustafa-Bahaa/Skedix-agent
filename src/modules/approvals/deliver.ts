@@ -4,7 +4,7 @@ import { draftKey, sendOnce, textKey, type SendOutcome } from "@/lib/outbound";
 import { REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { AppError, isGone, PageNotLiveError } from "@/shared/errors";
-import { log } from "@/shared/log";
+import { log, reason } from "@/shared/log";
 import type { ApprovalRow, ChannelRow, ConversationRow, DraftRow, MessageRow, WorkspaceRow } from "@/shared/types";
 import { maySend, type Person } from "./authority";
 
@@ -45,11 +45,11 @@ export async function sendDecidedReply({ ws, channel, conv, target }: To, text: 
     });
   } catch (err) {
     if (conv.kind === "comment" && isGone(err)) {
-      if (draft) await updateDraft(draft.id, { status: "rejected", error: String(err), decided_at: new Date().toISOString() });
+      if (draft) await updateDraft(draft.id, { status: "rejected", error: reason(err), decided_at: new Date().toISOString() });
       await updateConversation(conv.id, { status: "ignored", error: null, decision_reason: REASON.deletedOnPlatform });
       return { status: "gone" };
     }
-    if (draft) await updateDraft(draft.id, { final_text: text, error: String(err) }).catch((e) => log.error("[draft] failed attempt not noted:", e));
+    if (draft) await updateDraft(draft.id, { final_text: text, error: reason(err) }).catch((e) => log.error("[draft] failed attempt not noted:", e));
     throw err;
   }
 }

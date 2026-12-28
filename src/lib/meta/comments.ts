@@ -113,11 +113,12 @@ export const REPLY_READS = 6;
 /**
  * The account's own replies in already-known comment threads, keyed by the thread's
  * top comment id. Used to close threads answered outside Skedix after they arrived
- * (by hand in the Meta apps, or by a Business Suite automation).
+ * (by hand in the Meta apps, or by a Business Suite automation), and right before a reply is sent.
  *
- * A comment that can't be read costs only its own answer. When a whole request fails it is
- * asked again in halves, but never past REPLY_READS requests, and not at all when Meta says
- * "too many calls" or refuses the token. What was not read is in `unread`, and `failure` says why.
+ * "Nobody answered" is only said of a thread that was read to its last page. A comment that can't
+ * be read costs only its own answer. When a whole request fails it is asked again in halves, but
+ * never past REPLY_READS requests, and not at all when Meta says "too many calls" or refuses the
+ * token. What was not read, or not to its end, is in `unread`, and `failure` says why if Meta did.
  */
 export async function fetchPageReplies(ch: ChannelRow, threadIds: string[]): Promise<OwnReplies> {
   const replies = new Map<string, PageReply[]>();
@@ -125,47 +126,54 @@ export async function fetchPageReplies(ch: ChannelRow, threadIds: string[]): Pro
   const unread = new Set(threadIds);
   let failure: PlatformError | undefined;
   const token = channelToken(ch);
-  const fields =
-    ch.platform === "instagram"
-      ? "replies{id,text,timestamp,username,from{id,username}}"
-      : "comments.limit(50){id,message,created_time,from{id}}";
+  const ig = ch.platform === "instagram";
+  const edge = ig ? "replies" : "comments";
+  const fields = ig ? "id,text,timestamp,username,from{id,username}" : "id,message,created_time,from{id}";
 
-  type Thread = { replies?: { data?: IgComment[] }; comments?: { data?: FbComment[] } };
-  const read = (id: string, c: Thread) => {
-    const own =
-      ch.platform === "instagram"
-        ? (c.replies?.data ?? []).filter((r) => isOwnIg(ch, r) && r.text).map((r) => asReply(r, r.timestamp))
-        : (c.comments?.data ?? []).filter((r) => r.from?.id === ch.external_id && r.message).map((r) => asReply(r, r.created_time));
-    if (own.length) replies.set(id, own);
-    unread.delete(id);
+  /** A thread from its start, or from where its last page ended. */
+  type Read = { id: string; after?: string };
+  type Replies = Page<IgComment & FbComment>;
+  const ask = (r: Read): { path: string; params: Record<string, string> } => (r.after ? { path: `${r.id}/${edge}`, params: { fields, limit: "50", after: r.after } } : { path: r.id, params: { fields: `${edge}.limit(50){${fields}}` } });
+  const next: Read[] = [];
+  const read = (r: Read, body: Replies & { replies?: Replies; comments?: Replies }) => {
+    const page = r.after ? body : body[edge]; // no edge at all: no replies
+    const own = (page?.data ?? [])
+      .filter((x) => (ig ? isOwnIg(ch, x) && x.text : x.from?.id === ch.external_id && x.message))
+      .map((x) => asReply(x, ig ? x.timestamp : x.created_time));
+    if (own.length) replies.set(r.id, [...(replies.get(r.id) ?? []), ...own]);
+    const after = page?.paging?.next ? page.paging.cursors?.after : undefined;
+    if (after && after !== r.after) next.push({ id: r.id, after });
+    else if (!page?.paging?.next) unread.delete(r.id);
   };
 
-  const queue: string[][] = [];
-  for (let i = 0; i < threadIds.length; i += BATCH_SIZE) queue.push(threadIds.slice(i, i + BATCH_SIZE));
-  const skipped: string[] = [];
+  const queue: Read[][] = [];
+  const queueUp = (reads: Read[]) => { for (let i = 0; i < reads.length; i += BATCH_SIZE) queue.push(reads.slice(i, i + BATCH_SIZE)); };
+  queueUp(threadIds.map((id) => ({ id })));
+  const skipped: Read[] = [];
   let askedAgain = false;
   for (let left = REPLY_READS; left > 0; left--) {
-    if (!queue.length && skipped.length && !askedAgain) {
+    if (!queue.length) queueUp(next.splice(0));
+    if (!queue.length && !askedAgain) {
       askedAgain = true; // Meta ran out of time for these: once more, by themselves
-      queue.push(...[skipped.slice(0, BATCH_SIZE), skipped.slice(BATCH_SIZE)].filter((x) => x.length));
+      queueUp(skipped.splice(0));
     }
     const part = queue.shift();
     if (!part) break;
     try {
-      const answers = part.length > 1 ? await graphMany<Thread>(part.map((id) => ({ id, fields })), token) : [await graph<Thread>(part[0], token, { params: { fields } })];
+      const answers = part.length > 1 ? await graphMany<Replies>(part.map(ask), token) : [await graph<Replies>(ask(part[0]).path, token, { params: ask(part[0]).params })];
       let limited = false;
       answers.forEach((c, i) => {
         if (c === null) skipped.push(part[i]);
         else if (!(c instanceof PlatformError)) read(part[i], c);
-        else if (c.gone) gone.push(part[i]), unread.delete(part[i]);
+        else if (c.gone) gone.push(part[i].id), unread.delete(part[i].id);
         else (failure ??= c), (limited ||= c.rateLimited);
       });
       if (limited) break;
     } catch (err) {
       const why = err instanceof PlatformError ? err : new PlatformError(String(err));
       if (why.gone && part.length === 1) {
-        gone.push(part[0]);
-        unread.delete(part[0]);
+        gone.push(part[0].id);
+        unread.delete(part[0].id);
         continue;
       }
       failure = why;
@@ -174,7 +182,7 @@ export async function fetchPageReplies(ch: ChannelRow, threadIds: string[]): Pro
       if (part.length > 1) queue.push(part.slice(0, half), part.slice(half));
     }
   }
-  if (unread.size) log.warn("[meta] replies not read", { threads: threadIds.length, unread: unread.size, why: failure ? `${failure.name}: ${failure.message.slice(0, 200)}` : "no answer" });
+  if (unread.size) log.warn("[meta] replies not read", { threads: threadIds.length, unread: unread.size, why: failure ? `${failure.name}: ${failure.message}` : "more pages, or no answer" });
   return { replies, gone, unread: [...unread], failure };
 }
 

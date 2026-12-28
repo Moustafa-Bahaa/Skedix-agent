@@ -165,7 +165,8 @@ describe("dependency boundaries", () => {
   });
 
   it("requests to other services have a time limit and a line in the log", () => {
-    expect(files.filter((f) => /\bfetch\(/.test(text.get(f)!) && !inside(f, "app"))).toEqual(["lib/external.ts", "ui/request.ts"]); // ui/request.ts: the browser, to our own API
+    expect(files.filter((f) => /\bfetch\(/.test(text.get(f)!) && !inside(f, "app"))).toEqual(["lib/db.ts", "lib/external.ts", "ui/request.ts"]); // ui/request.ts: the browser, to our own API
+    expect(text.get("lib/db.ts")).toContain("AbortSignal.timeout(DB_TIMEOUT_MS)");
   });
 
   it("whoever costs money is counted: every route that asks the model has a limit", () => {

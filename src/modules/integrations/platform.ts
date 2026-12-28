@@ -5,7 +5,7 @@ export interface OwnReplies {
   replies: Map<string, PageReply[]>;
   /** Threads that were deleted. */
   gone: string[];
-  /** Threads nothing can be said about this time: "no reply" here is not "nobody answered". */
+  /** Threads that were not read to their last page this time: "no reply" here is not "nobody answered". */
   unread: string[];
   /** Why, when the platform said so. */
   failure?: PlatformError;

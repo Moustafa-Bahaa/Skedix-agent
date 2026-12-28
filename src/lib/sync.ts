@@ -3,7 +3,7 @@ import { enqueue, handleEvent, receive, resumeEvents, seenComments } from "@/mod
 import { classifyFailure, type Failure } from "@/modules/events/failures";
 import { platformOf } from "@/modules/integrations";
 import { PlatformError } from "@/shared/errors";
-import { log } from "@/shared/log";
+import { log, reason } from "@/shared/log";
 import type { ChannelRow, IncomingComment, SyncGap, WorkspaceRow } from "@/shared/types";
 import { processBacklog, releaseWaiting } from "./agent";
 import { listAllWorkspaces, logAction, listChannels, listOpenComments, saveSync, updateChannel, updateConversation } from "./db";
@@ -233,7 +233,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
   let lostAccess: string | null = null;
   const read = await readComments(ws, ch, deadline).catch((err) => {
     if (err instanceof PlatformError && err.permission) lostAccess = err.message.slice(0, 500);
-    error = err instanceof Error ? err.message : String(err);
+    error = reason(err);
     failure = classifyFailure(err);
     log.error(`[sync] ${ws.slug}/${label} failed:`, error);
     return { found: 0, handled: 0 };

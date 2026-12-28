@@ -3,7 +3,7 @@ import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { tellOwner } from "@/modules/notifications/owner";
 import { AppError, certainlyNotSent, ConflictError, PageNotLiveError, PlatformError } from "@/shared/errors";
-import { log } from "@/shared/log";
+import { log, reason } from "@/shared/log";
 import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
 import { markDraftExecuted, markDraftNotPosted } from "./approval-store";
 import {
@@ -82,26 +82,27 @@ async function deliver(channel: ChannelRow, conv: ConversationRow, targetId: str
   return platformOf(channel).replyToComment(channel, targetId, text);
 }
 
-/** An automatic reply to a comment that was read this recently needs no second look: its replies were read with it. */
-const JUST_READ_MS = 5 * 60_000;
-
 /**
  * Replies the account wrote under this comment outside Skedix, that Skedix doesn't know of yet. The sync
- * looks at waiting threads only every half hour, so this is asked right before a reply leaves. When Meta
- * can't say, an automatic reply doesn't leave; a person's waits only if asking again may help.
+ * looks at waiting threads only every half hour, and a webhook brings a comment without its replies, so
+ * this is asked right before every reply to a comment leaves, however new the comment is. When Meta can't
+ * say, an automatic reply doesn't leave. A person's does only if Meta refused the question itself: asking
+ * again won't help then, and a person has seen the thread.
  */
 async function answeredElsewhere({ ws, channel, conv, target, kind }: SendRequest): Promise<PageReply[]> {
   if (conv.kind !== "comment") return [];
   const at = Date.parse(target?.created_at ?? conv.last_inbound_at ?? conv.created_at);
-  if (kind !== "owner_reply" && Date.now() - at < JUST_READ_MS) return [];
   const { replies, unread, failure } = await platformOf(channel).ownReplies(channel, [conv.thread_key]);
-  if (unread.length && (kind !== "owner_reply" || !failure?.refused)) throw new PlatformError(`could not check for an earlier reply: ${failure?.message ?? "no answer"}`, { rateLimited: failure?.rateLimited, permission: failure?.permission });
   // Meta's times are in whole seconds.
   const later = [...replies.values()].flat().filter((r) => Date.parse(r.createdAt) >= Math.floor(at / 1000) * 1000);
-  if (!later.length) return [];
   const ids = later.map((r) => r.id);
-  const [stored, ours] = await Promise.all([knownMessageIds(ws.id, ids), usedExternalIds(ids)]);
-  return later.filter((r) => !stored.has(r.id) && !ours.has(r.id));
+  const [stored, ours] = later.length ? await Promise.all([knownMessageIds(ws.id, ids), usedExternalIds(ids)]) : [];
+  const theirs = later.filter((r) => !stored?.has(r.id) && !ours?.has(r.id));
+  if (theirs.length || !unread.length) return theirs;
+  if (kind !== "owner_reply") throw new PlatformError(`could not check for an earlier reply: ${failure?.message ?? "not all of it was read"}`, { rateLimited: failure?.rateLimited, permission: failure?.permission });
+  if (failure?.refused) return [];
+  if (failure?.rateLimited || failure?.permission) throw failure;
+  throw new AppError(502, "مقدرناش نتأكد إن محدش رد على الكومنت ده من بره Skedix، فالرد ماتبعتش. جرّب تاني بعد شوية، أو رد من التطبيق نفسه.", "reply_check_failed");
 }
 
 export interface SendRequest {
@@ -174,10 +175,10 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
     ({ id } = await deliver(channel, conv, targetId, r.text));
   } catch (err) {
     const definite = certainlyNotSent(err);
-    const patch = { status: definite ? ("failed" as const) : ("unknown" as const), error: String(err), finished_at: new Date().toISOString() };
+    const patch = { status: definite ? ("failed" as const) : ("unknown" as const), error: reason(err), finished_at: new Date().toISOString() };
     // If even this can't be saved the row stays "sending": still blocked, and settled later by recoverSends.
     await insist(() => moveAction(claimed.id, "sending", patch)).catch((e) => log.error("[send] could not record the outcome:", e));
-    await audit(ws, definite ? "send_failed" : "send_unknown", claimed, r.actor ?? null, String(err));
+    await audit(ws, definite ? "send_failed" : "send_unknown", claimed, r.actor ?? null, reason(err));
     if (definite) throw err;
     await markUnresolved(conv.id).catch(() => {});
     if (r.kind !== "owner_reply") await tellUnknown(ws, conv.id); // a person sending sees it on screen

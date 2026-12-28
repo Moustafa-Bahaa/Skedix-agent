@@ -7,7 +7,7 @@ import { platformOf } from "@/modules/integrations";
 import { retryDelay } from "@/modules/jobs/job";
 import { enqueueQuietly } from "@/modules/jobs/queue";
 import { isGone } from "@/shared/errors";
-import { log } from "@/shared/log";
+import { log, reason } from "@/shared/log";
 import type { ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
 import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
 import {
@@ -295,7 +295,7 @@ async function sendQuickReply(
       return { status: "ignored" as const };
     }
     await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
-    await updateConversation(conv.id, { status: "error", error: String(err), decision_reason: "quick reply failed" });
+    await updateConversation(conv.id, { status: "error", error: reason(err), decision_reason: "quick reply failed" });
     return { status: "error" as const };
   }
 }
@@ -360,7 +360,7 @@ export async function retryFailed(ws: WorkspaceRow) {
   const since = new Date(Date.now() - 2 * DAY_MS).toISOString();
   const results: Array<{ id: string; status: string }> = [];
   for (const { id } of await listErroredConversationsSince(ws.id, since)) {
-    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${(err as Error).message}`) });
+    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${reason(err)}`) });
   }
   return results;
 }

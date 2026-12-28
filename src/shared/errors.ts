@@ -1,4 +1,4 @@
-import { log } from "./log";
+import { log, redact } from "./log";
 
 /**
  * What an API answer's `code` can be. Part of the API: a code may be added, but never renamed or
@@ -18,7 +18,7 @@ export const ERROR_CODES = [
   // the team and the workspace
   "assignee_not_member", "assignment_unavailable", "slug_taken", "slug_invalid", "invalid_email", "job_not_retryable", "job_already_finished",
   // connections
-  "channel_elsewhere", "page_moved", "page_busy", "channel_not_connected", "platform_permission", "platform_busy", "platform_failed", "connect_expired", "connect_cancelled", "connect_no_code", "connect_no_pages", "connect_partial",
+  "channel_elsewhere", "page_moved", "page_busy", "channel_not_connected", "platform_permission", "platform_busy", "platform_failed", "reply_check_failed", "connect_expired", "connect_cancelled", "connect_no_code", "connect_no_pages", "connect_partial",
   "telegram_not_ready", "not_configured",
   // ours
   "internal",
@@ -90,7 +90,7 @@ export class PlatformError extends AppError {
   readonly permission: boolean;
   readonly rateLimited: boolean;
   constructor(message: string, f: PlatformFailure = {}, params?: ErrorParams) {
-    super(502, message, f.permission ? "platform_permission" : f.rateLimited ? "platform_busy" : "platform_failed", params);
+    super(502, redact(message), f.permission ? "platform_permission" : f.rateLimited ? "platform_busy" : "platform_failed", params);
     this.certainlyNotSent = f.certainlyNotSent ?? true;
     this.gone = f.gone ?? false;
     this.refused = f.refused ?? false;
@@ -112,8 +112,18 @@ export class DatabaseError extends Error {
   }
 }
 
+const PLATFORM_SAID = {
+  platform_permission: "الحساب محتاج يتربط تاني من الحسابات المربوطة.",
+  platform_busy: "ميتا طالبة نهدّي شوية. جرّب تاني بعد دقايق.",
+  platform_failed: "ميتا رفضت الطلب أو ماردتش. جرّب تاني بعد شوية.",
+};
+
 /** What to tell the person about any error. Faults of ours are logged here, under `where`. */
 export function publicError(err: unknown, where: string): { status: number; message: string; code: ErrorCode; params?: ErrorParams } {
+  if (err instanceof PlatformError) {
+    log.warn(`[${where}] the platform`, { why: err.message });
+    return { status: err.status, message: PLATFORM_SAID[err.errorCode as keyof typeof PLATFORM_SAID] ?? PLATFORM_SAID.platform_failed, code: err.errorCode, params: err.params }; // its own words are for us
+  }
   if (err instanceof AppError) return { status: err.status, message: err.message, code: err.errorCode, params: err.params };
   log.error(`[${where}]`, err);
   return { status: 500, message: "حصلت مشكلة عندنا، جرّب تاني بعد شوية", code: "internal" };

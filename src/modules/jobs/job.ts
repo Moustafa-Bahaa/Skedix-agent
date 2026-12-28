@@ -39,8 +39,11 @@ export const JOB_TYPES = {
   check_answered: type({ payload: z.strictObject({ channelId: id, slot: z.string() }), priority: 45, attempts: 2, wait: 5 * MINUTE, max: 20 * MINUTE, key: (p) => `${p.channelId}:${p.slot}`, alone: true }),
   /** Run the agent again on a message it failed on. */
   run_agent: type({ payload: z.strictObject({ conversationId: id, messageId: id }), priority: 50, attempts: 5, wait: 5 * MINUTE, max: 120 * MINUTE, key: (p) => p.messageId, alone: true }),
-  /** Not `alone`: it is one call to the model, and reading comments must not wait for it. */
-  scheduled_report: type({ payload: z.strictObject({ slot: z.string() }), priority: 70, attempts: 6, wait: 10 * MINUTE, max: 240 * MINUTE, key: (p) => p.slot }),
+  /**
+   * Not `alone`: it is one call to the model, and reading comments must not wait for it. A model that doesn't
+   * answer is let go after 90 seconds (lib/llm), so four tries over three and a half hours cost 6 minutes at most.
+   */
+  scheduled_report: type({ payload: z.strictObject({ slot: z.string() }), priority: 70, attempts: 4, wait: 30 * MINUTE, max: 240 * MINUTE, key: (p) => p.slot }),
   /** Bring a channel's name up to date, and find out whether its connection still works. */
   refresh_channel: type({ payload: z.strictObject({ channelId: id, slot: z.string() }), priority: 80, attempts: 4, wait: 30 * MINUTE, max: 240 * MINUTE, key: (p) => `${p.channelId}:${p.slot}` }),
 };

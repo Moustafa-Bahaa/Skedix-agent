@@ -100,8 +100,8 @@ export const BATCH_SIZE = 50;
  * asked for, the error for that one alone, or null when Meta ran out of time for it. Throws when
  * the request as a whole failed. Meta counts every read in it towards its limits.
  */
-export async function graphMany<T>(reads: { id: string; fields: string }[], token: string): Promise<(T | GraphError | null)[]> {
-  const batch = reads.map((r) => ({ method: "GET", relative_url: `${encodeURIComponent(r.id)}?${new URLSearchParams({ fields: r.fields })}` }));
+export async function graphMany<T>(reads: { path: string; params: Record<string, string> }[], token: string): Promise<(T | GraphError | null)[]> {
+  const batch = reads.map((r) => ({ method: "GET", relative_url: `${r.path}?${new URLSearchParams(r.params)}` }));
   const res = await graph<({ code: number; body: string } | null)[]>("", token, { method: "POST", params: { batch: JSON.stringify(batch), include_headers: "false" } });
   if (!Array.isArray(res) || res.length !== reads.length) throw new GraphNetworkError("Graph API: the answer doesn't fit the batch");
   return res.map((one) => {

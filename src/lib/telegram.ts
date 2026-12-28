@@ -1,4 +1,5 @@
 import { telegramConfig } from "@/config";
+import { randomCode } from "./crypto";
 import { callOut } from "./external";
 
 /**
@@ -31,6 +32,14 @@ export async function telegramApi<T = unknown>(method: string, body: object): Pr
 export async function sendTelegram(chatId: string, text: string): Promise<void> {
   if (!telegramReady()) return;
   await telegramApi("sendMessage", { chat_id: chatId, text, disable_web_page_preview: true });
+}
+
+/** A link works for this long. When it was made is part of the code. */
+const LINK_MINUTES = 15;
+export const newLinkCode = (now = Date.now()) => `${now.toString(36)}-${randomCode(12)}`;
+export function linkIsFresh(code: string, now = Date.now()): boolean {
+  const made = parseInt(code.split("-", 1)[0], 36);
+  return code.includes("-") && made <= now && now - made <= LINK_MINUTES * 60_000;
 }
 
 /** Reads "/start <code>" sent to the bot. */

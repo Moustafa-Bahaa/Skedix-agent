@@ -15,7 +15,7 @@ describe("the codes of errors", () => {
     expect(await body(new NotFoundError())).toEqual([404, { error: "مش موجود، أو مش تبع مساحة العمل دي", code: "not_found" }]);
     expect(await body(new ConflictError("حد سبقك"))).toEqual([409, { error: "حد سبقك", code: "conflict" }]);
     expect(await body(new AppError(422, "x", "notes_limit", { max: 50 }))).toEqual([422, { error: "x", code: "notes_limit", params: { max: 50 } }]);
-    expect(await body(new PlatformError("no", { permission: true }))).toEqual([502, { error: "no", code: "platform_permission" }]);
+    expect(await body(new PlatformError("no", { permission: true }))).toEqual([502, { error: "الحساب محتاج يتربط تاني من الحسابات المربوطة.", code: "platform_permission" }]); // but not the platform's own words
   });
   it("a fault of ours keeps its details to itself", async () => {
     const [status, json] = (await body(new Error("password=1"))) as [number, { error: string; code: string }];

@@ -3,7 +3,7 @@ import { telegramConfig } from "@/config";
 import { sameText } from "@/lib/crypto";
 import { findWorkspaceByLinkCode, updateWorkspace } from "@/lib/db";
 import { traced } from "@/lib/route";
-import { parseStartCommand, sendTelegram } from "@/lib/telegram";
+import { linkIsFresh, parseStartCommand, sendTelegram } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 
@@ -14,7 +14,7 @@ export const POST = traced("telegram", async (req: NextRequest) => {
   }
   const cmd = parseStartCommand(await req.json().catch(() => null));
   if (!cmd) return NextResponse.json({ ok: true });
-  const ws = cmd.code ? await findWorkspaceByLinkCode(cmd.code) : null;
+  const ws = cmd.code && linkIsFresh(cmd.code) ? await findWorkspaceByLinkCode(cmd.code) : null;
   if (!ws) {
     await sendTelegram(cmd.chatId, "افتح البوت من زرار «اربط تليجرام» في الإعدادات عشان نعرف أنهي حساب ده.").catch(() => {});
     return NextResponse.json({ ok: true });

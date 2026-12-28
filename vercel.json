@@ -11,7 +11,9 @@
   ],
   "git": {
     "deploymentEnabled": {
-      "fix-high-isolation-approvals": false
+      "**": false,
+      "fix-high-isolation-approvals": false,
+      "main": true
     }
   }
 }

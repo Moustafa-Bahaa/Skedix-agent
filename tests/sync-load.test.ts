@@ -11,11 +11,12 @@ const pending: Promise<unknown>[] = [];
 vi.mock("next/server", async (orig) => ({ ...(await orig<typeof import("next/server")>()), after: (fn: () => Promise<unknown>) => void pending.push(fn()) }));
 
 import { POST as metaWebhook } from "../src/app/api/webhooks/meta/route";
-import { claimJobs } from "../src/lib/job-store";
+import { claimJobs, claimSyncOf } from "../src/lib/job-store";
 import { REPLY_READS } from "../src/lib/meta/comments";
 import { closeAnsweredElsewhere } from "../src/lib/sync";
 import { platformOf } from "../src/modules/integrations";
 import { refreshFromPlatform } from "../src/modules/jobs/refresh";
+import { enqueueJobs } from "../src/modules/jobs/queue";
 import { enqueueDue } from "../src/modules/jobs/schedule";
 import { tick } from "../src/modules/jobs/tick";
 import { runJobs } from "../src/modules/jobs/worker";
@@ -170,6 +171,31 @@ describe("one sync at a time", () => {
     expect((await jobs()).filter((j) => j.status === "running")).toHaveLength(0);
   });
 
+  it("an open inbox works on its own workspace only, and on nothing heavy", async () => {
+    const other = (await world.insert("workspaces", { slug: "other", name: "O", brand: {}, auto_reply_enabled: false })) as unknown as WorkspaceRow;
+    await enqueueJobs([
+      { workspaceId: other.id, type: "scheduled_report", payload: { slot: "s" } },
+      { workspaceId: other.id, type: "sync_comments", payload: { channelId: ch.id } },
+      { workspaceId: ws.id, type: "scheduled_report", payload: { slot: "s" } },
+    ]);
+    expect(await refreshFromPlatform(ws)).toEqual({ state: "read" });
+    const status = async (w: WorkspaceRow, type: string) => (await jobs(type)).filter((j) => j.workspace_id === w.id).map((j) => j.status);
+    expect(await status(ws, "sync_comments")).toEqual(["succeeded"]);
+    expect([await status(other, "sync_comments"), await status(other, "scheduled_report")]).toEqual([["queued"], ["queued"]]);
+    expect(await status(ws, "scheduled_report")).toContain("queued");
+    expect(world.modelCalls).toBe(0);
+  });
+
+  it("an inbox takes back its own sync from a worker that is gone, and leaves one that isn't", async () => {
+    await enqueueDue({ sync: true });
+    const [dead] = await claimSyncOf(ws.id, "00000000-0000-4000-8000-0000000000aa", 360);
+    expect(await claimSyncOf(ws.id, "00000000-0000-4000-8000-0000000000bb", 360)).toEqual([]);
+    await world.patch("jobs", dead.id, { lease_until: minutesAgo(1) });
+    const [again] = await claimSyncOf(ws.id, "00000000-0000-4000-8000-0000000000bb", 360);
+    expect(again).toMatchObject({ id: dead.id, attempts: 2 });
+    expect(again.history).toMatchObject([{ outcome: "interrupted" }]);
+  });
+
   it("a moment's trouble with the queue doesn't start a sync outside it", async () => {
     world.dbFault = (r) => /rpc\/(enqueue|claim)_jobs/.test(r.path);
     await expect(tick(soon())).rejects.toThrow();
@@ -228,6 +254,20 @@ describe("looking for answers written outside Skedix", () => {
       expect((await read(100)).unread).toHaveLength(100);
       expect(world.metaCalls).toBe(1);
     }
+  });
+
+  it("reads a long thread to its last page before saying that nobody answered", async () => {
+    world.crowd = { T1: 120 };
+    outside("T1"); // on the third page
+    const found = await read(3);
+    expect([found.replies.get("T1")?.map((r) => r.id), found.unread]).toEqual([["OUT_T1"], []]);
+    expect(world.metaCalls).toBe(3); // all three threads, then two more pages of one
+
+    world.crowd = { T1: 50 * (REPLY_READS + 3) }; // longer than one look may cost
+    world.metaCalls = 0;
+    const cut = await read(3);
+    expect(world.metaCalls).toBe(REPLY_READS);
+    expect([cut.replies.size, cut.unread]).toEqual([0, ["T1"]]);
   });
 
   it("asks once more for what Meta left out, not for ever", async () => {
@@ -307,6 +347,28 @@ describe("nobody is answered twice", () => {
     expect((await world.rows("drafts")).filter((d) => d.status === "pending")).toHaveLength(2);
     expect((await act(owner, a.conv.id, { action: "reply", text: "رد مقترح", draftId: a.draft!.id })).status).toBe(200);
     expect(world.sent).toHaveLength(1);
+  });
+
+  it("a comment that a webhook has just brought is looked at too: how new it is says nothing about its replies", async () => {
+    const brand = { quickReplies: [{ id: "q", enabled: true, triggers: ["لينك"], noWords: false, replies: ["اهو"] }] };
+    await world.patch("workspaces", ws.id, { auto_reply_enabled: true, brand });
+    // The owner answers from the phone while the webhook is on its way.
+    outside("FRESH", "رديت حالًا", new Date(Date.now() + 1000).toISOString());
+    const { handleEvent } = await import("../src/modules/events/engine");
+    const arrive = (id: string) => handleEvent({ type: "comment", platform: "instagram", accountId: "ACC", externalId: id, postId: "POST1", parentId: null, authorId: "U1", authorName: "ali", text: "لينك", createdAt: new Date().toISOString() }, "webhook");
+    await arrive("FRESH");
+    expect(world.sent.map((s) => s.id)).toEqual(["OUT_FRESH"]);
+    expect((await world.rows("conversations")).find((c) => c.thread_key === "FRESH")!.status).toBe("replied");
+    await arrive("OTHER"); // and one nobody answered is still answered at once
+    expect(world.sent.map((s) => s.target)).toEqual(["FRESH", "OTHER"]);
+  });
+
+  it("a thread too long to read is not taken for an unanswered one", async () => {
+    const owner = await person(ws);
+    const [t] = await waiting(1);
+    world.crowd = { T0: 1000 };
+    const r = await act(owner, t.conv.id, { action: "reply", text: "رد مقترح", draftId: t.draft!.id });
+    expect([r.status, r.body.code, world.sent.length]).toEqual([502, "reply_check_failed", 0]);
   });
 
   it("our own earlier reply in the thread is not somebody else's", async () => {

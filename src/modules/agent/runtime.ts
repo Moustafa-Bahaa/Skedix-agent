@@ -7,7 +7,7 @@ import { executeTool } from "@/modules/tools/engine";
 import type { ToolRegistry } from "@/modules/tools/registry";
 import { isRefusal, type Permission } from "@/modules/tools/tool";
 import { unlessAborted } from "@/shared/abort";
-import { inTrace, log } from "@/shared/log";
+import { inTrace, log, reason } from "@/shared/log";
 import { assertTogether, buildContext, scopeOf, type AgentTask, type RunContext } from "./context";
 import { permissionsFor } from "./permissions";
 import { PLANNERS } from "./planners";
@@ -191,7 +191,7 @@ async function settle(task: AgentTask, state: RunState, err: unknown): Promise<u
     finish(state, err.ending, cancelled ? "cancelled" : "stopped", err.message);
     return null;
   }
-  await updateConversation(task.conv.id, { status: "error", error: String(err) }).catch(() => {});
-  finish(state, err instanceof Stop ? "timed_out" : "failed", "error", err instanceof Error ? err.message : String(err));
+  await updateConversation(task.conv.id, { status: "error", error: reason(err) }).catch(() => {});
+  finish(state, err instanceof Stop ? "timed_out" : "failed", "error", reason(err));
   return err;
 }

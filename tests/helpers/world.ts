@@ -50,6 +50,8 @@ export class World {
   posts = ["POST1"];
   /** Comments Meta answers with an error for, by id. */
   unreadable: Record<string, { code: number; message: string }> = {};
+  /** Replies of other people under a comment, before the account's own: Meta shows 50 at a time. */
+  crowd: Record<string, number> = {};
   /** What Meta answers to a batch as a whole, asked once for each. */
   batchFault: ((size: number) => { code: number; message: string } | "drop" | null) | null = null;
   /** Reads Meta leaves unanswered inside a batch ("null"), by id. */
@@ -113,16 +115,18 @@ export class World {
     if (method === "POST" && !parts.length) return this.batch(new URLSearchParams(String(init?.body)));
     if (method === "POST") return this.metaSend(parts, init, url);
     const from = { id: "ACC", username: "page" };
-    const thread = (id: string) => {
-      const own = this.readable ? this.sent.filter((s) => s.target === id) : [];
+    const under = (id: string, start: number) => {
+      const crowd = Array.from({ length: this.crowd[id] ?? 0 }, (_, i) => ({ id: `${id}_x${i}`, text: "كلام", at: new Date(0).toISOString(), username: "ali", from: { id: "U2", username: "ali" } }));
+      const own = this.readable ? this.sent.filter((s) => s.target === id).map((s) => ({ id: s.id, text: s.text, at: s.at, username: "page", from })) : [];
+      const all = [...crowd, ...own];
       return {
-        id,
-        replies: { data: own.map((s) => ({ id: s.id, text: s.text, timestamp: s.at, username: "page", from })) },
-        comments: { data: own.map((s) => ({ id: s.id, message: s.text, created_time: s.at, from })) },
+        data: all.slice(start, start + 50).map((x) => ({ id: x.id, text: x.text, message: x.text, timestamp: x.at, created_time: x.at, username: x.username, from: x.from })),
+        paging: all.length > start + 50 ? { cursors: { after: String(start + 50) }, next: "x" } : {},
       };
     };
     if (parts.length === 1 && this.unreadable[parts[0]]) return Response.json({ error: this.unreadable[parts[0]] }, { status: 400 });
-    if (parts.length === 1 && /^(replies|comments)\b/.test(url.searchParams.get("fields") ?? "")) return Response.json(thread(parts[0]));
+    if (parts.length === 1 && /^(replies|comments)\b/.test(url.searchParams.get("fields") ?? "")) return Response.json({ id: parts[0], replies: under(parts[0], 0), comments: under(parts[0], 0) });
+    if (this.crowd[parts[0]] && /^(replies|comments)$/.test(parts[1] ?? "")) return Response.json(under(parts[0], Number(url.searchParams.get("after") ?? 0)));
     const asked = url.searchParams.get("fields");
     if (asked === "is_hidden" || asked === "hidden") {
       if (!this.hiddenReadable) return Response.json({ error: { message: "Please retry", code: 2 } }, { status: 500 });
@@ -169,7 +173,7 @@ export class World {
       await Promise.all(
         asked.map(async ({ relative_url }) => {
           const url = new URL(`https://graph.facebook.com/v0/${relative_url}`);
-          if (this.skipped.has(url.pathname.split("/").at(-1)!)) return null;
+          if (this.skipped.has(url.pathname.split("/")[2])) return null;
           const res = await this.meta("GET", url);
           return { code: res.status, body: await res.text() };
         }),

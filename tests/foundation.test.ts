@@ -107,13 +107,14 @@ describe("my own conversation still works through the routes", () => {
     expect(world.sent.map((s) => s.text)).toEqual(["أهلا ali!"]);
   });
 
-  it("Meta's refusal reaches the owner with its reason", async () => {
+  it("Meta's refusal reaches the owner as a refusal, and its words stay in the record", async () => {
     const { theirWs, conv } = await twoWorkspaces();
     me = { ...me, ws: theirWs };
     world.send = "reject";
     const res = await act(conv.id, { action: "reply", text: "أهلا" });
     expect(res.status).toBe(502);
-    expect((await res.json()).error).toBe("Invalid parameter");
+    expect(await res.json()).toMatchObject({ code: "platform_failed", error: expect.not.stringContaining("Invalid parameter") });
+    expect((await world.rows("outbound_actions"))[0].error).toContain("Invalid parameter");
   });
 });
 

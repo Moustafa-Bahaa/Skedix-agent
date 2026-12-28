@@ -29,7 +29,7 @@ const ar = {
   whatTitle: "بيعمل عنك إيه",
   features: [
   { t: "صندوق وارد واحد", d: "كومنتات فيسبوك وإنستجرام في قايمة واحدة، متصنفة ومتفلترة، بدل ما تلف على كل بوست." },
-  { t: "ردود بلهجتك", d: "بتكتبله البراند بيقدم إيه وبيتكلم إزاي، وكل مرة تعدّل رد بيتعلم منه للمرة الجاية." },
+  { t: "ردود بلهجتك", d: "بتكتبله البراند بيقدم إيه وبيتكلم إزاي، وهو بيكتب الردود على الأساس ده. وتقدر تعدّل المسودة قبل ما تبعتها." },
   { t: "الإجابات المتكررة جاهزة", d: "الأسعار، المواعيد، اللينك. بتكتب الإجابة مرة واحدة، وهو بيصيغها لكل واحد على حسب سؤاله." },
   { t: "تنبيه على تليجرام", d: "أول ما ييجي طلب شغل أو شكوى، بيوصلك تنبيه على تليجرام عشان متفوتش فرصة ولا عميل زعلان." },
   { t: "رد واحد لكومنتات كتير", d: "تختار 20 كومنت مرة واحدة وتبعتلهم رد، واسم كل واحد بيتحط في رده لوحده." },
@@ -92,7 +92,7 @@ export const site = text<typeof ar>(ar, {
   whatTitle: "What it does for you",
   features: [
     { t: "One inbox", d: "Facebook and Instagram comments in one list, sorted and filtered, instead of going through every post." },
-    { t: "Replies in your voice", d: "You tell it what the brand offers and how it talks, and it learns from every reply you edit." },
+    { t: "Replies in your voice", d: "You tell it what the brand offers and how it talks, and it writes replies to match. You can edit a draft before you send it." },
     { t: "Common answers, ready", d: "Prices, dates, the link. You write the answer once, and it words it for each person's question." },
     { t: "Telegram alerts", d: "As soon as a job request or a complaint comes in, you get an alert on Telegram, so you miss neither." },
     { t: "One reply for many comments", d: "Pick 20 comments at once and send them one reply, with each person's name put in it." },

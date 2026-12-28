@@ -112,9 +112,10 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
   }
   if (approval) result.approvalUsed = true;
   await (recordId ? closeToolCall(recordId, result) : recordToolCall(call, tool?.risk ?? null, result));
+  // Details and error messages can contain customer or provider text. Log only metadata.
   log[result.ok || isRefusal(result.error) ? "info" : "warn"]("[tool] finished", {
-    tool: call.tool, risk: tool?.risk, ok: result.ok, ms: result.ms, policy: verdict, approval: approval?.id, record: recordId,
-    ...(result.ok ? { why: tool?.risk === "high" ? result.detail : undefined } : { stage: result.error.stage, code: result.error.code, why: result.error.message }),
+    tool: tool?.name ?? "unknown", risk: tool?.risk, ok: result.ok, ms: result.ms, policy: verdict, approval: approval?.id, record: recordId,
+    ...(result.ok ? { outcome: result.outcome } : { stage: result.error.stage, code: result.error.code, error_kind: result.error.kind, retryable: result.error.retryable }),
   });
   return result;
 }

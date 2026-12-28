@@ -85,9 +85,12 @@ async function run(task: AgentTask, executionId: string | null, o: RunOptions): 
     clearTimeout(timeout);
     o.signal?.removeEventListener("abort", onCancel);
   }
-  await endExecution(executionId, state, failure ? classifyFailure(failure) : null);
+  const failureInfo = failure ? classifyFailure(failure) : null;
+  await endExecution(executionId, state, failureInfo);
+  // Reasons may contain provider errors or workspace text. Keep them out of shared logs.
   log[failure ? "warn" : "info"]("[agent] finished", {
-    ending: state.end!.ending, outcome: state.end!.outcome, reason: state.end!.reason, ms: Date.now() - started, steps: state.steps.length, model_calls: state.modelCalls, input: state.inputTokens, output: state.outputTokens,
+    ending: state.end!.ending, outcome: state.end!.outcome, ms: Date.now() - started, steps: state.steps.length, model_calls: state.modelCalls, input: state.inputTokens, output: state.outputTokens,
+    error_kind: failureInfo?.kind, retryable: failureInfo?.retryable,
   });
   if (failure) throw failure;
   return { status: state.end!.outcome, executionId };

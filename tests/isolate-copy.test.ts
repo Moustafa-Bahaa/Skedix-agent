@@ -14,6 +14,18 @@ function run(code: string) {
   return { out: out.stdout.trim(), err: out.stderr, log: existsSync(log) ? readFileSync(log, "utf8") : "" };
 }
 
+describe("taking the tokens out of a copy", () => {
+  it("is one statement that asks the database which one it is before it changes anything", () => {
+    const sql = readFileSync("ops/backup/make-safe.sql", "utf8").replace(/^--.*$/gm, "");
+    const [before, block] = sql.split("do $$");
+    expect(before).not.toMatch(/\bupdate\b/i);
+    expect(sql.split("do $$")).toHaveLength(2);
+    expect(block.indexOf("pg_control_system()")).toBeLessThan(block.search(/\bupdate public\./));
+    expect(block.lastIndexOf("raise exception")).toBeLessThan(block.search(/\bupdate public\./));
+    expect(block.split("end $$;")[1]).not.toMatch(/\bupdate\b/i);
+  });
+});
+
 describe("the app on a restored copy", () => {
   it("can't reach Meta, Telegram, a model or an address, by any way out", () => {
     const { out, err, log } = run(`

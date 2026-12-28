@@ -21,6 +21,8 @@ fingerprint "$WORK/fingerprint.txt"
 diff <(grep -v '^info\.' "$WORK/before.txt") <(grep -v '^info\.' "$WORK/fingerprint.txt") >/dev/null || die "القاعدة اتكتب فيها أثناء النسخ. وقف التطبيق والجدولة وجرّب تاني."
 rm "$WORK/before.txt"
 project > "$WORK/source.txt"
+cluster > "$WORK/cluster.txt"
+list "$SOURCES" "$(cat "$WORK/cluster.txt")"
 pg_restore --list "$WORK/public.dump" > /dev/null && pg_restore --list "$WORK/auth.dump" > /dev/null || die "ملف النسخة مش بيتقري"
 
 NAME="skedix-$(date -u +%Y%m%d-%H%M%S)"
@@ -31,11 +33,11 @@ if [ -z "${BACKUP_PASSPHRASE:-}" ]; then
 fi
 [ "${#BACKUP_PASSPHRASE}" -ge 12 ] || die "كلمة السر قصيرة"
 export BACKUP_PASSPHRASE
-tar -C "$WORK" -cf - public.dump auth.dump fingerprint.txt source.txt | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:BACKUP_PASSPHRASE -out "$OUT/$NAME.tar.enc"
+tar -C "$WORK" -cf - public.dump auth.dump fingerprint.txt source.txt cluster.txt | openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass env:BACKUP_PASSPHRASE -out "$OUT/$NAME.tar.enc"
 # It opens again with the same words, and holds the same bytes.
 mkdir "$WORK/check"
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:BACKUP_PASSPHRASE -in "$OUT/$NAME.tar.enc" | tar -C "$WORK/check" -xf -
-for f in public.dump auth.dump fingerprint.txt source.txt; do cmp -s "$WORK/$f" "$WORK/check/$f" || die "النسخة المشفرة مش مطابقة"; done
+for f in public.dump auth.dump fingerprint.txt source.txt cluster.txt; do cmp -s "$WORK/$f" "$WORK/check/$f" || die "النسخة المشفرة مش مطابقة"; done
 sha "$OUT/$NAME.tar.enc" > "$OUT/$NAME.sha256"
 
 grep '^info\.' "$WORK/fingerprint.txt" | sed 's/^info\./  /'

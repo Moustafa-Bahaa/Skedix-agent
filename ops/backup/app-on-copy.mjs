@@ -31,7 +31,7 @@ async function count(path) {
   if (!res.ok) fail(`المشروع رفض: ${res.status} (${(await res.json().catch(() => ({}))).message ?? "المفتاح السري غلط؟"})`);
   return Number(res.headers.get("content-range")?.split("/")[1]);
 }
-if ((await count("channels?select=id&or=(access_token.not.is.null,status.neq.disconnected)")) !== 0) fail("القاعدة دي لسه فيها صفحة مربوطة أو توكن. شغّل make-safe.sql على النسخة الأول. لو ده الإنتاج، وقف هنا.");
+if ((await count("channels?select=id&or=(access_token.not.is.null,status.neq.disconnected)")) !== 0) fail("القاعدة دي لسه فيها صفحة مربوطة أو توكن. شغّل make-safe.sh على النسخة الأول. لو ده الإنتاج، وقف هنا.");
 if ((await count("workspaces?select=id&or=(telegram_chat_id.not.is.null,auto_reply_enabled.is.true)")) !== 0) fail("القاعدة دي لسه مربوطة بتليجرام، أو الرد التلقائي شغال فيها.");
 await count("comment_actions?select=id"); // migration 0014 is there
 console.log(`✓ النسخة آمنة: ${await count("conversations?select=id")} محادثة، ومفيش توكنات`);

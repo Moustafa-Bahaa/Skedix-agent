@@ -2,8 +2,9 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, currentUser, WORKSPACE_COOKIE } from "@/lib/auth";
 import { seedBrand } from "@/lib/brand";
-import { createWorkspace, slugTaken } from "@/lib/db";
+import { createWorkspace, listMyWorkspaces, slugTaken } from "@/lib/db";
 import { limitRate } from "@/lib/rate-limit";
+import { mayStart } from "@/lib/signups";
 import { AppError } from "@/shared/errors";
 
 export const runtime = "nodejs";
@@ -22,6 +23,7 @@ export async function POST(req: NextRequest) {
   try {
     const user = await currentUser();
     if (!user) throw new AppError(401, "Sign in first", "sign_in_required");
+    if (!mayStart(user, (await listMyWorkspaces(user.id)).length)) throw new AppError(403, "التسجيل مقفول دلوقتي لحد الإطلاق.", "signups_closed");
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Bad request", code: parsed.error.issues[0]?.path[0] === "slug" ? "slug_invalid" : "invalid_request" }, { status: 400 });
     const { name, slug } = parsed.data;

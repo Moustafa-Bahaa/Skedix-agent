@@ -133,10 +133,14 @@ export async function fetchPageReplies(ch: ChannelRow, threadIds: string[]): Pro
   /** A thread from its start, or from where its last page ended. */
   type Read = { id: string; after?: string };
   type Replies = Page<IgComment & FbComment>;
-  const ask = (r: Read): { path: string; params: Record<string, string> } => (r.after ? { path: `${r.id}/${edge}`, params: { fields, limit: "50", after: r.after } } : { path: r.id, params: { fields: `${edge}.limit(50){${fields}}` } });
+  const ask = (r: Read): { path: string; params: Record<string, string> } => (r.after ? { path: `${r.id}/${edge}`, params: { fields, limit: "50", after: r.after } } : { path: r.id, params: { fields: `id,${ig ? "" : "comment_count,"}${edge}.limit(50){${fields}}` } });
   const next: Read[] = [];
-  const read = (r: Read, body: Replies & { replies?: Replies; comments?: Replies }) => {
-    const page = r.after ? body : body[edge]; // no edge at all: no replies
+  const read = (r: Read, body: Replies & { id?: string; comment_count?: number; replies?: Replies; comments?: Replies }) => {
+    const page = r.after ? body : body[edge];
+    // Meta leaves an empty list out, so a thread without one has no replies: but only if the answer is about this
+    // thread and doesn't count any. A page without a list, or anything else, is an answer that isn't whole.
+    if (!r.after && body.id !== r.id) return;
+    if (page ? !Array.isArray(page.data) : (body.comment_count ?? 0) > 0) return;
     const own = (page?.data ?? [])
       .filter((x) => (ig ? isOwnIg(ch, x) && x.text : x.from?.id === ch.external_id && x.message))
       .map((x) => asReply(x, ig ? x.timestamp : x.created_time));

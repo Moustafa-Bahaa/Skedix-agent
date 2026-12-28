@@ -23,4 +23,11 @@ connect() {
 }
 # Which project this is, to never mix up the source and the copy.
 project() { echo "$PGUSER@$PGHOST:$PGPORT/$PGDATABASE" | openssl dgst -sha256 | sed 's/.*= *//' ; }
+# The database's own number. Every Postgres cluster has one; it stays the same whatever address or password leads to it,
+# and is not in a dump.
+cluster() { psql -qAt -c "select system_identifier from pg_control_system()"; }
+# Kept outside the project: the numbers of the databases backups were taken from, and of the copies restore.sh made.
+LISTS="${SKEDIX_LISTS:-$HOME/.skedix}"; SOURCES="$LISTS/sources"; COPIES="$LISTS/copies"
+listed() { [ -f "$1" ] && [ -n "$2" ] && cut -d' ' -f1 "$1" | grep -qxF "$2"; }
+list() { mkdir -p "$LISTS"; listed "$1" "${2%% *}" || echo "$2" >> "$1"; }
 fingerprint() { psql -q -f "$HERE/fingerprint.sql" > "$1"; }

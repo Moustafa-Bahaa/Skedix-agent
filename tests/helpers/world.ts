@@ -52,6 +52,8 @@ export class World {
   unreadable: Record<string, { code: number; message: string }> = {};
   /** Replies of other people under a comment, before the account's own: Meta shows 50 at a time. */
   crowd: Record<string, number> = {};
+  /** Threads Meta answers for with something else than it should, by id. */
+  halfAnswers: Record<string, unknown> = {};
   /** What Meta answers to a batch as a whole, asked once for each. */
   batchFault: ((size: number) => { code: number; message: string } | "drop" | null) | null = null;
   /** Reads Meta leaves unanswered inside a batch ("null"), by id. */
@@ -125,7 +127,7 @@ export class World {
       };
     };
     if (parts.length === 1 && this.unreadable[parts[0]]) return Response.json({ error: this.unreadable[parts[0]] }, { status: 400 });
-    if (parts.length === 1 && /^(replies|comments)\b/.test(url.searchParams.get("fields") ?? "")) return Response.json({ id: parts[0], replies: under(parts[0], 0), comments: under(parts[0], 0) });
+    if (parts.length === 1 && /^id,(comment_count,)?(replies|comments)\./.test(url.searchParams.get("fields") ?? "")) return Response.json(this.halfAnswers[parts[0]] ?? { id: parts[0], replies: under(parts[0], 0), comments: under(parts[0], 0) });
     if (this.crowd[parts[0]] && /^(replies|comments)$/.test(parts[1] ?? "")) return Response.json(under(parts[0], Number(url.searchParams.get("after") ?? 0)));
     const asked = url.searchParams.get("fields");
     if (asked === "is_hidden" || asked === "hidden") {

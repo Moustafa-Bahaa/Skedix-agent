@@ -15,6 +15,8 @@ openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:BACKUP_PASSPHRASE -in
 connect
 # Two locks on the door: not where the backup came from, and nothing there yet.
 [ "$(project)" != "$(cat "$WORK/source.txt")" ] || die "دي نفس القاعدة اللي النسخة اتاخدت منها. الاستعادة على مشروع منفصل بس."
+ID="$(cluster)"; FROM="$(cat "$WORK/cluster.txt" 2>/dev/null || true)" # not in a backup from before 28 December 2026
+[ "$ID" != "$FROM" ] && ! listed "$SOURCES" "$ID" || die "دي القاعدة اللي بتتاخد منها النسخ، حتى لو العنوان مختلف. الاستعادة على مشروع منفصل بس."
 [ "$(psql -qAt -c "select (select count(*) from pg_class where relnamespace = 'public'::regnamespace and relkind in ('r','p','v','m')) + (select count(*) from auth.users)")" = 0 ] || die "المشروع ده مش فاضي. الاستعادة على مشروع جديد بس."
 
 # The schema itself and Supabase's own default grants are there already, and aren't ours to change.
@@ -36,4 +38,12 @@ if diff <(grep -v '^info\.' "$WORK/fingerprint.txt") <(grep -v '^info\.' "$WORK/
 else
   cat "$WORK/diff.txt"; die "الاستعادة مش مطابقة (< النسخة، > المستعاد)"
 fi
-echo "دلوقتي، وقبل ما تشغّل التطبيق عليها: psql -f ops/backup/make-safe.sql"
+# From here on it is known as a copy: in itself, by its own number, and on this computer. make-safe.sh asks for both.
+psql -q -v ON_ERROR_STOP=1 -v id="$ID" -v from="$FROM" <<'SQL'
+create schema skedix_copy;
+revoke all on schema skedix_copy from public;
+create table skedix_copy.identity (copy_id text not null, source_id text, restored_at timestamptz not null default now());
+insert into skedix_copy.identity (copy_id, source_id) values (:'id', nullif(:'from', ''));
+SQL
+list "$COPIES" "$ID $(project)"
+echo "دلوقتي، وقبل ما تشغّل التطبيق عليها: ops/backup/make-safe.sh"

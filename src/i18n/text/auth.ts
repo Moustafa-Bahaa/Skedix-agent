@@ -3,6 +3,7 @@ import { text } from "..";
 const ar = {
   login: { page: "تسجيل الدخول", title: "أهلًا بيك تاني", hint: "ادخل على صندوق الوارد بتاعك.", google: "ادخل بحساب جوجل", submit: "ادخل", other: "معندكش حساب؟", otherLink: "اعمل حساب" },
   signup: { page: "حساب جديد", title: "حساب جديد", hint: "كومنتات ورسايل صفحاتك في مكان واحد، وردود جاهزة تراجعها وتبعتها.", google: "اعمل حساب بجوجل", submit: "اعمل حساب", other: "عندك حساب؟", otherLink: "ادخل" },
+  closed: { title: "التسجيل مقفول دلوقتي", hint: "بنجرب Skedix مع عدد قليل قبل الإطلاق. سيب إيميلك في الصفحة الرئيسية وهنقولك أول ما نفتح.", home: "سيب إيميلك" },
   or: "أو بالإيميل",
   email: "الإيميل",
   password: "الباسورد",
@@ -41,6 +42,7 @@ const ar = {
 export const auth = text<typeof ar>(ar, {
   login: { page: "Sign in", title: "Welcome back", hint: "Sign in to your inbox.", google: "Sign in with Google", submit: "Sign in", other: "No account?", otherLink: "Create one" },
   signup: { page: "Create an account", title: "Create an account", hint: "Your pages' comments and messages in one place, with replies ready for you to review and send.", google: "Sign up with Google", submit: "Create account", other: "Have an account?", otherLink: "Sign in" },
+  closed: { title: "Sign-ups are closed for now", hint: "We're trying Skedix with a few people before launch. Leave your email on the home page and we'll tell you when it opens.", home: "Leave your email" },
   or: "or with email",
   email: "Email",
   password: "Password",

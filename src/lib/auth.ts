@@ -13,6 +13,8 @@ export const WORKSPACE_COOKIE = "skx_ws";
 export interface SessionUser {
   id: string;
   email: string | null;
+  /** They proved that the email is theirs. */
+  confirmed?: boolean;
 }
 
 export interface Ctx {
@@ -25,7 +27,7 @@ export interface Ctx {
 export async function currentUser(): Promise<SessionUser | null> {
   const sb = await authClient();
   const { data } = await sb.auth.getUser();
-  return data.user ? { id: data.user.id, email: data.user.email ?? null } : null;
+  return data.user ? { id: data.user.id, email: data.user.email ?? null, confirmed: Boolean(data.user.email_confirmed_at) } : null;
 }
 
 /** The workspace picked in the switcher (cookie), else the person's first one. */

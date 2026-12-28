@@ -7,7 +7,7 @@ import { log, redact } from "./log";
  */
 export const ERROR_CODES = [
   // who is asking
-  "sign_in_required", "no_workspace", "admin_required", "not_a_member", "forbidden",
+  "sign_in_required", "no_workspace", "signups_closed", "admin_required", "not_a_member", "forbidden",
   // what was asked
   "invalid_request", "not_found", "gone", "conflict", "limit_reached", "rate_limited",
   // replies and approvals

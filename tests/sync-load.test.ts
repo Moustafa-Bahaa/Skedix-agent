@@ -270,6 +270,26 @@ describe("looking for answers written outside Skedix", () => {
     expect([cut.replies.size, cut.unread]).toEqual([0, ["T1"]]);
   });
 
+  it("doesn't take half an answer for an unanswered comment", async () => {
+    const half: [string, unknown][] = [
+      ["nothing at all", {}],
+      ["an answer about another thread", { id: "T9", replies: { data: [] } }],
+      ["a list that isn't one", { id: "T0", replies: {} }],
+      ["more pages, and no way to them", { id: "T0", replies: { data: [], paging: { next: "x" } } }],
+      ["an error where the answer should be", { error: { message: "partial", code: 1 } }],
+    ];
+    for (const [name, answer] of half) {
+      world.halfAnswers = { T0: answer };
+      for (const n of [1, 3]) expect((await read(n)).unread, `${name}, ${n} threads`).toEqual(["T0"]);
+    }
+    world.halfAnswers = { T0: { id: "T0" } }; // how Meta says "no replies"
+    expect((await read(1)).unread).toEqual([]);
+
+    const fb = { ...ch, platform: "facebook" } as ChannelRow;
+    world.halfAnswers = { T0: { id: "T0", comment_count: 2 }, T1: { id: "T1", comment_count: 0 } }; // counts two, shows none
+    expect((await platformOf(fb).ownReplies(fb, ["T0", "T1"])).unread).toEqual(["T0"]);
+  });
+
   it("asks once more for what Meta left out, not for ever", async () => {
     world.skipped = new Set(["T1", "T2"]);
     expect((await read(10)).unread).toEqual(["T1", "T2"]);
@@ -361,6 +381,16 @@ describe("nobody is answered twice", () => {
     expect((await world.rows("conversations")).find((c) => c.thread_key === "FRESH")!.status).toBe("replied");
     await arrive("OTHER"); // and one nobody answered is still answered at once
     expect(world.sent.map((s) => s.target)).toEqual(["FRESH", "OTHER"]);
+  });
+
+  it("with half an answer from Meta nothing is sent, by the assistant or by a person", async () => {
+    const owner = await person(ws);
+    const [t] = await waiting(1);
+    world.halfAnswers = { T0: { id: "T0", replies: { data: [], paging: { next: "x" } } } };
+    const { sendOnce } = await import("../src/lib/outbound");
+    await expect(sendOnce({ ws, channel: await getChannel(ch.id), conv: (await conv(t.conv.id)) as never, target: t.msg as never, kind: "auto_reply", key: "k", text: "رد" })).rejects.toThrow(/could not check/);
+    const r = await act(owner, t.conv.id, { action: "reply", text: "رد مقترح", draftId: t.draft!.id });
+    expect([r.status, r.body.code, world.sent.length]).toEqual([502, "reply_check_failed", 0]);
   });
 
   it("a thread too long to read is not taken for an unanswered one", async () => {

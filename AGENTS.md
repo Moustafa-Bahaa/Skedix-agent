@@ -9,6 +9,7 @@
 3. [docs/ROADMAP.md](docs/ROADMAP.md): المراحل وشروط اعتماد كل واحدة.
 4. [docs/DECISIONS.md](docs/DECISIONS.md): القرارات وأسبابها. متعيدش فتح قرار من غير سبب جديد.
 5. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): الكود وحدوده. و[docs/SECURITY.md](docs/SECURITY.md) و[docs/OPERATIONS.md](docs/OPERATIONS.md).
+6. [docs/DEPLOY_PLAN.md](docs/DEPLOY_PLAN.md): النشر والرجوع، خطوة خطوة.
 
 ## ممنوع من غير موافقة صريحة من صاحب المشروع على الخطوة نفسها
 

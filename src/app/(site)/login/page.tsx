@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { getText } from "@/i18n/server";
 import { auth } from "@/i18n/text/auth";
+import { signupsOpen } from "@/lib/signups";
 import { localPath } from "@/shared/text";
 import { Notice } from "@/ui/Notice";
 import AuthForm from "../AuthForm";
@@ -15,9 +16,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <AuthFrame title={t.login.title} hint={t.login.hint}>
       {sp.error && <Notice tone="error">{t.linkUsed}</Notice>}
       <AuthForm mode="login" next={localPath(sp.next)} />
-      <p>
-        {t.login.other} <Link href="/signup">{t.login.otherLink}</Link>
-      </p>
+      {signupsOpen() && (
+        <p>
+          {t.login.other} <Link href="/signup">{t.login.otherLink}</Link>
+        </p>
+      )}
     </AuthFrame>
   );
 }

@@ -105,7 +105,7 @@ describe("readWebhook: private messages", () => {
   it("marks echoes as sent by the page, with the other person as contact", () => {
     const payload = {
       object: "instagram",
-      entry: [{ id: "IGU", messaging: [{ sender: { id: "IGU" }, recipient: { id: "IGSID9" }, message: { mid: "m.2", text: "أهلا", is_echo: true } }] }],
+      entry: [{ id: "IGU", messaging: [{ sender: { id: "IGU" }, recipient: { id: "IGSID9" }, timestamp: 1765400000000, message: { mid: "m.2", text: "أهلا", is_echo: true } }] }],
     };
     const [m] = readWebhook(payload).events as IncomingMessage[];
     expect(m).toMatchObject({ platform: "instagram", contactId: "IGSID9", fromPage: true });
@@ -118,7 +118,7 @@ describe("readWebhook: private messages", () => {
         {
           id: "PAGE",
           messaging: [
-            { sender: { id: "P" }, recipient: { id: "PAGE" }, message: { mid: "a", attachments: [{ type: "image" }] } },
+            { sender: { id: "P" }, recipient: { id: "PAGE" }, timestamp: 1765400000000, message: { mid: "a", attachments: [{ type: "image" }] } },
             { sender: { id: "P" }, recipient: { id: "PAGE" }, message: { mid: "b", is_deleted: true } },
             { sender: { id: "P" }, recipient: { id: "PAGE" }, message: { mid: "c" } },
             { sender: { id: "P" }, recipient: { id: "PAGE" }, read: { watermark: 1 } },
@@ -130,4 +130,38 @@ describe("readWebhook: private messages", () => {
     expect(out).toHaveLength(1);
     expect(out[0].text).toBe(ATTACHMENT_TEXT);
   });
+});
+
+describe("private-message envelope safety", () => {
+  const timestamp = 1765400000000;
+  const good = { sender: { id: "CONTACT" }, recipient: { id: "ACCOUNT" }, timestamp, message: { mid: "m1", text: "hello" } };
+  const read = (platform: "page" | "instagram", item: object) => readWebhook({ object: platform, entry: [{ id: "ACCOUNT", messaging: [item] }] });
+  for (const platform of ["page", "instagram"] as const) {
+    it(`${platform}: rejects missing, malformed, seconds and far-future times`, () => {
+      for (const time of [undefined, null, 0, -1, true, {}, 1765400000, "1765400000", "junk", 1765400000000.5, "1.7654e12", Date.now() + 172800000]) {
+        const r = read(platform, { ...good, timestamp: time });
+        expect(r.events).toEqual([]);
+        expect(r.invalid[0]).toMatchObject({ reason: expect.stringContaining("time"), raw: null });
+      }
+      for (const time of [timestamp, String(timestamp)]) expect(read(platform, { ...good, timestamp: time }).events[0]).toMatchObject({ createdAt: new Date(timestamp).toISOString() });
+    });
+    it(`${platform}: rejects ambiguous routing and inconsistent echoes`, () => {
+      for (const item of [
+        { ...good, recipient: { id: "OTHER" } },
+        { ...good, sender: { id: "ACCOUNT" } },
+        { ...good, message: { ...good.message, is_echo: true } },
+        { ...good, message: { ...good.message, is_echo: "false" } },
+        { ...good, sender: { id: "ACCOUNT" }, recipient: { id: "CONTACT" }, message: { ...good.message, is_echo: false } },
+      ]) {
+        const r = read(platform, item);
+        expect(r.events).toEqual([]);
+        expect(r.invalid[0]).toMatchObject({ raw: null });
+      }
+      expect(read(platform, { ...good, recipient: { id: "OTHER" } }).invalid[0].externalId).toBeNull();
+      expect(read(platform, { ...good, message: { ...good.message, is_echo: false } }).events[0]).toMatchObject({ fromPage: false, contactId: "CONTACT" });
+      for (const message of [good.message, { ...good.message, is_echo: true }]) {
+        expect(read(platform, { ...good, sender: { id: "ACCOUNT" }, recipient: { id: "CONTACT" }, message }).events[0]).toMatchObject({ fromPage: true, contactId: "CONTACT" });
+      }
+    });
+  }
 });

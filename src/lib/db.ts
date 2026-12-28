@@ -711,7 +711,7 @@ export async function updateDraft(
   check(await db().from("drafts").update(patch).eq("id", id));
 }
 
-/** Recent replies the owner edited before sending: the agent learns the owner's style from them. */
+/** Recent replies the owner edited before sending. Retained for historical access, not automatic model context. */
 export async function listEditedReplies(workspaceId: string, limit = 8) {
   const rows = check(
     await db()

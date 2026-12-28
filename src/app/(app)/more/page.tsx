@@ -6,7 +6,7 @@ import { requirePage } from "@/lib/auth";
 import { Card } from "@/ui/Card";
 import { Icon } from "@/ui/Icon";
 import { Page, PageHead } from "@/ui/Page";
-import { NAV } from "../_shell/nav";
+import { NAV } from "../_shell/destinations";
 import s from "../_shell/shell.module.css";
 
 export const generateMetadata = async (): Promise<Metadata> => ({ title: `${(await getText(shell)).nav.more.label} · Skedix Agent` });

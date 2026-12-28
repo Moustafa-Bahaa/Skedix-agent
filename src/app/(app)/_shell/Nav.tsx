@@ -7,7 +7,7 @@ import { shell } from "@/i18n/text/shell";
 import { cx } from "@/ui/cx";
 import { Icon } from "@/ui/Icon";
 import { Count } from "@/ui/Tag";
-import { type Badges, isOn, NAV, ON_PHONE } from "./nav";
+import { type Badges, isOn, NAV, ON_PHONE } from "./destinations";
 import s from "./shell.module.css";
 
 export function SideNav(badges: Badges) {

@@ -164,6 +164,11 @@ describe("dependency boundaries", () => {
     expect(lines.filter((l) => /\.text\b|content|prompt|token\b|author_name|contact_name|email\b(?! not read)/.test(l))).toEqual([]);
   });
 
+  it("no two files differ only in the case of a name: on a Mac an import finds the wrong one", () => {
+    const names = files.map((f) => f.replace(/\.tsx?$/, "").toLowerCase());
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
+  });
+
   it("requests to other services have a time limit and a line in the log", () => {
     expect(files.filter((f) => /\bfetch\(/.test(text.get(f)!) && !inside(f, "app"))).toEqual(["lib/db.ts", "lib/external.ts", "ui/request.ts"]); // ui/request.ts: the browser, to our own API
     expect(text.get("lib/db.ts")).toContain("AbortSignal.timeout(DB_TIMEOUT_MS)");

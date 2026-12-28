@@ -1,8 +1,9 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { metaConfig } from "@/config";
 import { sameText } from "@/lib/crypto";
-import { readWebhook, verifySignature } from "@/lib/meta/webhook";
+import { readWebhook, verifySignature, webhookDiagnostics } from "@/lib/meta/webhook";
 import { traced } from "@/lib/route";
+import { AppError, DatabaseError, ERROR_CODES } from "@/shared/errors";
 import { dispatch, receive, reject, type Received } from "@/modules/events/engine";
 import { log } from "@/shared/log";
 
@@ -29,44 +30,68 @@ export async function GET(req: NextRequest) {
 export const POST = traced("webhook", async (req: NextRequest) => {
   const raw = await req.text();
   if (!verifySignature(raw, req.headers.get("x-hub-signature-256"), metaConfig().appSecret)) {
-    return new NextResponse("Bad signature", { status: 401 });
+    return new NextResponse("Bad signature", { status: 401 }); // traced() already records the status
   }
-
   let payload: unknown;
-  try {
-    payload = JSON.parse(raw);
-  } catch {
-    log.error("[webhook] signed, but not JSON", undefined, { characters: raw.length });
+  try { payload = JSON.parse(raw); }
+  catch {
+    log.error("[webhook] invalid JSON", undefined, { received: 1, verified: 1 });
     return new NextResponse("Bad JSON", { status: 400 });
   }
-
-  const { events, invalid } = readWebhook(payload);
-  const ready: { label: string; received: Received }[] = [];
-  let lost = 0;
-  // Delivering these again would not help, so they never make the answer a 500.
-  for (const bad of invalid) await reject(bad, "webhook").catch((err) => log.error("[webhook] rejected event not logged:", err));
-  for (const ev of events) {
-    const label = `${ev.platform}-${ev.type === "comment" ? ev.externalId : ev.messageId}`;
-    try {
-      ready.push({ label, received: await receive(ev, "webhook") });
-    } catch (err) {
-      lost++;
-      log.error(`[webhook] ${label} not stored:`, err);
+  // Only fixed classes and allowlisted codes, never error.message/stack or provider/customer data.
+  // Keep the first failure per stage; counts cover the whole request.
+  const safeFailure = (err: unknown) => {
+    if (err instanceof DatabaseError) {
+      const known = ["23505", "23503", "23514", "23502", "40001", "40P01", "55P03", "57014", "42501", "42P01", "42703", "08006", "PGRST000", "PGRST001", "PGRST002", "PGRST003"];
+      return { kind: "database", code: known.includes(err.code ?? "") ? err.code! : "other" };
     }
+    if (err instanceof AppError) return { kind: "application", code: ERROR_CODES.includes(err.errorCode) ? err.errorCode : "other" };
+    const status = (err as { status?: unknown } | null)?.status;
+    return { kind: err instanceof Error ? "error" : "unknown", code: typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? String(status) : "other" };
+  };
+  const diagnostics = webhookDiagnostics();
+  const { events, invalid } = readWebhook(payload, diagnostics);
+  const ready: Extract<Received, { row: unknown }>[] = [];
+  const intake = { unknownAccount: 0, noWorkspace: 0, duplicate: 0, invalidIntake: 0,
+    stored: 0, storageFailed: 0, rejectionLogFailed: 0 };
+  let storageError: ReturnType<typeof safeFailure> | undefined;
+  let rejectionError: ReturnType<typeof safeFailure> | undefined;
+  for (const bad of invalid) {
+    try { await reject(bad, "webhook"); }
+    catch (err) { intake.rejectionLogFailed++; rejectionError ??= safeFailure(err); }
   }
+  for (const ev of events) {
+    try {
+      const result = await receive(ev, "webhook");
+      switch (result.skipped) {
+        case "unknown account": intake.unknownAccount++; break;
+        case "no workspace": intake.noWorkspace++; break;
+        case "duplicate": intake.duplicate++; break;
+        case "invalid": intake.invalidIntake++; break;
+        default: intake.stored++; ready.push(result); break;
+      }
+    } catch (err) { intake.storageFailed++; storageError ??= safeFailure(err); }
+  }
+  const fields = { received: 1, verified: 1, ...diagnostics, ...intake, dispatchScheduled: ready.length,
+    storageErrorKind: storageError?.kind, storageErrorCode: storageError?.code,
+    rejectionErrorKind: rejectionError?.kind, rejectionErrorCode: rejectionError?.code };
+  if (intake.storageFailed || intake.rejectionLogFailed) log.error("[webhook] intake summary", undefined, fields);
+  else log.info("[webhook] intake summary", fields);
   if (ready.length) {
     after(async () => {
-      // One at a time, to stay gentle with the free AI plan's rate limit.
-      // A failure marks the conversation "error"; the daily cron tries it again.
-      for (const { label, received } of ready) {
-        try {
-          await dispatch(received);
-        } catch (err) {
-          log.error(`[webhook] ${label} failed:`, err);
-        }
+      let dispatched = 0;
+      let dispatchFailed = 0;
+      let dispatchError: ReturnType<typeof safeFailure> | undefined;
+      for (const received of ready) {
+        try { await dispatch(received); dispatched++; }
+        catch (err) { dispatchFailed++; dispatchError ??= safeFailure(err); }
       }
+      const fields = { dispatched, dispatchFailed, dispatchErrorKind: dispatchError?.kind, dispatchErrorCode: dispatchError?.code };
+      if (dispatchFailed) log.error("[webhook] dispatch summary", undefined, fields);
+      else log.info("[webhook] dispatch summary", fields);
     });
   }
-  if (lost) return NextResponse.json({ received: ready.length, failed: lost }, { status: 500 });
+  // Acknowledged includes skipped events, as in the existing response contract.
+  if (intake.storageFailed) return NextResponse.json({ received: events.length - intake.storageFailed, failed: intake.storageFailed }, { status: 500 });
   return NextResponse.json({ received: events.length });
 });

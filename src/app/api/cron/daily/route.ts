@@ -14,7 +14,7 @@ import { tidyToolCalls } from "@/lib/tool-log";
 import { tidyApprovals } from "@/modules/approvals/decisions";
 import { resumeWorkspaceEvents } from "@/modules/events/engine";
 import { dailyTick } from "@/modules/jobs/tick";
-import { log } from "@/shared/log";
+import { log, reason } from "@/shared/log";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,13 +37,13 @@ export const GET = traced("cron:daily", async (req: NextRequest) => {
   const out: Record<string, unknown> = {};
   const deadline = Date.now() + 120_000;
   for (const ws of await listAllWorkspaces()) {
-    const events = await resumeWorkspaceEvents(ws, deadline).catch((err: Error) => ({ error: err.message }));
-    const recovered = await recoverInterrupted(ws, deadline).catch((err: Error) => ({ error: err.message }));
-    const retried = await retryFailed(ws).catch((err: Error) => ({ error: err.message }));
-    const approvals = await tidyApprovals(ws).catch((err: Error) => ({ error: err.message }));
+    const events = await resumeWorkspaceEvents(ws, deadline).catch((err: Error) => ({ error: reason(err) }));
+    const recovered = await recoverInterrupted(ws, deadline).catch((err: Error) => ({ error: reason(err) }));
+    const retried = await retryFailed(ws).catch((err: Error) => ({ error: reason(err) }));
+    const approvals = await tidyApprovals(ws).catch((err: Error) => ({ error: reason(err) }));
     out[ws.slug] = { approvals, events, recovered, retried };
   }
-  const jobs = await dailyTick(Date.now() + 100_000).catch((err: Error) => ({ error: err.message }));
+  const jobs = await dailyTick(Date.now() + 100_000).catch((err: Error) => ({ error: reason(err) }));
   await purgeJobs().catch((err) => log.error("[cron] old jobs not removed:", err));
   await tidyExecutions().catch((err) => log.error("[cron] agent runs not tidied:", err));
   await tidyToolCalls().catch((err) => log.error("[cron] tool calls not tidied:", err));

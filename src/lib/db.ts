@@ -1,13 +1,14 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { databaseConfig } from "@/config";
 import { BUCKETS, MAX_INTERRUPTED, REASON, STUCK_MS, WAITING, type Bucket } from "@/modules/conversations/rules";
-import { ConflictError, DatabaseError } from "@/shared/errors";
+import { ConflictError, DatabaseError, PageNotLiveError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import { storable } from "@/shared/text";
 import type {
   ActionRow,
   ActionStatus,
   ChannelRow,
+  CommentActionRow,
   ConversationRow,
   ConversationStatus,
   DraftRow,
@@ -23,11 +24,16 @@ import type {
 let sb: SupabaseClient | null = null;
 
 /** Server-only client with the service role. Never import this into a client component. */
+/** The database itself stops a statement long before this. */
+export const DB_TIMEOUT_MS = 30_000;
+
 export function db(): SupabaseClient {
   if (!sb) {
     const c = databaseConfig();
     sb = createClient(c.url, c.serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
+      // Without a limit, one answer that never comes holds its route for as long as the host allows.
+      global: { fetch: (input, init) => fetch(input, { ...init, signal: init?.signal ?? AbortSignal.timeout(DB_TIMEOUT_MS) }) },
     });
   }
   return sb;
@@ -119,10 +125,6 @@ export async function listChannels(workspaceId: string): Promise<ChannelRow[]> {
   ) as ChannelRow[];
 }
 
-export async function getChannel(id: string): Promise<ChannelRow> {
-  return check(await db().from("channels").select("*").eq("id", id).single()) as ChannelRow;
-}
-
 export async function findChannel(platform: Platform, externalId: string): Promise<ChannelRow | null> {
   return check(
     await db()
@@ -140,30 +142,33 @@ export async function findOwnChannel(workspaceId: string, id: string): Promise<C
   return check(await db().from("channels").select("*").eq("workspace_id", workspaceId).eq("id", id).maybeSingle()) as ChannelRow | null;
 }
 
-/** Adds a channel, or reconnects it. A channel already in another workspace is refused. */
-export async function upsertChannel(c: Omit<ChannelRow, "id" | "created_at" | "status" | "error">) {
-  const existing = check(
-    await db().from("channels").select("*").eq("platform", c.platform).eq("external_id", c.external_id).maybeSingle(),
-  ) as ChannelRow | null;
-  if (existing && existing.workspace_id !== c.workspace_id && existing.status === "active") {
-    throw new ConflictError(`${c.name} متربطة بالفعل في مساحة عمل تانية`);
+/**
+ * Connects a page: the only way a channel becomes active (SQL function in migration 0014). A row
+ * belongs to one workspace for good. When another workspace had the page before, that one keeps
+ * its row and its history, closed, and this one gets a row of its own.
+ */
+export async function connectChannel(c: Pick<ChannelRow, "workspace_id" | "platform" | "external_id" | "page_id" | "name" | "username" | "access_token">, actor: string): Promise<ChannelRow> {
+  for (let i = 0; ; i++) {
+    const res = await db().rpc("connect_channel", {
+      p_workspace: c.workspace_id, p_platform: c.platform, p_external_id: c.external_id, p_page_id: c.page_id, p_name: c.name, p_username: c.username, p_access_token: c.access_token, p_actor: actor,
+    });
+    if (res.error?.code === "SK001") throw new ConflictError(`${c.name} متربطة بالفعل في مساحة عمل تانية`, "channel_elsewhere", { name: c.name });
+    if (res.error?.code === "SK002") throw new ConflictError(`فيه رد لسه بيتبعت على ${c.name} من مكانها القديم. استنى دقيقة واربطها تاني.`, "page_busy", { name: c.name });
+    // 40P01: work of the old workspace held a conversation that the move wanted. Nothing changed; it is free a moment later.
+    if (res.error?.code === "40P01" && i < 3) continue;
+    return (check(res) as ChannelRow[])[0];
   }
-  if (existing) {
-    check(
-      await db()
-        .from("channels")
-        .update({ ...c, status: "active", error: null })
-        .eq("id", existing.id),
-    );
-    return existing.id;
-  }
-  const row = check(await db().from("channels").insert(c).select("id").single()) as { id: string };
-  return row.id;
+}
+
+/** Lets a page go: its token is deleted, and nothing can be sent on it. Its history stays. False when it was gone already. */
+export async function releaseChannel(workspaceId: string, id: string): Promise<boolean> {
+  const patch = { status: "disconnected", access_token: null, released_at: new Date().toISOString() };
+  return (check(await db().from("channels").update(patch).eq("workspace_id", workspaceId).eq("id", id).neq("status", "disconnected").select("id")) as { id: string }[]).length === 1;
 }
 
 export async function updateChannel(
   id: string,
-  patch: Partial<Pick<ChannelRow, "name" | "username" | "status" | "error" | "access_token" | "synced_at">>,
+  patch: Partial<Pick<ChannelRow, "name" | "username" | "status" | "error" | "access_token" | "synced_at" | "messages_from">>,
 ) {
   check(await db().from("channels").update(patch).eq("id", id));
 }
@@ -262,15 +267,15 @@ export async function updateConversation(
   check(await db().from("conversations").update(patch).eq("id", id));
 }
 
-/** Comment threads on a channel still waiting for an answer, newest first. */
-export async function listOpenComments(channelId: string, sinceIso: string, limit = 50): Promise<ConversationRow[]> {
+/** Comment threads on a channel still waiting for an answer, newest first. `untouched`: only those nobody has worked on yet. */
+export async function listOpenComments(channelId: string, sinceIso: string, untouched = false, limit = 100): Promise<ConversationRow[]> {
   return check(
     await db()
       .from("conversations")
       .select("*")
       .eq("channel_id", channelId)
       .eq("kind", "comment")
-      .in("status", ["new", "pending_approval", "needs_owner", "error"])
+      .in("status", untouched ? ["new"] : ["new", "pending_approval", "needs_owner", "error"])
       .gte("last_inbound_at", sinceIso)
       .order("last_inbound_at", { ascending: false })
       .limit(limit),
@@ -440,6 +445,8 @@ export interface InboxFilter {
   bucket?: Bucket;
   search?: string;
   limit?: number;
+  /** Only what comes below this one in the list. */
+  after?: { at: string; id: string };
 }
 
 export async function listConversations(workspaceId: string, f: InboxFilter = {}): Promise<ConversationRow[]> {
@@ -448,7 +455,9 @@ export async function listConversations(workspaceId: string, f: InboxFilter = {}
     .select("*")
     .eq("workspace_id", workspaceId)
     .order("last_message_at", { ascending: false })
+    .order("id", { ascending: false }) // two can have the same time: their order must not change between pages
     .limit(f.limit ?? 80);
+  if (f.after) q = q.or(`last_message_at.lt.${f.after.at},and(last_message_at.eq.${f.after.at},id.lt.${f.after.id})`);
   if (f.platform) q = q.eq("platform", f.platform);
   if (f.kind) q = q.eq("kind", f.kind);
   if (f.bucket === "wait") q = q.or(stuckFilters().waiting);
@@ -721,18 +730,23 @@ export async function listEditedReplies(workspaceId: string, limit = 8) {
 
 type NewAction = Pick<
   ActionRow,
-  "workspace_id" | "channel_id" | "conversation_id" | "message_id" | "draft_id" | "kind" | "idempotency_key" | "text" | "target_id" | "actor_user_id"
+  "workspace_id" | "channel_id" | "conversation_id" | "message_id" | "draft_id" | "kind" | "idempotency_key" | "text" | "target_id" | "actor_user_id" | "created_by" | "approved_by"
 >;
+
+/** SK003: the database refuses a reply on a page the workspace doesn't have (migration 0014). */
+const notLive = (e: DbError | null) => (e?.code === "SK003" ? new PageNotLiveError(e.message.includes("page_moved") ? "page_moved" : "channel_not_connected") : null);
 
 /**
  * Claims the right to send one reply. The unique indexes let exactly one caller through:
  * null means the intent was claimed before (and did not certainly fail), or another reply
- * in the conversation is unsettled.
+ * in the conversation is unsettled. Throws a PageNotLiveError when the workspace doesn't have
+ * the page any more: looked up by the database in the same moment as the claim.
  */
 export async function claimAction(a: NewAction): Promise<ActionRow | null> {
   const started_at = new Date().toISOString();
   const res = await db().from("outbound_actions").insert({ ...a, status: "sending", started_at }).select("*").single();
   if (!res.error) return res.data as ActionRow;
+  if (notLive(res.error)) throw notLive(res.error);
   if (res.error.code !== "23505") throw new DatabaseError(res.error.message, res.error.code);
   // Known intent: it may be claimed again only from "failed".
   const before = await findAction(a.idempotency_key);
@@ -740,13 +754,14 @@ export async function claimAction(a: NewAction): Promise<ActionRow | null> {
   const again = await db()
     .from("outbound_actions")
     .update({
-      status: "sending", attempts: before.attempts + 1, text: a.text, draft_id: a.draft_id, kind: a.kind, actor_user_id: a.actor_user_id,
+      status: "sending", attempts: before.attempts + 1, text: a.text, draft_id: a.draft_id, kind: a.kind, actor_user_id: a.actor_user_id, created_by: a.created_by, approved_by: a.approved_by,
       resolved_by: null, error: null, started_at, finished_at: null,
     })
     .eq("id", before.id)
     .eq("status", "failed")
     .select("*");
   if (again.error?.code === "23505") return null;
+  if (notLive(again.error)) throw notLive(again.error);
   return (check(again) as ActionRow[])[0] ?? null;
 }
 
@@ -783,6 +798,41 @@ export async function ownerRepliedSince(conversationId: string, sinceIso: string
       .limit(1),
   ) as { id: string }[];
   return rows.length > 0;
+}
+
+// ---------- What was done to comments (lib/moderation.ts) ----------
+
+const commentActions = () => db().from("comment_actions");
+
+/** The latest attempt on a comment. */
+export async function lastCommentAction(workspaceId: string, commentId: string): Promise<CommentActionRow | null> {
+  return check(await commentActions().select("*").eq("workspace_id", workspaceId).eq("comment_id", commentId).eq("kind", "hide").order("attempt", { ascending: false }).limit(1).maybeSingle()) as CommentActionRow | null;
+}
+
+/** Puts an attempt on record. Null when someone else has just started the same one. Throws a PageNotLiveError when the workspace doesn't have the page any more. */
+export async function startCommentAction(a: Pick<CommentActionRow, "workspace_id" | "channel_id" | "conversation_id" | "platform" | "page_external_id" | "comment_id" | "attempt" | "actor_user_id">): Promise<CommentActionRow | null> {
+  const res = await commentActions().insert({ ...a, started_at: new Date().toISOString() }).select("*").single();
+  if (res.error?.code === "23505") return null;
+  if (notLive(res.error)) throw notLive(res.error);
+  return check(res) as CommentActionRow;
+}
+
+/** Writes how it ended, only if it is still in `from`. Null when someone else did first. */
+export async function moveCommentAction(id: string, from: CommentActionRow["status"], patch: Partial<Pick<CommentActionRow, "status" | "error" | "finished_at" | "finalized_at">>): Promise<CommentActionRow | null> {
+  return (check(await commentActions().update(patch).eq("id", id).eq("status", from).select("*")) as CommentActionRow[])[0] ?? null;
+}
+
+export async function listCommentActions(channelId: string, status: CommentActionRow["status"], f: { startedBefore?: string; startedAfter?: string; notFinalized?: boolean } = {}): Promise<CommentActionRow[]> {
+  let q = commentActions().select("*").eq("channel_id", channelId).eq("status", status).order("started_at").limit(20);
+  if (f.startedBefore) q = q.lt("started_at", f.startedBefore);
+  if (f.startedAfter) q = q.gte("started_at", f.startedAfter);
+  if (f.notFinalized) q = q.is("finalized_at", null);
+  return check(await q) as CommentActionRow[];
+}
+
+/** Whether any reply went out in this conversation since a moment, whoever sent it. */
+export async function repliedSince(conversationId: string, sinceIso: string): Promise<boolean> {
+  return (check(await db().from("outbound_actions").select("id").eq("conversation_id", conversationId).eq("status", "sent").gte("finished_at", sinceIso).limit(1)) as { id: string }[]).length > 0;
 }
 
 export async function listActions(

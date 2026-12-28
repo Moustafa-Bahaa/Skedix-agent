@@ -7,13 +7,13 @@ import { platformOf } from "@/modules/integrations";
 import { retryDelay } from "@/modules/jobs/job";
 import { enqueueQuietly } from "@/modules/jobs/queue";
 import { isGone } from "@/shared/errors";
-import { log } from "@/shared/log";
+import { log, reason } from "@/shared/log";
 import type { ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
 import { brandOf, isWordless, matchesAutomation, matchQuickReply, spamReason, type BrandProfile, type QuickReply } from "./brand";
 import {
   countAutoRepliesSince,
-  getChannel,
   findConversation,
+  findOwnChannel,
   getConversation,
   insertMessage,
   lastInboundMessage,
@@ -34,7 +34,10 @@ import {
 import { dropPendingDraft, insertDraft } from "./drafts";
 import { failMessageEvent, settleMessageEvent } from "./event-log";
 import { publicName, restrictedLink } from "./links";
-import { autoKey, blockedByEarlierSend, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
+import { autoKey, blockedByEarlierSend, markAnsweredOnPlatform, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
+
+/** For modules/events, which never reaches the sending side itself. */
+export { markAnsweredOnPlatform };
 
 const DAY_MS = 86400_000;
 
@@ -108,6 +111,7 @@ export async function processBacklog(
   let quick = 0;
   let ai = 0;
   let closed = 0;
+  if (!queued.length) return { quick, ai, closed };
   let quickLeft = Math.max(
     0,
     brand.quickReplyMaxPerHour - (await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString(), "quick_reply")),
@@ -171,36 +175,6 @@ async function handleComment(ws: WorkspaceRow, channel: ChannelRow, conv: Conver
   return processConversation(ws, channel, { ...conv, last_inbound_at: ev.occurredAt, decision_reason: null }, msg);
 }
 
-/**
- * Records replies the account wrote outside Skedix (Meta apps, Business Suite
- * automations) and closes the conversation, dropping any pending draft.
- */
-export async function markAnsweredOnPlatform(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, replies: PageReply[]) {
-  const sorted = [...replies].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  for (const r of sorted) {
-    await insertMessage({
-      conversation_id: conv.id,
-      workspace_id: ws.id,
-      direction: "out",
-      sent_by: "owner",
-      external_id: r.id,
-      text: r.text,
-      author_name: channel.username ?? channel.name,
-      created_at: r.createdAt,
-    });
-  }
-  await settleFromPlatform(ws, channel, conv.id, sorted);
-  await dropPendingDraft(conv.id);
-  const last = sorted.at(-1)!;
-  await updateConversation(conv.id, {
-    status: "replied",
-    error: null,
-    decision_reason: REASON.answeredOnPlatform,
-    last_message_at: last.createdAt,
-    last_message_text: last.text,
-  });
-}
-
 async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, ev: NormalizedEvent) {
   if (ev.direction === "out") {
     // A reply we weren't sure about may be this very one.
@@ -233,6 +207,8 @@ export async function processConversation(
   msg: MessageRow,
   o: { draftOnly?: boolean } = {},
 ): Promise<{ status: string }> {
+  // `channel` may be from before the page was disconnected or went to another workspace.
+  if ((await findOwnChannel(ws.id, conv.channel_id))?.status !== "active") return { status: "not_connected" };
   if (!(await claimMessage(msg, SEND_LEASE_MS))) return { status: "in_progress" };
   try {
     if (await blockedByEarlierSend(ws, channel, conv, msg)) return { status: "earlier_send" };
@@ -319,7 +295,7 @@ async function sendQuickReply(
       return { status: "ignored" as const };
     }
     await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
-    await updateConversation(conv.id, { status: "error", error: String(err), decision_reason: "quick reply failed" });
+    await updateConversation(conv.id, { status: "error", error: reason(err), decision_reason: "quick reply failed" });
     return { status: "error" as const };
   }
 }
@@ -340,7 +316,8 @@ export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadlin
     if (!msg) continue;
     const rule = matchQuickReply(msg.text, brand.quickReplies);
     if (!rule) continue;
-    const channel = await getChannel(conv.channel_id);
+    const channel = await findOwnChannel(ws.id, conv.channel_id);
+    if (channel?.status !== "active") continue;
     const r = await sendQuickReply(ws, channel, conv, msg, rule, brand);
     if (r.status === "auto_replied") {
       sent++;
@@ -361,9 +338,9 @@ export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadlin
 export async function retryConversation(ws: WorkspaceRow, conversationId: string, messageId?: string): Promise<string> {
   const conv = await findConversation(ws.id, conversationId);
   if (conv?.status !== "error") return "dealt with already";
-  const [msg, channel] = await Promise.all([lastInboundMessage(conv.id), getChannel(conv.channel_id)]);
+  const [msg, channel] = await Promise.all([lastInboundMessage(conv.id), findOwnChannel(ws.id, conv.channel_id)]);
   if (!msg || (messageId && msg.id !== messageId)) return "there is a newer message";
-  if (channel.status !== "active") return "the channel is not connected";
+  if (channel?.status !== "active") return "the channel is not connected";
   // One worker takes it; if that one is cut off, the conversation is "new" and gets recovered.
   if (!(await claimStatus(conv.id, "error", { status: "new", decision_reason: null }))) return "dealt with already";
   const r = await processConversation(ws, channel, conv, msg);
@@ -383,7 +360,7 @@ export async function retryFailed(ws: WorkspaceRow) {
   const since = new Date(Date.now() - 2 * DAY_MS).toISOString();
   const results: Array<{ id: string; status: string }> = [];
   for (const { id } of await listErroredConversationsSince(ws.id, since)) {
-    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${(err as Error).message}`) });
+    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${reason(err)}`) });
   }
   return results;
 }

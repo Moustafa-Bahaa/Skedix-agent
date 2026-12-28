@@ -28,10 +28,13 @@ export const POST = traced("conversation", async (req: NextRequest, ctx: { param
     const { ws, user, role } = await requireApi();
     const { id } = await ctx.params;
     const parsed = Body.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: "Bad request", code: "invalid_request" }, { status: 400 });
     const b = parsed.data;
     if (b.action === "assist" || b.action === "redraft") await limitRate(b.action, ws.id);
-    if (b.action === "reply") return NextResponse.json(await sendOwnerReply(ws, id, b.text, b.draftId, user.id, role));
+    if (b.action === "reply") {
+      const r = await sendOwnerReply(ws, id, b.text, b.draftId, user.id, role);
+      return NextResponse.json(r, { status: "pending" in r ? 202 : 200 }); // 202: nothing was sent, an admin decides
+    }
     if (b.action === "settle") return NextResponse.json(await settleUnknownSend(ws, id, b.how, user.id));
     if (b.action === "assist") return NextResponse.json(await assist(ws, id, user.id));
     if (b.action === "assign") await assign(ws, id, b.to, user.id);

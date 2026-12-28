@@ -16,7 +16,7 @@ export default function PrivacyPage() {
           Skedix Agent أداة بيستخدمها أصحاب الصفحات والبراندات للرد على التعليقات والرسائل الخاصة على صفحاتهم في Facebook
           وحساباتهم في Instagram من مكان واحد. بيقدّمها {BUSINESS.nameAr}، وهو المسؤول عن البيانات.
         </p>
-        <h3>البيانات اللي بنجمعها</h3>
+        <h2>البيانات اللي بنجمعها</h2>
         <ul>
           <li>بيانات حساب صاحب الصفحة: الإيميل، وبيانات الدخول بجوجل لو استخدمها.</li>
           <li>
@@ -30,7 +30,7 @@ export default function PrivacyPage() {
           <li>مسودات الردود اللي بيكتبها الذكاء الاصطناعي، والتعديلات اللي صاحب الصفحة بيعملها عليها.</li>
           <li>لو صاحب الصفحة فعّل تنبيهات Telegram، بنحفظ معرّف المحادثة بتاعه على Telegram.</li>
         </ul>
-        <h3>بنستخدمها في إيه</h3>
+        <h2>بنستخدمها في إيه</h2>
         <ul>
           <li>عشان نعرض التعليقات والرسائل لصاحب الصفحة في صندوق وارد واحد، وعشان يرد عليها.</li>
           <li>
@@ -43,13 +43,13 @@ export default function PrivacyPage() {
           </li>
           <li>مش بنبيع أي بيانات، ومش بنشاركها لأغراض إعلانية، ومش بنستخدمها في أي حاجة غير الخدمة دي.</li>
         </ul>
-        <h3>الحماية والاحتفاظ</h3>
+        <h2>الحماية والاحتفاظ</h2>
         <ul>
           <li>البيانات متخزنة في Supabase، ورموز الوصول متشفرة، والوصول ليها من السيرفر بس.</li>
           <li>كل براند بيشوف بيانات صفحاته بس.</li>
           <li>لما صاحب الصفحة يفصل صفحته، رمز الوصول بيتمسح على طول، ومش بيوصلنا منها أي حاجة جديدة.</li>
         </ul>
-        <h3>حذف البيانات</h3>
+        <h2>حذف البيانات</h2>
         <p>
           تقدر تطلب حذف بياناتك بالتواصل معانا على <span className="ltr">{CONTACT_EMAIL}</span>. بنحذف البيانات خلال 30
           يومًا. التفاصيل في صفحة <a href="/data-deletion">حذف البيانات</a>.
@@ -62,7 +62,7 @@ export default function PrivacyPage() {
           Skedix Agent is a tool page owners and brands use to answer comments and private messages on their Facebook Pages
           and Instagram accounts from one place. It is provided by {BUSINESS.nameEn}, who is responsible for the data.
         </p>
-        <h3>What we collect</h3>
+        <h2>What we collect</h2>
         <ul>
           <li>The page owner&apos;s account data: email address, and Google sign-in details if they use it.</li>
           <li>
@@ -76,7 +76,7 @@ export default function PrivacyPage() {
           <li>AI reply drafts, and the edits the owner makes to them.</li>
           <li>If the owner turns on Telegram alerts, their Telegram chat ID.</li>
         </ul>
-        <h3>How we use it</h3>
+        <h2>How we use it</h2>
         <ul>
           <li>To show comments and messages to the page owner in one inbox, so they can reply.</li>
           <li>
@@ -90,13 +90,13 @@ export default function PrivacyPage() {
           </li>
           <li>We do not sell any data, share it for advertising, or use it for anything other than this service.</li>
         </ul>
-        <h3>Security and retention</h3>
+        <h2>Security and retention</h2>
         <ul>
           <li>Data is stored in Supabase, access tokens are encrypted, and only the server can read them.</li>
           <li>Each brand sees only its own Pages&apos; data.</li>
           <li>When an owner disconnects a Page, its access token is deleted at once and nothing new is received from it.</li>
         </ul>
-        <h3>Data deletion</h3>
+        <h2>Data deletion</h2>
         <p>
           You can ask for your data to be deleted by contacting us at {CONTACT_EMAIL}. Data is deleted within 30 days. See{" "}
           <a href="/data-deletion">Data deletion</a>.

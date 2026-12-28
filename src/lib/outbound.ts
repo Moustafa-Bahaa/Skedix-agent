@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { tellOwner } from "@/modules/notifications/owner";
-import { AppError, certainlyNotSent, ConflictError } from "@/shared/errors";
-import { log } from "@/shared/log";
-import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
+import { AppError, certainlyNotSent, ConflictError, PageNotLiveError, PlatformError } from "@/shared/errors";
+import { log, reason } from "@/shared/log";
+import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
 import { markDraftExecuted, markDraftNotPosted } from "./approval-store";
 import {
   claimAction,
   findAction,
   getConversation,
   insertMessage,
+  knownMessageIds,
   listActions,
   logAction,
   messageTime,
@@ -21,6 +22,7 @@ import {
   updateDraft,
   usedExternalIds,
 } from "./db";
+import { dropPendingDraft } from "./drafts";
 
 /**
  * The only way a reply leaves Skedix.
@@ -39,7 +41,7 @@ const AUTO_RECONCILE_MS = 60 * 60_000;
 export class SendConflictError extends ConflictError {}
 export class UnknownSendError extends SendConflictError {
   constructor() {
-    super("الاتصال بميتا اتقطع ومش عارفين الرد وصل ولا لأ. متبعتوش تاني، وافتح المحادثة وأكّد حصل إيه.");
+    super("الاتصال بميتا اتقطع ومش عارفين الرد وصل ولا لأ. متبعتوش تاني، وافتح المحادثة وأكّد حصل إيه.", "send_unknown");
   }
 }
 
@@ -58,7 +60,7 @@ export const textKey = (conversationId: string, messageId: string | null, text: 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Repeats a database write that must not be lost because of one bad moment. */
-async function insist<T>(fn: () => Promise<T>): Promise<T> {
+export async function insist<T>(fn: () => Promise<T>): Promise<T> {
   for (let i = 0; ; i++) {
     try {
       return await fn();
@@ -73,11 +75,34 @@ async function insist<T>(fn: () => Promise<T>): Promise<T> {
 async function deliver(channel: ChannelRow, conv: ConversationRow, targetId: string, text: string) {
   if (conv.kind === "message") {
     if (!canReplyPrivately(conv.last_inbound_at)) {
-      throw new AppError(422, "مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.");
+      throw new AppError(422, "مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.", "reply_window_closed");
     }
     return platformOf(channel).sendPrivateMessage(channel, targetId, text);
   }
   return platformOf(channel).replyToComment(channel, targetId, text);
+}
+
+/**
+ * Replies the account wrote under this comment outside Skedix, that Skedix doesn't know of yet. The sync
+ * looks at waiting threads only every half hour, and a webhook brings a comment without its replies, so
+ * this is asked right before every reply to a comment leaves, however new the comment is. When Meta can't
+ * say, an automatic reply doesn't leave. A person's does only if Meta refused the question itself: asking
+ * again won't help then, and a person has seen the thread.
+ */
+async function answeredElsewhere({ ws, channel, conv, target, kind }: SendRequest): Promise<PageReply[]> {
+  if (conv.kind !== "comment") return [];
+  const at = Date.parse(target?.created_at ?? conv.last_inbound_at ?? conv.created_at);
+  const { replies, unread, failure } = await platformOf(channel).ownReplies(channel, [conv.thread_key]);
+  // Meta's times are in whole seconds.
+  const later = [...replies.values()].flat().filter((r) => Date.parse(r.createdAt) >= Math.floor(at / 1000) * 1000);
+  const ids = later.map((r) => r.id);
+  const [stored, ours] = later.length ? await Promise.all([knownMessageIds(ws.id, ids), usedExternalIds(ids)]) : [];
+  const theirs = later.filter((r) => !stored?.has(r.id) && !ours?.has(r.id));
+  if (theirs.length || !unread.length) return theirs;
+  if (kind !== "owner_reply") throw new PlatformError(`could not check for an earlier reply: ${failure?.message ?? "not all of it was read"}`, { rateLimited: failure?.rateLimited, permission: failure?.permission });
+  if (failure?.refused) return [];
+  if (failure?.rateLimited || failure?.permission) throw failure;
+  throw new AppError(502, "مقدرناش نتأكد إن محدش رد على الكومنت ده من بره Skedix، فالرد ماتبعتش. جرّب تاني بعد شوية، أو رد من التطبيق نفسه.", "reply_check_failed");
 }
 
 export interface SendRequest {
@@ -90,7 +115,10 @@ export interface SendRequest {
   key: string;
   text: string;
   draftId?: string | null;
+  /** Who sends it. */
   actor?: string | null;
+  createdBy?: string | null;
+  approvedBy?: string | null;
   /** Checked after the claim and before Meta: false gives the claim back. */
   stillWanted?: () => Promise<boolean>;
 }
@@ -105,12 +133,19 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
   const targetId =
     conv.kind === "message" || channel.platform === "instagram" ? conv.thread_key : (target?.external_id ?? conv.thread_key);
 
-  let action: ActionRow | null = null;
+  let action: ActionRow | "not live" | null = null;
   for (let i = 0; ; i++) {
+    // Also where the database makes sure that the workspace has the page, at this very moment.
     action = await claimAction({
       workspace_id: ws.id, channel_id: channel.id, conversation_id: conv.id, message_id: target?.id ?? null,
       draft_id: r.draftId ?? null, kind: r.kind, idempotency_key: r.key, text: r.text, target_id: targetId, actor_user_id: r.actor ?? null,
+      created_by: r.createdBy ?? null, approved_by: r.approvedBy ?? null,
+    }).catch((err) => {
+      // What goes out by itself simply has nothing left to do here; a person is told.
+      if (err instanceof PageNotLiveError && r.kind !== "owner_reply") return "not live" as const;
+      throw err;
     });
+    if (action === "not live") return { status: "superseded" };
     if (action) break;
     const same = await findAction(r.key);
     if (same?.status === "sent") {
@@ -124,19 +159,26 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
     await sleep(400);
   }
 
+  const claimed = action;
   let id: string;
   try {
     if (r.stillWanted && !(await r.stillWanted())) {
-      await insist(() => moveAction(action.id, "sending", { status: "failed", error: "no longer wanted", finished_at: new Date().toISOString() }));
+      await insist(() => moveAction(claimed.id, "sending", { status: "failed", error: "no longer wanted", finished_at: new Date().toISOString() }));
+      return { status: "superseded" };
+    }
+    const before = await answeredElsewhere(r);
+    if (before.length) {
+      await insist(() => moveAction(claimed.id, "sending", { status: "failed", error: "answered outside Skedix", finished_at: new Date().toISOString() }));
+      await markAnsweredOnPlatform(ws, channel, conv, before);
       return { status: "superseded" };
     }
     ({ id } = await deliver(channel, conv, targetId, r.text));
   } catch (err) {
     const definite = certainlyNotSent(err);
-    const patch = { status: definite ? ("failed" as const) : ("unknown" as const), error: String(err), finished_at: new Date().toISOString() };
+    const patch = { status: definite ? ("failed" as const) : ("unknown" as const), error: reason(err), finished_at: new Date().toISOString() };
     // If even this can't be saved the row stays "sending": still blocked, and settled later by recoverSends.
-    await insist(() => moveAction(action.id, "sending", patch)).catch((e) => log.error("[send] could not record the outcome:", e));
-    await audit(ws, definite ? "send_failed" : "send_unknown", action, r.actor ?? null, String(err));
+    await insist(() => moveAction(claimed.id, "sending", patch)).catch((e) => log.error("[send] could not record the outcome:", e));
+    await audit(ws, definite ? "send_failed" : "send_unknown", claimed, r.actor ?? null, reason(err));
     if (definite) throw err;
     await markUnresolved(conv.id).catch(() => {});
     if (r.kind !== "owner_reply") await tellUnknown(ws, conv.id); // a person sending sees it on screen
@@ -145,7 +187,7 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
 
   // Meta has the reply. Nothing from here on may look like a failure to the caller.
   try {
-    const sent = await insist(() => moveAction(action.id, "sending", { status: "sent", external_id: id, error: null, finished_at: new Date().toISOString() }));
+    const sent = await insist(() => moveAction(claimed.id, "sending", { status: "sent", external_id: id, error: null, finished_at: new Date().toISOString() }));
     if (sent) await finalize(ws, channel, conv, sent);
   } catch (err) {
     log.error(`[send] reply ${id} was posted but not fully saved; the next sync completes it:`, err);
@@ -195,7 +237,7 @@ async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: Conversatio
     ...(a.kind === "owner_reply" ? {} : { decision_reason: a.kind === "quick_reply" ? REASON.quickReply : REASON.autoReply }),
   });
   // The log row shares the action's id, so it is written once.
-  await logAction(ws, a.kind, conv.id, { platform: channel.platform, kind: conv.kind, text: a.text, actor: a.actor_user_id, draft: a.draft_id }, a.id);
+  await logAction(ws, a.kind, conv.id, { platform: channel.platform, kind: conv.kind, text: a.text, actor: a.actor_user_id, created_by: a.created_by ?? null, approved_by: a.approved_by ?? null, draft: a.draft_id }, a.id);
   await moveAction(a.id, "sent", { finalized_at: new Date().toISOString() });
 }
 
@@ -235,6 +277,36 @@ export async function settleFromPlatform(ws: WorkspaceRow, channel: ChannelRow, 
   if (a?.status !== "unknown") return false;
   const hit = replies.find((r) => same(r.text, a.text));
   return hit ? confirmSent(ws, channel, a, hit.id) : false;
+}
+
+/**
+ * Records replies the account wrote outside Skedix (Meta apps, Business Suite
+ * automations) and closes the conversation, dropping any pending draft.
+ */
+export async function markAnsweredOnPlatform(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, replies: PageReply[]) {
+  const sorted = [...replies].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const r of sorted) {
+    await insertMessage({
+      conversation_id: conv.id,
+      workspace_id: ws.id,
+      direction: "out",
+      sent_by: "owner",
+      external_id: r.id,
+      text: r.text,
+      author_name: channel.username ?? channel.name,
+      created_at: r.createdAt,
+    });
+  }
+  await settleFromPlatform(ws, channel, conv.id, sorted);
+  await dropPendingDraft(conv.id);
+  const last = sorted.at(-1)!;
+  await updateConversation(conv.id, {
+    status: "replied",
+    error: null,
+    decision_reason: REASON.answeredOnPlatform,
+    last_message_at: last.createdAt,
+    last_message_text: last.text,
+  });
 }
 
 /**
@@ -279,7 +351,7 @@ export type Resolution = "check" | "was_sent" | "not_sent";
 export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, how: Resolution, actor: string | null) {
   const a = await openAction(conv.id);
   if (!a) return { settled: true };
-  if (a.status !== "unknown") throw new SendConflictError("فيه رد بيتبعت دلوقتي، استنى دقايق وجرّب تاني");
+  if (a.status !== "unknown") throw new SendConflictError("فيه رد بيتبعت دلوقتي، استنى دقايق وجرّب تاني", "send_in_progress");
   if (how === "check") return { settled: await reconcile(ws, channel, a) };
   if (how === "was_sent") return { settled: await confirmSent(ws, channel, a, null, actor) };
   const moved = await moveAction(a.id, "unknown", { status: "failed", resolved_by: actor, error: "a person confirmed it was not posted" });

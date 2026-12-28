@@ -1,49 +1,52 @@
+import Link from "next/link";
+import { getText } from "@/i18n/server";
+import { common } from "@/i18n/text/common";
+import { shell } from "@/i18n/text/shell";
 import { requirePage } from "@/lib/auth";
-import { countWaiting } from "@/lib/db";
+import { countWaiting, listChannels } from "@/lib/db";
 import { pendingApprovals } from "@/modules/approvals/view";
-import SideNav, { TabBar } from "./SideNav";
-import WorkspaceSwitcher from "./WorkspaceSwitcher";
+import { ToastProvider } from "@/ui/Toast";
+import { SideNav, TabBar } from "./_shell/Nav";
+import s from "./_shell/shell.module.css";
+import { Notifications, Profile, Search } from "./_shell/TopBar";
+import WorkspaceMenu from "./_shell/WorkspaceMenu";
 
 export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { ws, workspaces, user } = await requirePage();
-  const [waiting, approvals] = await Promise.all([countWaiting(ws.id), pendingApprovals(ws)]);
+  const { ws, workspaces, user, role } = await requirePage();
+  const [t, c, waiting, approvals, channels] = await Promise.all([getText(shell), getText(common), countWaiting(ws.id), pendingApprovals(ws), listChannels(ws.id)]);
   const badges = { waiting: waiting.all, approvals };
+  const broken = channels.filter((x) => x.status === "error" || (x.status === "active" && x.error)).map((x) => ({ id: x.id, name: x.username ?? x.name }));
+  const switcher = <WorkspaceMenu current={{ id: ws.id, name: ws.name, role }} options={workspaces.map((w) => ({ id: w.id, name: w.name, role: w.role }))} />;
 
   return (
-    <div className="app">
-      <aside className="side" aria-label="القائمة الجانبية">
-        <div className="brand-mark">
-          <div className="logo" aria-hidden="true">
-            {ws.name.charAt(0).toUpperCase()}
-          </div>
-          <div style={{ display: "flex", flexDirection: "column", lineHeight: 1.3, minWidth: 0 }}>
-            <span style={{ fontWeight: 600, fontSize: 15 }}>Skedix Agent</span>
-            <WorkspaceSwitcher current={ws.id} options={workspaces.map((w) => ({ id: w.id, name: w.name }))} />
-          </div>
+    <ToastProvider closeLabel={c.close}>
+      <a href="#content" className={s.skip}>
+        {t.skip}
+      </a>
+      <div className={s.app}>
+        <aside className={s.side}>
+          <Link href="/overview" className={s.brand}>
+            <span className={s.mark} aria-hidden="true">
+              S
+            </span>
+            {c.product}
+          </Link>
+          {switcher}
+          <SideNav {...badges} />
+        </aside>
+        <div className={s.body}>
+          <header className={s.top}>
+            <Search />
+            <div className={s.onPhone}>{switcher}</div>
+            <Notifications conversations={waiting.all} approvals={approvals} broken={broken} />
+            <Profile email={user.email} />
+          </header>
+          {children}
         </div>
-
-        <SideNav {...badges} />
-
-        <div className="foot">
-          <span className="muted ltr" style={{ overflow: "hidden", textOverflow: "ellipsis" }}>
-            {user.email}
-          </span>
-          <form action="/auth/signout" method="post">
-            <button className="btn small" type="submit">
-              اخرج
-            </button>
-          </form>
-          <div className="legal">
-            <a href="/privacy">الخصوصية</a>
-            <a href="/terms">الشروط</a>
-            <a href="/data-deletion">حذف البيانات</a>
-          </div>
-        </div>
-      </aside>
-      {children}
+      </div>
       <TabBar {...badges} />
-    </div>
+    </ToastProvider>
   );
 }

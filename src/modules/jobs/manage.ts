@@ -9,16 +9,16 @@ import type { JobRow, JobStatus, WorkspaceRow } from "@/shared/types";
 
 export const jobsOf = (ws: WorkspaceRow, status: JobStatus | null) => listJobs(ws.id, status);
 
-async function change(ws: WorkspaceRow, id: string, actor: string, kind: string, run: () => Promise<JobRow | null>, no: string) {
+async function change(ws: WorkspaceRow, id: string, actor: string, kind: string, run: () => Promise<JobRow | null>, no: ConflictError) {
   if (!isUuid(id) || !(await findJob(ws.id, id))) throw new NotFoundError();
   const job = await run();
-  if (!job) throw new ConflictError(no);
+  if (!job) throw no;
   await logAction(ws, kind, id, { actor, type: job.type }).catch((e) => log.error("[audit]", e));
   return job;
 }
 
 /** Tries a failed job again, from the start. It runs with the next call of the scheduler. */
 export const retryJob = (ws: WorkspaceRow, id: string, actor: string) =>
-  change(ws, id, actor, "job_retried", () => reviveJob(ws.id, id), "المهمة دي مش واقفة، أو نفس الشغل مستني دوره بالفعل");
+  change(ws, id, actor, "job_retried", () => reviveJob(ws.id, id), new ConflictError("المهمة دي مش واقفة، أو نفس الشغل مستني دوره بالفعل", "job_not_retryable"));
 
-export const cancelJob = (ws: WorkspaceRow, id: string, actor: string) => change(ws, id, actor, "job_cancelled", () => cancelJobRow(ws.id, id), "المهمة دي خلصت خلاص");
+export const cancelJob = (ws: WorkspaceRow, id: string, actor: string) => change(ws, id, actor, "job_cancelled", () => cancelJobRow(ws.id, id), new ConflictError("المهمة دي خلصت خلاص", "job_already_finished"));

@@ -1,18 +1,18 @@
 import { NextResponse } from "next/server";
 import { apiError, requireApi } from "@/lib/auth";
 import { traced } from "@/lib/route";
-import { syncWorkspace } from "@/lib/sync";
+import { refreshFromPlatform } from "@/modules/jobs/refresh";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+/** Like the scheduler's own route: a job that was taken must get to its end. */
+export const maxDuration = 300;
 
-/** Reads new comments for the signed-in user's current workspace. Called by the open inbox. */
+/** The open inbox asks whether new comments are being read. They almost always are, by the scheduler, and then this ends at once. */
 export const POST = traced("inbox", async () => {
   try {
     const { ws } = await requireApi();
-    const results = await syncWorkspace(ws);
-    return NextResponse.json({ results, handled: results.reduce((n, r) => n + r.handled, 0) });
+    return NextResponse.json(await refreshFromPlatform(ws));
   } catch (err) {
     return apiError(err);
   }

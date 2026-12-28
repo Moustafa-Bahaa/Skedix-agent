@@ -14,7 +14,7 @@ export async function POST(req: NextRequest) {
   try {
     const { ws } = await requireApi({ admin: true });
     const parsed = Body.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: "Bad request", code: "invalid_request" }, { status: 400 });
     // Those comments carry a brand name, not a workspace id: only the workspace of that name may take them.
     if (parsed.data.brandId !== ws.slug) throw new AppError(403, "الكومنتات دي مش تبع مساحة العمل دي");
     return NextResponse.json({ imported: await importPhase1(ws.id, parsed.data.brandId) });

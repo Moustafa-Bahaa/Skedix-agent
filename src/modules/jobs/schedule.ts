@@ -11,6 +11,8 @@ import { enqueueJobs } from "./queue";
  * than its `window` is left out.
  */
 const HOUR = 3600_000;
+/** How often threads that wait for a person are checked for answers written outside Skedix. */
+export const ANSWERED_EVERY_MS = HOUR / 2;
 
 function slot(pattern: string, tz: string, windowMs: number, now: Date): string | null {
   const at = lastScheduledRun(pattern, tz, now);
@@ -23,12 +25,13 @@ export async function enqueueDue(o: { sync: boolean; now?: Date }): Promise<{ ad
   const c = scheduleConfig();
   const report = slot(c.reportCron, c.reportTimezone, 48 * HOUR, now);
   const nightly = slot("20 4 * * *", c.reportTimezone, 20 * HOUR, now);
+  const half = new Date(Math.floor(now.getTime() / ANSWERED_EVERY_MS) * ANSWERED_EVERY_MS).toISOString();
   const specs: JobSpec[] = [];
   for (const ws of await listAllWorkspaces()) {
     if (report) specs.push({ workspaceId: ws.id, type: "scheduled_report", payload: { slot: report }, once: true });
     for (const ch of await listChannels(ws.id)) {
       if (ch.status !== "active") continue;
-      if (o.sync) specs.push({ workspaceId: ws.id, type: "sync_comments", payload: { channelId: ch.id } });
+      if (o.sync) specs.push({ workspaceId: ws.id, type: "sync_comments", payload: { channelId: ch.id } }, { workspaceId: ws.id, type: "check_answered", payload: { channelId: ch.id, slot: half }, once: true });
       if (nightly) specs.push({ workspaceId: ws.id, type: "refresh_channel", payload: { channelId: ch.id, slot: nightly }, once: true });
     }
   }

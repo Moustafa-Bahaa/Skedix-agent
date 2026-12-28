@@ -1,68 +1,83 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { dateTime } from "../format";
+import { useFormat, useText } from "@/i18n/client";
+import { accounts } from "@/i18n/text/accounts";
+import { common } from "@/i18n/text/common";
+import { Button, LinkButton } from "@/ui/Button";
+import { Card } from "@/ui/Card";
+import { Confirm } from "@/ui/Dialog";
+import { Item, Items } from "@/ui/Items";
+import { Empty } from "@/ui/State";
+import { Avatar, Status } from "@/ui/Tag";
+import { useAct } from "@/ui/useAct";
 
-interface Ch {
+interface Channel {
   id: string;
   platform: "facebook" | "instagram";
   name: string;
-  username: string | null;
-  status: string;
+  /** It stopped answering us. `error` is what the platform said. */
+  broken: boolean;
   error: string | null;
   syncedAt: string | null;
 }
 
-export default function Channels({ channels, canEdit }: { channels: Ch[]; canEdit: boolean }) {
-  const router = useRouter();
-  const [busy, setBusy] = useState<string | null>(null);
+export default function Channels({ channels, canEdit }: { channels: Channel[]; canEdit: boolean }) {
+  const t = useText(accounts);
+  const c = useText(common);
+  const f = useFormat();
+  const { act, busy } = useAct();
+  const [asking, setAsking] = useState<Channel | null>(null);
 
-  async function disconnect(id: string) {
-    if (!window.confirm("متأكد؟ الكومنتات والرسايل الجديدة من الحساب ده مش هتوصل، والقديمة هتفضل موجودة.")) return;
-    setBusy(id);
-    await fetch(`/api/channels/${id}`, { method: "DELETE" });
-    setBusy(null);
-    router.refresh();
+  async function disconnect() {
+    await act("disconnect", `/api/channels/${asking!.id}`, null, { method: "DELETE", done: t.done, toastError: true });
+    setAsking(null);
   }
 
   return (
-    <section className="section" id="channels" aria-labelledby="ch-title">
-      <div className="row">
-        <div>
-          <h2 id="ch-title">الحسابات المربوطة</h2>
-          <p className="muted">بتربط صفحة فيسبوك، وحساب إنستجرام البيزنس المربوط بيها بيتربط معاها لوحده.</p>
-        </div>
-        {canEdit && (
-          <a className="btn primary spacer" href="/api/channels/connect">
-            {channels.length ? "اربط صفحات تانية" : "اربط صفحة فيسبوك"}
-          </a>
-        )}
-      </div>
+    <Card flush as="div">
       {channels.length ? (
-        <div className="stack" style={{ gap: 8 }}>
-          {channels.map((c) => (
-            <div key={c.id} className="row" style={{ padding: "12px 14px", border: "1px solid var(--line)", borderRadius: 12 }}>
-              <span className={`tag ${c.platform === "facebook" ? "fb" : "ig"}`}>{c.platform === "facebook" ? "فيسبوك" : "إنستجرام"}</span>
-              <span style={{ fontWeight: 500 }}>{c.platform === "instagram" && c.username ? `@${c.username}` : c.name}</span>
-              {(c.status === "error" || (c.status === "active" && c.error)) && (
-                <span className="tag error" title={c.error ?? undefined}>
-                  محتاج يتربط تاني
-                </span>
-              )}
-              {c.status === "active" && !c.error && <span className="muted">{c.syncedAt ? `اتقرا لحد ${dateTime(c.syncedAt)}` : "لسه ما اتقراش"}</span>}
-              {canEdit && (
-                <button className="btn small quiet spacer" disabled={busy === c.id} onClick={() => disconnect(c.id)}>
-                  افصل
-                </button>
-              )}
-            </div>
+        <Items label={t.title}>
+          {channels.map((x) => (
+            <Item
+              key={x.id} lead={<Avatar name={x.name} platform={x.platform} />} title={<bdi>{x.name}</bdi>}
+              more={
+                <>
+                  {c.platform[x.platform]} · {x.broken ? t.brokenHint : x.syncedAt ? t.read(f.dateTime(x.syncedAt)) : t.notRead}
+                  {x.broken && x.error && (
+                    <details>
+                      <summary>{t.reason}</summary>
+                      <bdi>{x.error}</bdi>
+                    </details>
+                  )}
+                </>
+              }
+              side={
+                <>
+                  <Status tone={x.broken ? "error" : "success"}>{x.broken ? t.broken : t.on}</Status>
+                  {canEdit && x.broken && (
+                    <LinkButton size="sm" tone="primary" href="/api/channels/connect" reload>
+                      {t.reconnect}
+                    </LinkButton>
+                  )}
+                  {canEdit && (
+                    <Button size="sm" icon="unlink" disabled={busy !== null} onClick={() => setAsking(x)}>
+                      {t.disconnect}
+                    </Button>
+                  )}
+                </>
+              }
+            />
           ))}
-        </div>
+        </Items>
       ) : (
-        <p className="muted">لسه مفيش حسابات مربوطة.</p>
+        <Empty icon="link" title={t.empty} action={canEdit && <LinkButton tone="primary" href="/api/channels/connect" reload>{t.connect}</LinkButton>}>
+          {t.how}
+        </Empty>
       )}
-      <p className="muted">واتساب وتيك توك قريبًا.</p>
-    </section>
+      <Confirm open={asking !== null} title={t.askTitle(asking?.name ?? "")} confirm={t.disconnect} cancel={c.cancel} busy={busy === "disconnect"} onConfirm={disconnect} onCancel={() => setAsking(null)}>
+        {t.ask}
+      </Confirm>
+    </Card>
   );
 }

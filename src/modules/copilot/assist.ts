@@ -8,7 +8,7 @@ import { searchKnowledge, workspaceRules } from "@/modules/knowledge/retrieve";
 import { conversationMemory } from "@/modules/memory/conversation";
 import { customerMemory } from "@/modules/memory/customer";
 import { listNotes } from "@/modules/memory/notes";
-import { AppError, NotFoundError } from "@/shared/errors";
+import { AppError, NotFoundError, PageNotLiveError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import type { WorkspaceRow } from "@/shared/types";
 
@@ -28,8 +28,9 @@ export async function assist(ws: WorkspaceRow, conversationId: string, actor: st
   const conv = await findConversation(ws.id, conversationId);
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
   if (!conv || !channel) throw new NotFoundError();
+  if (channel.moved_at) throw new PageNotLiveError("page_moved");
   const msg = await lastInboundMessage(conv.id);
-  if (!msg) throw new AppError(400, "مفيش رسالة نساعدك فيها");
+  if (!msg) throw new AppError(400, "مفيش رسالة نساعدك فيها", "nothing_to_answer");
   const brand = brandOf(ws);
   const [history, knowledge, rules, customer, notes] = await Promise.all([
     conversationMemory(conv, msg),

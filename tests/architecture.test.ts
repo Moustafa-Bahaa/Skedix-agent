@@ -43,8 +43,8 @@ describe("dependency boundaries", () => {
     expect(broken((i) => inside(i.from, "shared") && text.has(i.to) && !inside(i.to, "shared"))).toEqual([]);
   });
 
-  it("the conversation rules stay pure: only shared/ and each other, and zod", () => {
-    expect(broken((i) => inside(i.from, "modules/conversations") && !inside(i.to, "shared", "modules/conversations") && i.to !== "zod")).toEqual([]);
+  it("the conversation rules stay pure: only shared/, the names of things, each other, and zod", () => {
+    expect(broken((i) => inside(i.from, "modules/conversations") && !inside(i.to, "shared", "modules/conversations", "i18n/text/common.ts") && i.to !== "zod")).toEqual([]);
   });
 
   it("the code under lib/, modules/, config/ and shared/ never imports a screen or a route", () => {
@@ -108,7 +108,7 @@ describe("dependency boundaries", () => {
   });
 
   it("the policy engine is pure, and every tool call passes through it", () => {
-    expect(broken((i) => inside(i.from, "modules/policy") && !i.typeOnly && !inside(i.to, "modules/policy", "modules/conversations", "shared", "lib/words.ts") && i.to !== "zod")).toEqual([]);
+    expect(broken((i) => inside(i.from, "modules/policy") && !i.typeOnly && !inside(i.to, "modules/policy", "modules/conversations", "shared", "lib/words.ts", "i18n/text/common.ts") && i.to !== "zod")).toEqual([]);
     expect(files.filter((f) => /\bevaluate\(/.test(text.get(f)!)).sort()).toEqual(["lib/policy.ts", "modules/policy/engine.ts", "modules/tools/gate.ts"]);
     expect(broken((i) => i.to === "modules/tools/gate.ts")).toEqual(["modules/tools/engine.ts -> modules/tools/gate.ts"]);
     expect(text.get("modules/policy/engine.ts")!).not.toMatch(/Date\.|Math\.random|await |async /);
@@ -164,8 +164,14 @@ describe("dependency boundaries", () => {
     expect(lines.filter((l) => /\.text\b|content|prompt|token\b|author_name|contact_name|email\b(?! not read)/.test(l))).toEqual([]);
   });
 
+  it("no two files differ only in the case of a name: on a Mac an import finds the wrong one", () => {
+    const names = files.map((f) => f.replace(/\.tsx?$/, "").toLowerCase());
+    expect(names.filter((n, i) => names.indexOf(n) !== i)).toEqual([]);
+  });
+
   it("requests to other services have a time limit and a line in the log", () => {
-    expect(files.filter((f) => /\bfetch\(/.test(text.get(f)!) && !inside(f, "app"))).toEqual(["lib/external.ts"]);
+    expect(files.filter((f) => /\bfetch\(/.test(text.get(f)!) && !inside(f, "app"))).toEqual(["lib/db.ts", "lib/external.ts", "ui/request.ts"]); // ui/request.ts: the browser, to our own API
+    expect(text.get("lib/db.ts")).toContain("AbortSignal.timeout(DB_TIMEOUT_MS)");
   });
 
   it("whoever costs money is counted: every route that asks the model has a limit", () => {
@@ -204,6 +210,26 @@ describe("dependency boundaries", () => {
     expect(text.get("lib/agent.ts")!.match(/kind: "auto_reply"/)).toBeNull();
   });
 
+  it("a person's reply leaves through one door, which asks whether they may", () => {
+    const door = files.filter((f) => /\bsendDecidedReply\(/.test(text.get(f)!) && f !== "modules/approvals/deliver.ts");
+    expect(door.sort()).toEqual(["modules/approvals/owner-actions.ts", "modules/tools/catalog/replies.ts"]);
+    expect(files.filter((f) => /kind: "owner_reply"/.test(text.get(f)!))).toEqual(["modules/approvals/deliver.ts"]);
+    expect(text.get("modules/approvals/deliver.ts")!).toMatch(/!maySend\(/);
+  });
+
+  it("a comment is hidden in one place, which writes it down first", () => {
+    expect(files.filter((f) => /\)\.hideComment\(/.test(text.get(f)!))).toEqual(["lib/moderation.ts"]);
+    expect(files.filter((f) => /\bhideOnce\(/.test(text.get(f)!)).sort()).toEqual(["lib/moderation.ts", "modules/approvals/deliver.ts"]);
+    expect(files.filter((f) => /from\("comment_actions"\)/.test(text.get(f)!))).toEqual(["lib/db.ts"]);
+  });
+
+  it("a page becomes a workspace's in one place, the database's own function", () => {
+    expect(files.filter((f) => /rpc\("connect_channel"/.test(text.get(f)!))).toEqual(["lib/db.ts"]);
+    expect(files.filter((f) => /from\("channels"\)\s*\.(insert|upsert)\(/.test(text.get(f)!))).toEqual([]);
+    // A page looked up without its workspace is how another workspace's token got used.
+    expect(files.filter((f) => /\bgetChannel\(/.test(text.get(f)!))).toEqual([]);
+  });
+
   it("the planner and the run state decide without touching anything", () => {
     const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "modules/knowledge/item.ts", "modules/policy", "modules/tools/scope.ts", "lib/policy.ts", "lib/links.ts"];
     expect(broken((i) => ["modules/agent/planners.ts", "modules/agent/state.ts"].includes(i.from) && !i.typeOnly && !inside(i.to, ...pure))).toEqual([]);
@@ -219,9 +245,14 @@ describe("dependency boundaries", () => {
 
   it("browser code takes nothing but types, pure rules and public values from the server side", () => {
     const client = files.filter((f) => /^["']use client["']/.test(text.get(f)!.trimStart()));
-    const allowed = ["app", "modules/conversations/rules.ts", "modules/policy/explain.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
+    const allowed = ["app", "ui", "i18n", "modules/conversations/rules.ts", "modules/policy/explain.ts", "shared", "config/public.ts", "lib/supabase/browser.ts"];
     expect(client.length).toBeGreaterThan(10);
     expect(broken((i) => client.includes(i.from) && !i.typeOnly && text.has(i.to) && !inside(i.to, ...allowed))).toEqual([]);
+  });
+
+  it("the shared parts of the interface know nothing about the product", () => {
+    expect(broken((i) => inside(i.from, "ui") && text.has(i.to) && !inside(i.to, "ui", "i18n"))).toEqual([]);
+    expect(broken((i) => inside(i.from, "i18n") && !i.typeOnly && text.has(i.to) && !inside(i.to, "i18n"))).toEqual([]);
   });
 
   it("there are no import cycles", () => {

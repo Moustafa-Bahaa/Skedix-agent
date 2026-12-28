@@ -68,6 +68,11 @@ export const STRICT: PolicySettings = { ...PolicySettings.parse({}), approvers: 
 export const autonomyOf = (ws: Pick<WorkspaceRow, "auto_reply_enabled" | "policy">): Autonomy =>
   ws.auto_reply_enabled && policyOf(ws) ? "semi_autonomous" : "suggest_only";
 
+/** Whether members may send what they write themselves: only when no decision at all is kept for admins. */
+export function membersMaySend(ws: Pick<WorkspaceRow, "policy">): boolean {
+  return Object.values((policyOf(ws) ?? STRICT).approvers).every((who) => who === "member");
+}
+
 /** Whether someone may approve or reject an action of this risk. */
 export function mayDecide(ws: Pick<WorkspaceRow, "policy">, role: Role | null, risk: "low" | "medium" | "high"): boolean {
   if (!role) return false;

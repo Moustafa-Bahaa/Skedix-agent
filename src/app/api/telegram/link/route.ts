@@ -1,8 +1,7 @@
 import { NextResponse } from "next/server";
 import { apiError, requireApi } from "@/lib/auth";
-import { randomCode } from "@/lib/crypto";
 import { updateWorkspace } from "@/lib/db";
-import { telegramConnectLink, telegramReady } from "@/lib/telegram";
+import { newLinkCode, telegramConnectLink, telegramReady } from "@/lib/telegram";
 
 export const runtime = "nodejs";
 
@@ -10,8 +9,8 @@ export const runtime = "nodejs";
 export async function POST() {
   try {
     const { ws } = await requireApi({ admin: true });
-    if (!telegramReady()) return NextResponse.json({ error: "بوت تليجرام لسه متظبطش" }, { status: 400 });
-    const code = randomCode(12);
+    if (!telegramReady()) return NextResponse.json({ error: "بوت تليجرام لسه متظبطش", code: "telegram_not_ready" }, { status: 400 });
+    const code = newLinkCode();
     await updateWorkspace(ws.id, { telegram_link_code: code });
     return NextResponse.json({ url: telegramConnectLink(code) });
   } catch (err) {

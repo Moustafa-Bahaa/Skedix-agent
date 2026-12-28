@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { minutesAgo, newWorld, world } from "./helpers/world";
+import { getChannel, minutesAgo, movePage, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 const pending: Promise<unknown>[] = [];
@@ -9,7 +9,6 @@ vi.mock("next/server", async (orig) => ({ ...(await orig<object>()), after: (fn:
 import { NextRequest } from "next/server";
 import { POST as metaWebhook } from "../src/app/api/webhooks/meta/route";
 import { retryFailed } from "../src/lib/agent";
-import { getChannel } from "../src/lib/db";
 import { purgeOldEvents, retakeEvent } from "../src/lib/event-log";
 import { fbToEvents } from "../src/lib/meta/adapters/facebook";
 import { igToEvents } from "../src/lib/meta/adapters/instagram";
@@ -235,11 +234,12 @@ describe("persistence", () => {
     const { ws, ch } = await world.setup();
     const { conv } = await world.conversation(ws, ch, { key: "C1", conv: { status: "replied" } });
     const next = await world.insert("workspaces", { slug: "next", name: "Next", brand: {}, auto_reply_enabled: true });
-    await world.patch("channels", ch.id, { workspace_id: next.id });
-    await expect(handleEvent(comment("R1", { parentId: "C1" }))).rejects.toThrow();
+    await movePage(ch, next as unknown as WorkspaceRow);
+    await handleEvent(comment("R1", { parentId: "C1" }));
     expect((await world.rows("messages")).filter((m) => m.conversation_id === conv.id)).toHaveLength(1);
-    expect(await event()).toMatchObject({ workspace_id: next.id, status: "failed", retryable: false });
-    expect(world.sent).toHaveLength(0);
+    const joined = (await world.rows("messages")).find((m) => m.external_id === "R1");
+    expect(joined).toMatchObject({ workspace_id: next.id });
+    expect((await world.rows("conversations")).find((c) => c.id === joined!.conversation_id)).toMatchObject({ workspace_id: next.id });
   });
 });
 
@@ -338,10 +338,9 @@ describe("failures", () => {
     await handleEvent(comment("C1")).catch(() => {});
     world.dbFault = null;
     const next = (await world.insert("workspaces", { slug: "next", name: "Next", brand: {}, auto_reply_enabled: true })) as unknown as WorkspaceRow;
-    await world.patch("channels", ch.id, { workspace_id: next.id });
-    expect((await resumeEvents(next, await getChannel(ch.id), soon())).resumed).toBe(0);
+    expect((await resumeEvents(next, await movePage(ch, next), soon())).resumed).toBe(0);
     expect(await inbound()).toEqual([]);
-    expect(await event()).toMatchObject({ workspace_id: ws.id });
+    expect(await event()).toMatchObject({ workspace_id: ws.id, retryable: false });
   });
 
   it("gives up after a limited number of tries, and says so", async () => {

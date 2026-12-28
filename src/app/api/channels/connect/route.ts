@@ -10,7 +10,7 @@ export const runtime = "nodejs";
 export async function GET(req: NextRequest) {
   try {
     const { ws } = await requireApi({ admin: true });
-    if (!metaConfig().appId) return NextResponse.json({ error: "META_APP_ID is not set" }, { status: 500 });
+    if (!metaConfig().appId) return NextResponse.json({ error: "META_APP_ID is not set", code: "not_configured" }, { status: 500 });
     const state = randomCode();
     const redirectUri = `${req.nextUrl.origin}/api/channels/callback`;
     const res = NextResponse.redirect(loginUrl(redirectUri, state));

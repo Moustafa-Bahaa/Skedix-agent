@@ -16,7 +16,7 @@ import { GraphError, GraphNetworkError } from "../src/lib/meta/graph";
 import { summarize } from "../src/modules/analytics/overview";
 import { platformOf } from "../src/modules/integrations";
 import { AppError, certainlyNotSent, DatabaseError, isGone, PlatformError, publicError } from "../src/shared/errors";
-import type { WorkspaceRow } from "../src/shared/types";
+import type { ChannelRow, WorkspaceRow } from "../src/shared/types";
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const NOBODY = "99999999-9999-4999-8999-999999999999";
@@ -68,7 +68,9 @@ describe("another workspace's things", () => {
 
   it("a draft of theirs can't be sent through a conversation of mine", async () => {
     const { draft, ch } = await twoWorkspaces();
-    const own = await world.conversation(me.ws, ch, { key: "C2" });
+    const { id: _, created_at: __, ...page } = ch;
+    const mine = (await world.insert("channels", { ...page, workspace_id: me.ws.id, external_id: "MINE", page_id: "MINE" })) as unknown as ChannelRow;
+    const own = await world.conversation(me.ws, mine, { key: "C2" });
     expect((await act(own.conv.id, { action: "reply", text: "أهلا", draftId: draft!.id })).status).toBe(409);
     expect(world.sent).toHaveLength(0);
   });
@@ -105,13 +107,14 @@ describe("my own conversation still works through the routes", () => {
     expect(world.sent.map((s) => s.text)).toEqual(["أهلا ali!"]);
   });
 
-  it("Meta's refusal reaches the owner with its reason", async () => {
+  it("Meta's refusal reaches the owner as a refusal, and its words stay in the record", async () => {
     const { theirWs, conv } = await twoWorkspaces();
     me = { ...me, ws: theirWs };
     world.send = "reject";
     const res = await act(conv.id, { action: "reply", text: "أهلا" });
     expect(res.status).toBe(502);
-    expect((await res.json()).error).toBe("Invalid parameter");
+    expect(await res.json()).toMatchObject({ code: "platform_failed", error: expect.not.stringContaining("Invalid parameter") });
+    expect((await world.rows("outbound_actions"))[0].error).toContain("Invalid parameter");
   });
 });
 
@@ -127,7 +130,7 @@ describe("errors", () => {
   });
 
   it("publicError shows app errors as they are", () => {
-    expect(publicError(new AppError(409, "اتبعت قبل كده"), "x")).toEqual({ status: 409, message: "اتبعت قبل كده" });
+    expect(publicError(new AppError(409, "اتبعت قبل كده"), "x")).toEqual({ status: 409, message: "اتبعت قبل كده", code: "conflict", params: undefined });
     expect(publicError(new Error("secret host db.internal"), "x").message).not.toContain("secret");
     expect(publicError("text", "x").status).toBe(500);
   });
@@ -174,6 +177,8 @@ describe("the week in numbers", () => {
     const now = new Date("2026-12-23T12:00:00Z");
     const row = (status: string, decision_reason: string | null = null) =>
       ({ status, kind: "comment", category: "praise", decision_reason, last_inbound_at: now.toISOString(), created_at: now.toISOString() }) as Parameters<typeof summarize>[0][number];
+    expect(summarize([], now, 30)).toMatchObject({ week: 0, capped: false, days: { length: 30 } });
+    expect(summarize(Array(1000).fill(row("new")), now).capped).toBe(true);
     const o = summarize([row("auto_replied"), row("done", "auto: no words to answer"), row("done", "handled by owner"), row("replied"), row("needs_owner"), row("new")], now);
     expect(o).toMatchObject({ week: 6, today: 6, handledForYou: 2, youAnswered: 2, waiting: 1, byCategory: [{ key: "praise", count: 6 }] });
   });

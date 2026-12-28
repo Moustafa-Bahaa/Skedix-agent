@@ -1,82 +1,44 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useText } from "@/i18n/client";
+import { settings } from "@/i18n/text/settings";
+import { Card } from "@/ui/Card";
+import { Check, Textarea } from "@/ui/Field";
+import { Fields } from "@/ui/Items";
+import { SaveBar } from "@/ui/SaveBar";
+import { useAct } from "@/ui/useAct";
+import s from "./settings.module.css";
 
-const lines = (s: string) => s.split("\n").map((x) => x.trim()).filter(Boolean);
-
-interface Rules {
-  words: string[];
-  links: boolean;
-  allowedLinks: string[];
-  useAi: boolean;
-}
+const lines = (x: string) => x.split("\n").map((l) => l.trim()).filter(Boolean);
 
 /** The owner decides what counts as spam. Nothing is closed as spam unless a rule here says so. */
-export default function SpamRules({ rules, canEdit }: { rules: Rules; canEdit: boolean }) {
-  const router = useRouter();
-  const [words, setWords] = useState(rules.words.join("\n"));
-  const [links, setLinks] = useState(rules.links);
-  const [allowed, setAllowed] = useState(rules.allowedLinks.join("\n"));
-  const [useAi, setUseAi] = useState(rules.useAi);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+export default function SpamRules({ rules, canEdit }: { rules: { words: string[]; links: boolean; allowedLinks: string[]; useAi: boolean }; canEdit: boolean }) {
+  const t = useText(settings).spam;
+  const { act, busy, err } = useAct();
+  const [v, setV] = useState({ words: rules.words.join("\n"), links: rules.links, allowed: rules.allowedLinks.join("\n"), useAi: rules.useAi });
+  const now = JSON.stringify(v);
+  const [saved, setSaved] = useState(now);
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
-    setBusy(true);
-    setMsg(null);
-    const res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ brand: { spam: { words: lines(words), links, allowedLinks: lines(allowed), useAi } } }),
-    });
-    const json = await res.json().catch(() => ({}));
-    setBusy(false);
-    setMsg(res.ok ? { ok: true, text: "اتحفظ. القواعد بتشتغل على الكومنتات الجديدة." } : { ok: false, text: json.error ?? "ماتحفظش، جرّب تاني" });
-    if (res.ok) router.refresh();
+    if (await act("save", "/api/settings", { brand: { spam: { words: lines(v.words), links: v.links, allowedLinks: lines(v.allowed), useAi: v.useAi } } }, { done: t.saved })) setSaved(now);
   }
-
   return (
-    <form className="section" id="spam" onSubmit={save}>
-      <div>
-        <h2>السبام</h2>
-        <p className="muted">
-          إنت اللي بتحدد إيه السبام. أي كومنت بيتقفل كسبام بقاعدة من هنا بيروح «اتقفلت»، وتقدر ترجّعه بضغطة لو اتقفل غلط. ومن أي محادثة تقدر تعلّمها سبام بنفسك.
-        </p>
+    <Card as="form" title={t.title} hint={t.hint} onSubmit={save}>
+      <Fields>
+        <Textarea label={t.words} hint={t.wordsHint} rows={5} placeholder={t.wordsPlaceholder} value={v.words} disabled={!canEdit} onChange={(e) => setV({ ...v, words: e.target.value })} />
+        <Textarea label={t.allowed} hint={t.allowedHint} rows={5} dir="ltr" placeholder="example.com" value={v.allowed} disabled={!canEdit} onChange={(e) => setV({ ...v, allowed: e.target.value })} />
+      </Fields>
+      <div className={s.stack}>
+        <Check as="switch" checked={v.links} disabled={!canEdit} onChange={(e) => setV({ ...v, links: e.target.checked })}>
+          {t.links}
+        </Check>
+        <Check as="switch" checked={v.useAi} hint={t.aiHint} disabled={!canEdit} onChange={(e) => setV({ ...v, useAi: e.target.checked })}>
+          {t.ai}
+        </Check>
       </div>
-      <div className="grid2">
-        <label className="field">
-          <span>كلمات السبام</span>
-          <textarea className="input" rows={5} value={words} onChange={(e) => setWords(e.target.value)} disabled={!canEdit} placeholder={"اربح\nفلوس من البيت\ncrypto"} />
-          <small>كل كلمة أو جملة في سطر. أي كومنت فيه واحدة منهم بيتقفل كسبام.</small>
-        </label>
-        <div className="stack" style={{ gap: 14 }}>
-          <label className="check">
-            <input type="checkbox" checked={links} onChange={(e) => setLinks(e.target.checked)} disabled={!canEdit} />
-            <span>الكومنتات اللي فيها لينك أو رقم تليفون سبام</span>
-          </label>
-          {links && (
-            <label className="field">
-              <span>لينكات مسموح بيها</span>
-              <textarea className="input ltr" rows={3} value={allowed} onChange={(e) => setAllowed(e.target.value)} disabled={!canEdit} placeholder="idroid.run" />
-              <small>لينكاتك إنت. الكومنت اللي فيه لينك منهم مش بيتحسب سبام.</small>
-            </label>
-          )}
-          <label className="check">
-            <input type="checkbox" checked={useAi} onChange={(e) => setUseAi(e.target.checked)} disabled={!canEdit} />
-            <span>سيب المساعد يقفل اللي متأكد إنه سبام. لو مقفول، اللي بيشك فيه بيستناك ومكتوب عليه «ممكن سبام».</span>
-          </label>
-        </div>
-      </div>
-      {canEdit && (
-        <div className="row">
-          <button className="btn primary" disabled={busy}>
-            {busy ? "بيتحفظ…" : "احفظ"}
-          </button>
-          {msg && <span className={msg.ok ? "muted" : "error-text"}>{msg.text}</span>}
-        </div>
-      )}
-    </form>
+      {canEdit && <SaveBar dirty={now !== saved} busy={busy === "save"} err={err} />}
+    </Card>
   );
 }

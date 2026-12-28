@@ -13,10 +13,14 @@ export async function insertDraft(d: { conversation_id: string; message_id: stri
   return insertDraftRow(d);
 }
 
+/** This draft, if it still waits, is no longer needed. */
+export async function dropDraft(draft: DraftRow, note = "the conversation was answered or closed") {
+  await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
+  await cancel([draft.id], note);
+}
+
 /** The waiting draft, if any, is no longer needed: someone answered or closed the conversation. */
 export async function dropPendingDraft(conversationId: string) {
   const draft = await pendingDraft(conversationId);
-  if (!draft) return;
-  await updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
-  await cancel([draft.id], "the conversation was answered or closed");
+  if (draft) await dropDraft(draft);
 }

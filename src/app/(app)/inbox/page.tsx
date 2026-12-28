@@ -1,109 +1,57 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getFormat, getText } from "@/i18n/server";
+import { common } from "@/i18n/text/common";
+import { inbox } from "@/i18n/text/inbox";
 import { requirePage } from "@/lib/auth";
-import { countBuckets, countFocus, findConversation, findOwnChannel, listChannels, listConversations, openAction, pendingDraft, recentMessages, type Focus } from "@/lib/db";
+import { countBuckets, countFocus, findConversation, findOwnChannel, listChannels, openAction, pendingDraft, recentMessages } from "@/lib/db";
 import { listMembers } from "@/lib/members";
+import { PERSON } from "@/modules/approvals/authority";
+import { canReplyPrivately, isStuck } from "@/modules/conversations/rules";
 import { attachmentsOf, copilotPanel } from "@/modules/copilot/panel";
-import { canReplyPrivately, isStuck, REASON, WAITING, type Bucket } from "@/modules/conversations/rules";
+import { inboxPage, inboxQuery, rowOf } from "@/modules/inbox/list";
+import { mayDecide, membersMaySend } from "@/modules/policy/settings";
 import { log } from "@/shared/log";
-import type { ConversationRow, Platform } from "@/shared/types";
-import { num } from "../format";
+import { LinkButton } from "@/ui/Button";
+import { cx } from "@/ui/cx";
+import { Icon } from "@/ui/Icon";
+import { Notice } from "@/ui/Notice";
+import { Empty } from "@/ui/State";
+import { Chips } from "@/ui/Tabs";
 import AutoRefresh from "./AutoRefresh";
 import Conversation from "./Conversation";
-import ConversationList, { type ListItem } from "./ConversationList";
-import { CATEGORY, initialOf, timeAgo } from "./labels";
+import s from "./inbox.module.css";
+import List from "./List";
 
-export const metadata: Metadata = { title: "صندوق الوارد · Skedix Agent" };
+export const generateMetadata = async (): Promise<Metadata> => ({ title: `${(await getText(inbox)).title} · Skedix Agent` });
 export const dynamic = "force-dynamic";
 
 type SP = { p?: string; t?: string; k?: string; q?: string; c?: string; f?: string };
 
-/** Who has the conversation now. "wait" is the default view. */
-const TABS: { id: Bucket; label: string; hint: string }[] = [
-  { id: "wait", label: "مستنيك", hint: "محتاجة ردك أو قرارك" },
-  { id: "auto", label: "شغالين", hint: "في الطابور أو مستنية أوتوميشن Meta" },
-  { id: "answered", label: "اترد", hint: "ردك، أو رد المساعد، أو الرد السريع" },
-  { id: "closed", label: "اتقفلت", hint: "سبام، أو من غير كلام، أو اتمسحت، أو خلصت منها" },
-  { id: "all", label: "الكل", hint: "كل المحادثات" },
-];
-
-const KINDS = [
-  { id: "comment", label: "كومنتات" },
-  { id: "message", label: "رسايل" },
-] as const;
-
-/** What to look at first. On top of the tab and the kind. */
-const FOCUS: { id: Focus; label: string; hint: string }[] = [
-  { id: "unread", label: "غير مقروءة", hint: "وصل فيها كلام جديد محدش من الفريق فتحه" },
-  { id: "important", label: "مهمة", hint: "شكاوى، وطلبات شغل، وكلام حاد، وردود مش مؤكد وصلت" },
-  { id: "mine", label: "بتابعها أنا", hint: "المحادثات المتوزعة عليك" },
-];
-
-const PLATFORMS = [undefined, "facebook", "instagram"] as const;
-
-const PLATFORM_AR: Record<string, string> = { facebook: "فيسبوك", instagram: "إنستجرام", tiktok: "تيك توك" };
-
-function href(sp: SP, patch: Partial<SP>) {
-  const next = { ...sp, ...patch };
-  const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(next)) if (v) q.set(k, v);
-  const s = q.toString();
-  return s ? `/inbox?${s}` : "/inbox";
-}
-
-/** The short label on each row: where the conversation stands and why. */
-function tagFor(c: ConversationRow): { cls: string; label: string } {
-  const r = c.decision_reason ?? "";
-  switch (c.status) {
-    case "error":
-      return { cls: "error", label: "فيه مشكلة" };
-    case "pending_approval":
-    case "needs_owner":
-      if (r === REASON.sendUnknown) return { cls: "error", label: "الرد وصل؟" };
-      if (r.startsWith("might be spam")) return { cls: "spam", label: "ممكن سبام" };
-      return c.category ? { cls: c.category, label: CATEGORY[c.category] ?? c.category } : { cls: "", label: "محتاجة ردك" };
-    case "new":
-      if (isStuck(c)) return { cls: "error", label: "اتقطعت" };
-      if (r === REASON.waitingAutomation) return { cls: "auto", label: "مستني Meta" };
-      if (r === REASON.backlog || r.startsWith(REASON.working)) return { cls: "auto", label: "في الطابور" };
-      return { cls: "auto", label: "بيتقري" };
-    case "auto_replied":
-      return { cls: "done", label: r.startsWith(REASON.quickReply) ? "رد سريع" : "رد المساعد" };
-    case "replied":
-      return { cls: "done", label: r === "answered on the platform" ? "اترد من المنصة" : "ردك" };
-    case "done":
-      return { cls: "closed", label: r === REASON.noWords ? "من غير كلام" : "خلصت" };
-    case "ignored":
-      if (r.startsWith("spam") || r === "hidden as spam by owner") return { cls: "closed", label: "سبام" };
-      if (r === "comment deleted on the platform") return { cls: "closed", label: "اتمسح" };
-      return { cls: "closed", label: "اتقفل" };
-    default:
-      return { cls: "", label: "جديد" };
-  }
-}
-
-/** How a teammate is called on screen: the part of the email people recognize. */
-const nameOf = (m: { id: string; email: string | null }) => m.email?.split("@")[0] ?? `عضو ${m.id.slice(0, 4)}`;
+const query = (sp: SP) => new URLSearchParams(Object.entries(sp).filter((e): e is [string, string] => typeof e[1] === "string" && e[1] !== "")).toString();
+const href = (sp: SP) => (query(sp) ? `/inbox?${query(sp)}` : "/inbox");
 
 export default async function InboxPage({ searchParams }: { searchParams: Promise<SP> }) {
-  const { ws, user } = await requirePage();
-  const sp = await searchParams;
-  const platform = sp.p === "facebook" || sp.p === "instagram" ? (sp.p as Platform) : undefined;
+  const [{ ws, user, role }, sp, t, c, f] = await Promise.all([requirePage(), searchParams, getText(inbox), getText(common), getFormat()]);
   const focusCounts = await countFocus(ws.id, user.id);
   // Without the columns behind it (migration 0012) a focus would be an error, so it is ignored.
-  const focus = focusCounts ? FOCUS.find((f) => f.id === sp.f)?.id : undefined;
-  // Searching, or picking a focus, looks everywhere unless a tab was picked.
-  const tab: Bucket = TABS.some((t) => t.id === sp.t) ? (sp.t as Bucket) : sp.q || focus ? "all" : "wait";
-  const kind = sp.k === "comment" || sp.k === "message" ? sp.k : undefined;
+  const q = inboxQuery(focusCounts ? sp : { ...sp, f: undefined });
+  const usual = inboxQuery({ f: q.focus, q: q.search }).bucket;
+  const inTab = (b: typeof q.bucket) => (b === usual ? undefined : b);
+  /** The address without the open conversation: what the list is made of. */
+  const base: SP = { p: q.platform, k: q.kind, t: inTab(q.bucket), f: q.focus, q: q.search };
 
-  const [list, channels, counts, members] = await Promise.all([
-    listConversations(ws.id, { platform, kind, bucket: tab, search: sp.q, focus, userId: user.id }),
+  const [first, channels, counts, members] = await Promise.all([
+    inboxPage(ws, user.id, q),
     listChannels(ws.id),
-    countBuckets(ws.id, { platform, kind }),
+    countBuckets(ws.id, { platform: q.platform, kind: q.kind }),
     listMembers(ws.id).catch((err) => (log.error("[inbox] team not read:", err), [])),
   ]);
-  const names = new Map(members.map((m) => [m.id, nameOf(m)]));
+  /** How a teammate is called on screen: the part of the email people recognize. */
+  const team = members.map((m) => ({ id: m.id, name: m.email?.split("@")[0] ?? t.member(m.id.slice(0, 4)) }));
 
+  /** What this person writes needs an admin first. The server decides again when it is sent. */
+  const asks = role === "member" && !membersMaySend(ws);
   const conv = sp.c ? await findConversation(ws.id, sp.c).catch(() => null) : null;
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
   let open: React.ReactNode = null;
@@ -114,142 +62,81 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
     open = (
       <Conversation
         key={`${conv.id}-${draft?.id ?? "none"}`}
-        backHref={href(sp, { c: undefined })}
+        backHref={href(base)}
         me={user.id}
-        team={focusCounts ? members.map((m) => ({ id: m.id, name: nameOf(m) })) : []}
+        team={focusCounts ? team : []}
         conv={{
-          id: conv.id,
-          kind: conv.kind,
-          platform: conv.platform,
-          status: conv.status,
-          category: conv.category,
-          contactName: conv.contact_name,
-          postText: conv.post_text,
-          error: conv.error,
-          decisionReason: conv.decision_reason,
+          id: conv.id, kind: conv.kind, platform: conv.platform, status: conv.status, category: conv.category, contactName: conv.contact_name, postText: conv.post_text, error: conv.error, decisionReason: conv.decision_reason,
           channelName: channel.platform === "instagram" ? (channel.username ?? channel.name) : channel.name,
           canSend: conv.kind === "comment" || canReplyPrivately(conv.last_inbound_at),
-          stuck: isStuck(conv),
-          assignedTo: conv.assigned_to ?? null,
+          stuck: isStuck(conv), assignedTo: conv.assigned_to ?? null, moved: Boolean(channel.moved_at), connected: channel.status === "active",
         }}
         unknownSend={unknown && { text: unknown.text, at: unknown.started_at }}
         messages={messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name, files: files[m.id] ?? [] }))}
-        draft={draft && { id: draft.id, text: draft.final_text ?? draft.text, confidence: draft.confidence, failed: Boolean(draft.error) }}
+        draft={draft && { id: draft.id, text: draft.final_text ?? draft.text, confidence: draft.model === PERSON ? null : draft.confidence, failed: Boolean(draft.error), byPerson: draft.model === PERSON }}
+        asks={{ typed: asks, draft: asks && (draft?.model === PERSON || !panel.approval || !mayDecide(ws, role, panel.approval.risk)) }}
         panel={panel}
         unreadUpTo={conv.unread ? conv.last_inbound_at : null}
       />
     );
   }
 
+  const connected = channels.some((x) => x.status === "active");
+  const filtered = Boolean(q.search || q.focus || q.kind || q.platform);
+  const empty = !connected ? (
+    <Empty icon="link" title={t.notConnected} action={<LinkButton tone="primary" href="/accounts">{t.connect}</LinkButton>}>{t.notConnectedHint}</Empty>
+  ) : (
+    <Empty compact icon={q.search ? "search" : "inbox"} title={q.search ? t.emptySearch : filtered ? t.emptyFilter : t.empty[q.bucket]} action={filtered && <LinkButton size="sm" href="/inbox">{c.clear}</LinkButton>}>
+      {q.search ? t.emptySearchHint : filtered ? null : t.emptyHint}
+    </Empty>
+  );
+
   return (
-    <div className={`main${open ? " has-thread" : ""}`}>
+    <main id="content" tabIndex={-1} className={cx(s.board, open && s.hasThread)}>
       <AutoRefresh />
-      <section className="panel list" aria-label="المحادثات">
-        <div className="head">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <h1>صندوق الوارد</h1>
-            <nav className="platforms" aria-label="المنصة">
-              {PLATFORMS.map((p) => (
-                <Link key={p ?? "all"} href={href(sp, { p, c: undefined })} className={platform === p ? "on" : ""} aria-current={platform === p ? "true" : undefined}>
-                  {p ? PLATFORM_AR[p] : "الكل"}
-                </Link>
-              ))}
-            </nav>
+      <section className={s.list} aria-label={t.list}>
+        <div className={s.head}>
+          <div className={s.headTop}>
+            {open ? <h2>{t.title}</h2> : <h1>{t.title}</h1>}
+            <Chips
+              label={t.platform}
+              items={(["facebook", "instagram"] as const).map((p) => ({ id: p, label: c.platform[p], href: href({ ...base, p: q.platform === p ? undefined : p }), on: q.platform === p }))}
+            />
           </div>
-          <form className="search" action="/inbox" role="search">
-            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-              <circle cx="11" cy="11" r="7" />
-              <path d="M20 20l-3.5-3.5" />
-            </svg>
-            <label className="sr" htmlFor="q">
-              بحث
-            </label>
-            <input id="q" name="q" type="search" defaultValue={sp.q ?? ""} placeholder="دوّر باسم أو كلمة" />
-            {platform && <input type="hidden" name="p" value={platform} />}
-            {kind && <input type="hidden" name="k" value={kind} />}
-            {focus && <input type="hidden" name="f" value={focus} />}
+          <form className={s.search} action="/inbox" role="search">
+            <Icon name="search" size={17} />
+            <input name="q" type="search" key={q.search ?? ""} defaultValue={q.search ?? ""} placeholder={t.searchLabel} aria-label={t.searchLabel} dir="auto" maxLength={100} />
+            {(["p", "k", "f"] as const).map((k) => base[k] && <input key={k} type="hidden" name={k} value={base[k]} />)}
           </form>
-          <nav className="buckets" aria-label="حالة المحادثات">
-            {TABS.map((t) => (
-              <Link
-                key={t.id}
-                href={href(sp, { t: t.id === "wait" ? undefined : t.id, c: undefined })}
-                className={`${tab === t.id ? "on" : ""} b-${t.id}`}
-                aria-current={tab === t.id ? "page" : undefined}
-                title={t.hint}
-              >
-                <span>{t.label}</span>
-                <span className="n">{counts[t.id].toLocaleString("ar-EG")}</span>
+          <nav className={s.buckets} aria-label={t.status}>
+            {(["wait", "auto", "answered", "closed", "all"] as const).map((b) => (
+              <Link key={b} href={href({ ...base, t: inTab(b) })} className={cx(q.bucket === b && s.on)} aria-current={q.bucket === b ? "page" : undefined} title={t.bucket[b].hint}>
+                <span>{t.bucket[b].label}</span>
+                <b>{f.num(counts[b])}</b>
               </Link>
             ))}
           </nav>
-          <div className="kinds" role="group" aria-label="تصفية">
-            {focusCounts &&
-              FOCUS.map((f) => (
-                <Link key={f.id} href={href(sp, { f: focus === f.id ? undefined : f.id, c: undefined })} className={focus === f.id ? "on" : ""} aria-current={focus === f.id ? "true" : undefined} title={f.hint}>
-                  {f.label}
-                  {focusCounts[f.id] > 0 && <b>{num(focusCounts[f.id])}</b>}
-                </Link>
-              ))}
-            {KINDS.map((k) => (
-              <Link key={k.id} href={href(sp, { k: kind === k.id ? undefined : k.id, c: undefined })} className={kind === k.id ? "on" : ""} aria-current={kind === k.id ? "true" : undefined}>
-                {k.label}
-              </Link>
-            ))}
-          </div>
+          <Chips
+            label={t.filter}
+            items={[
+              ...(focusCounts
+                ? (["unread", "important", "mine"] as const).map((x) => ({ id: x, label: t.focus[x].label, title: t.focus[x].hint, count: focusCounts[x], href: href({ ...base, f: q.focus === x ? undefined : x }), on: q.focus === x }))
+                : []),
+              ...(["comment", "message"] as const).map((k) => ({ id: k, label: t.kinds[k], href: href({ ...base, k: q.kind === k ? undefined : k }), on: q.kind === k })),
+            ]}
+          />
         </div>
-        <ConversationList
-          items={list.map((c): ListItem => ({
-            id: c.id,
-            href: href(sp, { c: c.id }),
-            on: c.id === sp.c,
-            quiet: !WAITING.includes(c.status) && !isStuck(c),
-            name: c.contact_name ?? "بدون اسم",
-            initial: initialOf(c.contact_name),
-            platform: c.platform,
-            time: timeAgo(c.last_message_at),
-            text: c.last_message_text ?? "",
-            source: `${c.kind === "comment" ? "كومنت" : "رسالة"} ${PLATFORM_AR[c.platform] ?? c.platform}`,
-            tag: tagFor(c),
-            unread: Boolean(c.unread) && c.id !== sp.c,
-            important: c.priority === 2 && (WAITING.includes(c.status) || c.status === "new"),
-            owner: c.assigned_to ? (c.assigned_to === user.id ? "عندك" : (names.get(c.assigned_to) ?? "عضو سابق")) : null,
-          }))}
-          empty={
-            <div className="empty">
-              {channels.some((c) => c.status === "active") ? (
-                <p>
-                  {sp.q
-                    ? "مفيش نتايج للبحث ده."
-                    : focus
-                      ? "مفيش محادثات بالتصفية دي."
-                    : tab === "wait"
-                      ? "مفيش حاجة مستنياك دلوقتي."
-                      : tab === "auto"
-                        ? "مفيش حاجة في الطابور دلوقتي."
-                        : "مفيش محادثات هنا."}
-                </p>
-              ) : (
-                <>
-                  <p>اربط صفحة فيسبوك (وحساب إنستجرام المربوط بيها) عشان الكومنتات والرسايل توصل هنا.</p>
-                  <a className="btn primary" href="/accounts">
-                    اربط صفحة
-                  </a>
-                </>
-              )}
-            </div>
-          }
-        />
+        <List key={query(base)} first={first} open={conv && channel ? rowOf(conv) : null} filters={query(base)} me={user.id} team={team} asks={asks} now={Date.now()} empty={empty} />
       </section>
 
       {open ?? (
-        <main className="panel thread">
-          <div className="pick-one">
-            <h2>{counts.wait ? `${num(counts.wait)} محادثة مستنياك` : "مفيش حاجة مستنياك"}</h2>
-            <p className="muted">{counts.wait ? "اختار محادثة من القايمة، وهتلاقي جنبها رأي المساعد فيها." : "أول ما ييجي كومنت أو رسالة، هتظهر في القايمة."}</p>
-          </div>
-        </main>
+        <section className={cx(s.thread, s.none)}>
+          {sp.c && <Notice tone="warning">{t.gone}</Notice>}
+          <Empty icon="message-square" title={t.chooseTitle(counts.wait)}>
+            {t.chooseHint(counts.wait)}
+          </Empty>
+        </section>
       )}
-    </div>
+    </main>
   );
 }

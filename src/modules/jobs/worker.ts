@@ -27,13 +27,14 @@ export interface WorkSummary {
   failed: number;
 }
 
-export async function runJobs(deadline: number, handlers: typeof HANDLERS = HANDLERS): Promise<WorkSummary> {
+/** `claim`: which jobs it may take. The scheduler's worker takes any that is due. */
+export async function runJobs(deadline: number, handlers: typeof HANDLERS = HANDLERS, claim: typeof claimJobs = claimJobs): Promise<WorkSummary> {
   const worker = randomUUID();
   const sum: WorkSummary = { ran: 0, succeeded: 0, retried: 0, failed: 0 };
   const running = new Set<Promise<void>>();
   const timeLeft = () => deadline - Date.now() > MIN_TIME_MS;
   while (timeLeft()) {
-    const got = running.size < PARALLEL ? await claimJobs(worker, PARALLEL - running.size, LEASE_SECONDS).catch(orWait(running)) : [];
+    const got = running.size < PARALLEL ? await claim(worker, PARALLEL - running.size, LEASE_SECONDS).catch(orWait(running)) : [];
     for (const job of got) {
       sum.ran++;
       const p: Promise<void> = runOne(job, deadline, handlers)

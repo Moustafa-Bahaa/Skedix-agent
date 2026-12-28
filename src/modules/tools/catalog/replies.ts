@@ -58,7 +58,7 @@ export const replyToPrivateMessage = replyTool("reply_to_private_message", "Answ
 async function send(scope: ToolScope, text: string): Promise<Done<z.infer<typeof Sent>>> {
   const { ws, channel, conv, msg, ownerActed, approval } = scope;
   if (approval) {
-    const out = await sendDecidedReply({ ws, channel, conv, target: msg, actor: approval.by }, text, approval.draftId ? await getDraft(approval.draftId) : null);
+    const out = await sendDecidedReply({ ws, channel, conv, target: msg }, text, approval.draftId ? await getDraft(approval.draftId) : null, { approval });
     if (out.status === "sent" || out.status === "already_sent") return { output: { status: "sent" }, detail: "sent" };
     if (out.status === "unknown") return { output: { status: "unknown" }, detail: "unknown", outcome: "unknown" };
     if (out.status !== "busy") return { output: { status: out.status }, detail: out.status, outcome: "not_done" };

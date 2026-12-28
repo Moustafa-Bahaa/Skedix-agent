@@ -13,7 +13,7 @@ export type NewApproval = Pick<
   ApprovalRow,
   "workspace_id" | "conversation_id" | "message_id" | "draft_id" | "agent_execution_id" | "tool" | "input" | "content" | "fingerprint" | "reason" | "risk" | "risk_reasons" | "permissions" | "expires_at"
 > &
-  Partial<Pick<ApprovalRow, "status" | "decided_by" | "decided_at" | "execution_started_at">>;
+  Partial<Pick<ApprovalRow, "status" | "decided_by" | "decided_at" | "execution_started_at" | "created_by" | "executed_by">>;
 
 /** Null when the draft (or the same action on this conversation) already has an open one. */
 export async function insertApproval(a: NewApproval): Promise<ApprovalRow | null> {
@@ -50,7 +50,7 @@ export async function wasRejected(draftId: string): Promise<boolean> {
   return (check(await table().select("id").eq("draft_id", draftId).eq("status", "rejected").limit(1)) as unknown[]).length > 0;
 }
 
-type Patch = Partial<Pick<ApprovalRow, "status" | "decided_by" | "decided_at" | "note" | "execution_started_at" | "executed_at" | "error" | "error_code">>;
+type Patch = Partial<Pick<ApprovalRow, "status" | "decided_by" | "decided_at" | "note" | "execution_started_at" | "executed_by" | "executed_at" | "error" | "error_code">>;
 
 /** Moves a request on, only from `from`. `fresh`: only if nobody started on it and it has not expired. Null when it was not there any more. */
 export async function moveApproval(workspaceId: string, id: string, from: ApprovalStatus, patch: Patch, o: { fresh?: boolean } = {}): Promise<ApprovalRow | null> {

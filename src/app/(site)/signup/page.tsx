@@ -1,28 +1,36 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { getText } from "@/i18n/server";
+import { auth } from "@/i18n/text/auth";
+import { signupsOpen } from "@/lib/signups";
 import AuthForm from "../AuthForm";
+import AuthFrame from "../AuthFrame";
 
-export const metadata: Metadata = { title: "حساب جديد · Skedix Agent" };
+export const generateMetadata = async (): Promise<Metadata> => ({ title: `${(await getText(auth)).signup.page} · Skedix Agent` });
 
-export default function SignupPage() {
+export default async function SignupPage() {
+  const t = await getText(auth);
+  if (!signupsOpen())
+    return (
+      <AuthFrame title={t.closed.title} hint={t.closed.hint}>
+        <p>
+          <Link href="/">{t.closed.home}</Link>
+        </p>
+        <p>
+          {t.signup.other} <Link href="/login">{t.signup.otherLink}</Link>
+        </p>
+      </AuthFrame>
+    );
   return (
-    <main className="auth">
-      <div className="panel">
-        <div className="brand-mark" style={{ padding: 0 }}>
-          <div className="logo" aria-hidden="true">S</div>
-          <div>
-            <h1>حساب جديد</h1>
-            <p className="muted">كومنتات ورسايل صفحاتك في مكان واحد، وردود جاهزة تراجعها وتبعتها.</p>
-          </div>
-        </div>
-        <AuthForm mode="signup" next="/onboarding" />
-        <p className="muted">
-          عندك حساب؟ <Link href="/login">ادخل</Link>
-        </p>
-        <p className="muted">
-          لما تعمل حساب، إنت موافق على <a href="/terms">الشروط</a> و<a href="/privacy">سياسة الخصوصية</a>.
-        </p>
-      </div>
-    </main>
+    <AuthFrame title={t.signup.title} hint={t.signup.hint}>
+      <AuthForm mode="signup" next="/onboarding" />
+      <p>
+        {t.agree} <a href="/terms">{t.terms}</a> {t.and}
+        <a href="/privacy">{t.privacy}</a>.
+      </p>
+      <p>
+        {t.signup.other} <Link href="/login">{t.signup.otherLink}</Link>
+      </p>
+    </AuthFrame>
   );
 }

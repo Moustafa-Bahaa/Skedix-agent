@@ -1,4 +1,5 @@
 import { AppError, DatabaseError, PlatformError } from "@/shared/errors";
+import { reason } from "@/shared/log";
 
 /** What kind of failure stopped an event, and whether trying again can help. */
 export type FailureKind = "invalid" | "permission" | "platform" | "rate_limited" | "database" | "service" | "refused" | "interrupted" | "internal";
@@ -17,7 +18,7 @@ const RATE_LIMIT_WAIT_MS = 20 * 60_000;
 const QUOTA_WAIT_MS = 10 * 60_000;
 
 export function classifyFailure(err: unknown): Failure {
-  const message = (err instanceof Error ? err.message : String(err)).slice(0, 1000);
+  const message = reason(err, 1000);
   const fail = (kind: FailureKind, retryable: boolean, waitMs?: number): Failure => ({ kind, retryable, message, ...(waitMs ? { waitMs } : {}) });
   if (err instanceof PlatformError && err.rateLimited) return { ...fail("rate_limited", true), waitMs: RATE_LIMIT_WAIT_MS };
   if (err instanceof PlatformError) return err.permission ? fail("permission", false) : fail("platform", !err.gone && !err.refused);

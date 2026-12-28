@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { minutesAgo, newWorld, world } from "./helpers/world";
+import { getChannel, minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
@@ -7,7 +7,7 @@ import { GET as cronDaily, maxDuration as dailyLimit } from "../src/app/api/cron
 import { GET as cronSync, maxDuration as syncLimit } from "../src/app/api/cron/sync/route";
 import { NextRequest } from "next/server";
 import { claimJobs, purgeJobs, settleJob } from "../src/lib/job-store";
-import { getChannel, updateChannel } from "../src/lib/db";
+import { updateChannel } from "../src/lib/db";
 import { syncWorkspace } from "../src/lib/sync";
 import { approve } from "../src/modules/approvals/decisions";
 import { requestAction } from "../src/modules/approvals/requests";
@@ -498,7 +498,7 @@ describe("without the new table (migration 0011 not run)", () => {
   it("comments are read, failures are marked, and the daily call still works", async () => {
     await world.setup({ auto: false });
     world.comments = [{ id: "C1", text: "جامد", at: new Date().toISOString() }];
-    world.dbFault = (r) => /jobs/.test(r.path);
+    world.dbFault = (r) => /jobs/.test(r.path) && "PGRST205"; // what PostgREST says about a table that isn't there
     expect(await cron(cronSync)).toHaveProperty("direct");
     expect((await conv()).status).toBe("pending_approval");
     world.onModel = async () => { throw new Error("busy"); };

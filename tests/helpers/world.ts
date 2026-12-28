@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import { encryptSecret } from "../../src/lib/crypto";
+import { connectChannel, releaseChannel } from "../../src/lib/db";
 import type { ChannelRow, Platform, WorkspaceRow } from "../../src/shared/types";
 import { FakePostgrest } from "./fake-postgrest";
 
@@ -35,7 +36,7 @@ export type SendMode =
   | "drop" // the connection dies and nothing was posted
   | "reject"; // Meta says no
 
-export interface OwnReply { id: string; target: string; text: string; at: string }
+export interface OwnReply { id: string; target: string; text: string; at: string; /** The page token it was sent with. */ token?: string }
 export interface MetaComment { id: string; text: string; at: string; name?: string }
 
 export class World {
@@ -45,6 +46,32 @@ export class World {
   /** Whether Meta's read API shows the replies we posted. */
   readable = true;
   comments: MetaComment[] = [];
+  /** The account's posts. Every comment is on the first one. */
+  posts = ["POST1"];
+  /** Comments Meta answers with an error for, by id. */
+  unreadable: Record<string, { code: number; message: string }> = {};
+  /** Replies of other people under a comment, before the account's own: Meta shows 50 at a time. */
+  crowd: Record<string, number> = {};
+  /** Threads Meta answers for with something else than it should, by id. */
+  halfAnswers: Record<string, unknown> = {};
+  /** What Meta answers to a batch as a whole, asked once for each. */
+  batchFault: ((size: number) => { code: number; message: string } | "drop" | null) | null = null;
+  /** Reads Meta leaves unanswered inside a batch ("null"), by id. */
+  skipped = new Set<string>();
+  /** Sizes of the batches Meta got. */
+  batches: number[] = [];
+  /** Comments hidden on the platform, and with whose token. */
+  hidden: { target: string; token: string }[] = [];
+  /** The page token Meta gives to whoever connects the page now. */
+  pageToken = "tok";
+  /** Private chats as Meta's read API lists them. */
+  /** Meta says whether a comment is hidden. False: it can't be read. */
+  hiddenReadable = true;
+  /** What Meta answers when a comment was hidden. */
+  hideAnswer: Row = { success: true };
+  /** Meta's answer when it won't list the page's chats. */
+  threadsFault: { code: number; message: string } | null = null;
+  threads: { person: string; messages: { id: string; text: string; at: string; fromPage?: boolean }[] }[] = [];
   telegram: string[] = [];
   /** What Telegram answers instead of taking the message. */
   telegramFault: { status: number; description: string } | null = null;
@@ -52,11 +79,17 @@ export class World {
   metaFault: { code: number; message: string } | null = null;
   /** Calls Meta got. */
   metaCalls = 0;
+  /** Requests the database got. */
+  dbCalls = 0;
+  /** How long Meta and the database take to answer, in ms. */
+  latency = { meta: 0, db: 0 };
   account = { name: "page", username: "page" };
   /** Meta refuses to list posts and comments. */
   listFault = false;
-  /** Return true to fail a database request before it runs. */
-  dbFault: ((r: { method: string; path: string; body: Row }) => boolean) | null = null;
+  /** Return true to fail a database request before it runs, or the code it fails with. */
+  dbFault: ((r: { method: string; path: string; body: Row }) => boolean | string) | null = null;
+  /** Awaited at every call to Meta, before its answer. Throwing cuts the connection. */
+  onMeta: ((path: string) => Promise<void> | void) | null = null;
   /** Awaited while Meta handles a send, to widen race windows. */
   sendDelay = 5;
   cls: Row = { category: "praise", faqId: null, mentionsMoneyOrPromise: false, isHostile: false, confidence: 0.95, reason: "" };
@@ -78,30 +111,48 @@ export class World {
 
   private meta(method: string, url: URL, init?: RequestInit): Promise<Response> | Response {
     const parts = url.pathname.split("/").filter(Boolean).slice(1);
-    if (method === "POST") return this.metaSend(parts, init);
+    if (parts[0] === "oauth") return Response.json({ access_token: "user-token" });
+    if (parts[1] === "accounts") return Response.json({ data: [{ id: "ACC", name: "page", access_token: this.pageToken }] });
+    if (parts[1] === "subscribed_apps") return Response.json({ success: true });
+    if (method === "POST" && !parts.length) return this.batch(new URLSearchParams(String(init?.body)));
+    if (method === "POST") return this.metaSend(parts, init, url);
     const from = { id: "ACC", username: "page" };
-    if (url.searchParams.has("ids")) {
-      const out: Row = {};
-      for (const id of url.searchParams.get("ids")!.split(",")) {
-        const own = this.readable ? this.sent.filter((s) => s.target === id) : [];
-        out[id] = {
-          id,
-          replies: { data: own.map((s) => ({ id: s.id, text: s.text, timestamp: s.at, username: "page", from })) },
-          comments: { data: own.map((s) => ({ id: s.id, message: s.text, created_time: s.at, from })) },
-        };
-      }
-      return Response.json(out);
+    const under = (id: string, start: number) => {
+      const crowd = Array.from({ length: this.crowd[id] ?? 0 }, (_, i) => ({ id: `${id}_x${i}`, text: "كلام", at: new Date(0).toISOString(), username: "ali", from: { id: "U2", username: "ali" } }));
+      const own = this.readable ? this.sent.filter((s) => s.target === id).map((s) => ({ id: s.id, text: s.text, at: s.at, username: "page", from })) : [];
+      const all = [...crowd, ...own];
+      return {
+        data: all.slice(start, start + 50).map((x) => ({ id: x.id, text: x.text, message: x.text, timestamp: x.at, created_time: x.at, username: x.username, from: x.from })),
+        paging: all.length > start + 50 ? { cursors: { after: String(start + 50) }, next: "x" } : {},
+      };
+    };
+    if (parts.length === 1 && this.unreadable[parts[0]]) return Response.json({ error: this.unreadable[parts[0]] }, { status: 400 });
+    if (parts.length === 1 && /^id,(comment_count,)?(replies|comments)\./.test(url.searchParams.get("fields") ?? "")) return Response.json(this.halfAnswers[parts[0]] ?? { id: parts[0], replies: under(parts[0], 0), comments: under(parts[0], 0) });
+    if (this.crowd[parts[0]] && /^(replies|comments)$/.test(parts[1] ?? "")) return Response.json(under(parts[0], Number(url.searchParams.get("after") ?? 0)));
+    const asked = url.searchParams.get("fields");
+    if (asked === "is_hidden" || asked === "hidden") {
+      if (!this.hiddenReadable) return Response.json({ error: { message: "Please retry", code: 2 } }, { status: 500 });
+      return Response.json({ id: parts[0], [asked]: this.hidden.some((h) => h.target === parts[0]) });
     }
     const edge = parts[1];
     if (this.listFault && ["media", "posts", "comments"].includes(edge)) return Response.json({ error: { message: "limit reached", code: 4 } }, { status: 400 });
     if (url.searchParams.get("after") === "EXPIRED") return Response.json({ error: { message: "Invalid cursor", code: 100 } }, { status: 400 });
-    if (edge === "media" || edge === "posts") return Response.json({ data: [{ id: "POST1", comments_count: this.comments.length }] });
+    if (edge === "media" || edge === "posts") return Response.json({ data: this.posts.map((id) => ({ id, comments_count: Math.max(this.comments.length, this.posts.length > 1 ? 1 : 0) })) });
+    if (edge === "conversations" && !url.searchParams.has("user_id")) {
+      if (this.threadsFault) return Response.json({ error: this.threadsFault }, { status: 400 });
+      return Response.json({
+        data: this.threads.map((t) => ({
+          updated_time: t.messages.at(-1)!.at,
+          messages: { data: [...t.messages].reverse().map((m) => ({ id: m.id, message: m.text, created_time: m.at, from: { id: m.fromPage ? "ACC" : t.person, name: "ali" } })) },
+        })),
+      });
+    }
     if (edge === "conversations") {
       const own = this.readable ? this.sent.filter((s) => s.target === url.searchParams.get("user_id")) : [];
       return Response.json({ data: [{ id: "T1", messages: { data: own.map((s) => ({ id: s.id, message: s.text, created_time: s.at, from })) } }] });
     }
     if (edge === "comments") {
-      const all = [...this.comments].sort((a, b) => b.at.localeCompare(a.at));
+      const all = (parts[0] === this.posts[0] ? [...this.comments] : []).sort((a, b) => b.at.localeCompare(a.at));
       const start = Number(url.searchParams.get("after") ?? 0);
       const page = all.slice(start, start + 50);
       const more = start + 50 < all.length;
@@ -113,20 +164,47 @@ export class World {
     return Response.json({ id: parts[0], message: "نص البوست", caption: "نص البوست", name: "ali" });
   }
 
-  private async metaSend(parts: string[], init?: RequestInit): Promise<Response> {
+  /** Many reads in one request, each with its own answer. */
+  private async batch(form: URLSearchParams): Promise<Response> {
+    const asked = JSON.parse(form.get("batch")!) as { method: string; relative_url: string }[];
+    this.batches.push(asked.length);
+    const fault = this.batchFault?.(asked.length);
+    if (fault === "drop") throw new TypeError("fetch failed");
+    if (fault) return Response.json({ error: fault }, { status: 400 });
+    return Response.json(
+      await Promise.all(
+        asked.map(async ({ relative_url }) => {
+          const url = new URL(`https://graph.facebook.com/v0/${relative_url}`);
+          if (this.skipped.has(url.pathname.split("/")[2])) return null;
+          const res = await this.meta("GET", url);
+          return { code: res.status, body: await res.text() };
+        }),
+      ),
+    );
+  }
+
+  private async metaSend(parts: string[], init: RequestInit | undefined, url: URL): Promise<Response> {
     const mode = this.send;
     await wait(this.sendDelay);
     if (mode === "reject") return Response.json({ error: { message: "Invalid parameter", code: 100 } }, { status: 400 });
     if (mode === "drop") throw new TypeError("fetch failed");
     let target = parts[0];
     let text: string;
+    const form = parts[1] === "messages" ? null : new URLSearchParams(String(init?.body));
+    const token = form?.get("access_token") ?? url.searchParams.get("access_token") ?? "";
+    if (form && (form.has("is_hidden") || form.has("hide"))) {
+      this.hidden.push({ target, token });
+      if (mode === "accept_then_drop") throw new TypeError("fetch failed");
+      if (mode === "accept_then_500") return Response.json({ error: { message: "Please retry", code: 2 } }, { status: 500 });
+      return Response.json(this.hideAnswer);
+    }
     if (parts[1] === "messages") {
       const b = JSON.parse(String(init?.body));
       target = b.recipient.id;
       text = b.message.text;
-    } else text = new URLSearchParams(String(init?.body)).get("message") ?? "";
+    } else text = form!.get("message") ?? "";
     const id = `REPLY_${++this.n}`;
-    this.sent.push({ id, target, text, at: new Date().toISOString() });
+    this.sent.push({ id, target, text, at: new Date().toISOString(), token });
     if (mode === "accept_then_drop") throw new TypeError("fetch failed");
     if (mode === "accept_then_500") return Response.json({ error: { message: "Please retry", code: 2 } }, { status: 500 });
     return Response.json(parts[1] === "messages" ? { message_id: id } : { id });
@@ -142,8 +220,10 @@ export class World {
     if (url.origin === DB_URL) {
       const path = url.pathname.replace("/rest/v1/", "");
       const body = init?.body ? JSON.parse(String(init.body)) : {};
-      await wait(Math.random() * 4);
-      if (this.dbFault?.({ method, path, body })) return Response.json({ message: "database is down", code: "XX000" }, { status: 503 });
+      this.dbCalls++;
+      await wait(this.latency.db || Math.random() * 4);
+      const fault = this.dbFault?.({ method, path, body });
+      if (fault) return Response.json({ message: "database is down", code: fault === true ? "XX000" : fault }, { status: 503 });
       const headers = new Headers(init?.headers);
       if (!REAL) return this.fake.handle(method, url, headers, body);
       headers.delete("authorization");
@@ -157,8 +237,10 @@ export class World {
     }
     if (url.hostname === "graph.facebook.com") {
       this.metaCalls++;
+      if (this.latency.meta) await wait(this.latency.meta);
+      await this.onMeta?.(url.pathname);
       if (this.metaFault) return Response.json({ error: this.metaFault }, { status: 400 });
-      if (/\/ACC$/.test(url.pathname) && !url.searchParams.has("ids")) return Response.json({ id: "ACC", ...this.account });
+      if (/\/ACC$/.test(url.pathname)) return Response.json({ id: "ACC", ...this.account });
       return this.meta(method, url, init);
     }
     if (MODEL_HOSTS.includes(url.hostname)) {
@@ -261,4 +343,15 @@ export function geminiSays(body: Row, o: { text?: string; model?: string } = {})
     candidates: [{ content: { role: "model", parts: [{ text: o.text ?? JSON.stringify(data) }] }, finishReason: "STOP" }],
     modelVersion: o.model ?? "gemini-3.5-flash-lite", usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 40, thoughtsTokenCount: 10 },
   });
+}
+
+/** Moves a page to another workspace the way it really happens: one lets it go, the other connects it. Returns the new workspace's row. */
+export async function movePage(ch: ChannelRow, to: { id: string }): Promise<ChannelRow> {
+  await releaseChannel(ch.workspace_id, ch.id);
+  return connectChannel({ ...ch, workspace_id: to.id }, "00000000-0000-4000-8000-0000000000aa");
+}
+
+/** A page as it is in the database now, whoever it belongs to. */
+export async function getChannel(id: string): Promise<ChannelRow> {
+  return (await world.rows("channels")).find((c) => c.id === id) as unknown as ChannelRow;
 }

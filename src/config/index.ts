@@ -54,6 +54,11 @@ const EnvSchema = z.object({
   // Vercel sends this as "Authorization: Bearer <CRON_SECRET>" to the daily cron route.
   CRON_SECRET: z.string().default(""),
 
+  // New customers. Closed unless this says "true". People who are in a workspace already are not touched.
+  SIGNUPS_OPEN: z.string().default("").transform((v) => v.trim().toLowerCase() === "true"),
+  // While closed: the emails that may start a workspace anyway, with commas between them.
+  SIGNUPS_ALLOWED: z.string().default("").transform((v) => v.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)),
+
   REPORT_CRON: z.string().default("0 10 * * 6"), // Saturday 10:00
   REPORT_TIMEZONE: z.string().default("Africa/Cairo"),
 }).superRefine((e, ctx) => {
@@ -110,6 +115,11 @@ export function metaConfig() {
 export function telegramConfig() {
   const e = env();
   return { botToken: e.TELEGRAM_BOT_TOKEN, botUsername: e.TELEGRAM_BOT_USERNAME, webhookSecret: e.TELEGRAM_WEBHOOK_SECRET };
+}
+
+export function signupConfig() {
+  const e = env();
+  return { open: e.SIGNUPS_OPEN, allowed: e.SIGNUPS_ALLOWED };
 }
 
 export function scheduleConfig() {

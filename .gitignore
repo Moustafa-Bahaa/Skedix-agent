@@ -5,8 +5,6 @@ out/
 .env.local
 .env*.local
 .local/
-# Written by "next dev"
-AGENTS.md
 *.tsbuildinfo
 next-env.d.ts
 coverage/
@@ -14,3 +12,9 @@ coverage/
 # What "npm run eval" measured on this machine
 evals/results/
 .vitest/
+
+# A copy of the database, and the key to one, never belong here
+*.dump
+*.tar.enc
+*.pem
+*.key

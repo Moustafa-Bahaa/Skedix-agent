@@ -1,9 +1,10 @@
 import { createHmac } from "node:crypto";
 import { metaConfig, tokenEncryptionKey } from "@/config";
 import { PlatformError } from "@/shared/errors";
-import type { ChannelRow, PostMetrics } from "@/shared/types";
+import type { ChannelRow, IncomingMessage, PostMetrics } from "@/shared/types";
 import { decryptSecret } from "../crypto";
 import { callOut } from "../external";
+import { ATTACHMENT_TEXT } from "./adapters/shared";
 
 /**
  * Graph API client. Every call runs with the Page token of one channel
@@ -56,7 +57,7 @@ function appSecretProof(token: string) {
 }
 
 export function channelToken(ch: Pick<ChannelRow, "access_token" | "name">): string {
-  if (!ch.access_token) throw new PlatformError(`${ch.name} محتاجة تتربط تاني من الإعدادات`, { permission: true });
+  if (!ch.access_token) throw new PlatformError(`${ch.name} محتاجة تتربط تاني من الإعدادات`, { permission: true }, { name: ch.name });
   return decryptSecret(ch.access_token, tokenEncryptionKey());
 }
 
@@ -89,6 +90,30 @@ export async function graph<T>(
     throw new GraphError(body.error?.message ?? `Graph API ${res.status}`, res.status, body.error?.code);
   }
   return body;
+}
+
+/** Meta takes this many reads in one request. */
+export const BATCH_SIZE = 50;
+
+/**
+ * Many reads in one request (Graph API batch). Each has an answer of its own, in order: what was
+ * asked for, the error for that one alone, or null when Meta ran out of time for it. Throws when
+ * the request as a whole failed. Meta counts every read in it towards its limits.
+ */
+export async function graphMany<T>(reads: { path: string; params: Record<string, string> }[], token: string): Promise<(T | GraphError | null)[]> {
+  const batch = reads.map((r) => ({ method: "GET", relative_url: `${r.path}?${new URLSearchParams(r.params)}` }));
+  const res = await graph<({ code: number; body: string } | null)[]>("", token, { method: "POST", params: { batch: JSON.stringify(batch), include_headers: "false" } });
+  if (!Array.isArray(res) || res.length !== reads.length) throw new GraphNetworkError("Graph API: the answer doesn't fit the batch");
+  return res.map((one) => {
+    if (!one) return null;
+    let body: { error?: { message: string; code: number } } & T;
+    try {
+      body = JSON.parse(one.body);
+    } catch {
+      return null;
+    }
+    return one.code >= 400 || body.error ? new GraphError(body.error?.message ?? `Graph API ${one.code}`, one.code, body.error?.code) : body;
+  });
 }
 
 // ---------- Reading ----------
@@ -218,6 +243,37 @@ export async function fetchOwnMessages(ch: ChannelRow, personId: string): Promis
     .map((m) => ({ id: m.id, text: m.message as string, createdAt: new Date(m.created_time).toISOString() }));
 }
 
+/**
+ * Chats where the person wrote last, and what they wrote since a time: who is still waiting when a
+ * page comes to a new workspace. Meta shows the details of about 20 messages of a chat.
+ */
+export async function fetchUnansweredMessages(ch: ChannelRow, sinceIso: string): Promise<IncomingMessage[]> {
+  type Msg = { id: string; message?: string; created_time: string; from?: { id?: string } };
+  type Chats = { data: { updated_time?: string; messages?: { data?: Msg[] } }[]; paging?: { next?: string; cursors?: { after?: string } } };
+  const since = Date.parse(sinceIso);
+  const own = [ch.external_id, ch.page_id];
+  const out: IncomingMessage[] = [];
+  let after: string | undefined;
+  for (let page = 0; page < 10; page++) {
+    const res: Chats = await graph<Chats>(`${ch.page_id}/conversations`, channelToken(ch), {
+      params: { platform: ch.platform === "instagram" ? "instagram" : "messenger", limit: "25", fields: "updated_time,messages.limit(20){id,message,created_time,from}", ...(after ? { after } : {}) },
+    });
+    for (const chat of res.data) {
+      const all = (chat.messages?.data ?? []).filter((m) => m.from?.id).sort((a, b) => Date.parse(a.created_time) - Date.parse(b.created_time));
+      const person = all.at(-1)?.from?.id;
+      if (!person || own.includes(person)) continue; // the page had the last word
+      for (const m of all) {
+        if (m.from!.id !== person || Date.parse(m.created_time) < since) continue;
+        out.push({ type: "message", platform: ch.platform, accountId: ch.external_id, contactId: person, messageId: m.id, text: m.message || ATTACHMENT_TEXT, fromPage: false, createdAt: new Date(m.created_time).toISOString(), raw: m });
+      }
+    }
+    const last = res.data.at(-1)?.updated_time;
+    after = res.paging?.next ? res.paging.cursors?.after : undefined;
+    if (!after || (last && Date.parse(last) < since)) break; // newest first: the rest are older
+  }
+  return out.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
 /** What the account is called now. Fails when its connection no longer works. */
 export async function getChannelInfo(ch: ChannelRow): Promise<{ name: string | null; username: string | null }> {
   const fields = ch.platform === "instagram" ? "username,name" : "name";
@@ -229,7 +285,15 @@ export async function getChannelInfo(ch: ChannelRow): Promise<{ name: string | n
 /** Hides a comment from the public (spam). */
 export async function hideComment(ch: ChannelRow, commentId: string): Promise<void> {
   const params: Record<string, string> = ch.platform === "facebook" ? { is_hidden: "true" } : { hide: "true" };
-  await graph(commentId, channelToken(ch), { method: "POST", params });
+  const r = await graph<{ success?: boolean }>(commentId, channelToken(ch), { method: "POST", params });
+  if (r.success !== true) throw new GraphNetworkError("Graph API: the answer doesn't say that the comment was hidden");
+}
+
+/** Whether a comment is hidden now. */
+export async function isCommentHidden(ch: ChannelRow, commentId: string): Promise<boolean | null> {
+  const field = ch.platform === "facebook" ? "is_hidden" : "hidden";
+  const r = await graph<Record<string, unknown>>(commentId, channelToken(ch), { params: { fields: field } });
+  return typeof r[field] === "boolean" ? r[field] : null;
 }
 
 /**

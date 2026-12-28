@@ -126,7 +126,7 @@ const child = spawn(process.execPath, [next, "dev", "-p", String(APP_PORT), "-H"
     // These win over .env.local, so real settings in that file are never used here.
     SUPABASE_URL: backend, NEXT_PUBLIC_SUPABASE_URL: backend, SUPABASE_SERVICE_ROLE_KEY: "local", NEXT_PUBLIC_SUPABASE_ANON_KEY: "local",
     TOKEN_ENCRYPTION_KEY: secrets.token, META_APP_ID: "local", META_APP_SECRET: secrets.app, META_WEBHOOK_VERIFY_TOKEN: secrets.verify, META_LOGIN_CONFIG_ID: "",
-    CRON_SECRET: secrets.cron, TELEGRAM_BOT_TOKEN: "", TELEGRAM_BOT_USERNAME: "", TELEGRAM_WEBHOOK_SECRET: "",
+    SIGNUPS_OPEN: "true", CRON_SECRET: secrets.cron, TELEGRAM_BOT_TOKEN: "", TELEGRAM_BOT_USERNAME: "", TELEGRAM_WEBHOOK_SECRET: "",
     AI_PROVIDER: provider,
     ...(ai === "fake" ? { GEMINI_API_KEY: "local" } : {}),
   },

@@ -1,6 +1,7 @@
 import { listAllWorkspaces } from "@/lib/db";
 import { syncAll } from "@/lib/sync";
 import { runWeeklyReportIfDue } from "@/modules/analytics/weekly-report";
+import { DatabaseError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import { enqueueDue } from "./schedule";
 import { runJobs } from "./worker";
@@ -21,13 +22,18 @@ export async function dailyTick(deadline: number) {
   }
 }
 
+/** The table or its functions don't exist: PostgREST's words for it, and Postgres's. */
+const noJobs = (err: unknown) => err instanceof DatabaseError && ["PGRST202", "PGRST205", "42P01", "42883"].includes(err.code ?? "");
+
 /** One call of the scheduler: write down what is due, then work until the time is up. */
 export async function tick(deadline: number) {
   try {
     const { added } = await enqueueDue({ sync: true });
     return { added, ...(await runJobs(deadline)) };
   } catch (err) {
-    // Reading comments must not depend on the jobs table: without it, do what was always done.
+    // Reading comments must not depend on the jobs table: without it, do what was always done. With it, a
+    // moment's trouble waits for the next call: a run outside the queue could overlap one that is under way.
+    if (!noJobs(err)) throw err;
     log.error("[jobs] not available, syncing directly:", err);
     return { direct: await syncAll(deadline) };
   }

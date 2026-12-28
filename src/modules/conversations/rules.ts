@@ -1,3 +1,4 @@
+import { common } from "@/i18n/text/common";
 import type { ConversationRow, ConversationStatus } from "@/shared/types";
 
 /**
@@ -30,6 +31,8 @@ export const REASON = {
   doneByOwner: "handled by owner",
   spamByOwner: "spam by owner",
   hiddenByOwner: "hidden as spam by owner",
+  /** Written by the database (migration 0014) when the page goes to another workspace. */
+  pageMoved: "the page moved to another workspace",
   /** Prefix: the agent hit one of its limits; which one follows. */
   agentStopped: "agent: stopped, ",
   agentCancelled: "agent: cancelled",
@@ -56,7 +59,7 @@ export const BUCKETS = {
 };
 export type Bucket = keyof typeof BUCKETS | "all";
 
-const CLOSED_BY_OWNER: string[] = [REASON.doneByOwner, REASON.spamByOwner, REASON.hiddenByOwner];
+const CLOSED_BY_OWNER: string[] = [REASON.doneByOwner, REASON.spamByOwner, REASON.hiddenByOwner, REASON.pageMoved];
 
 /** The owner answered it (here or on the platform) or closed it: the agent gives way. */
 export const settledByOwner = (c: Pick<ConversationRow, "status" | "decision_reason">) =>
@@ -81,12 +84,5 @@ export const pick = <T>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
 export const COMMENT_CATEGORIES = ["praise", "faq", "question", "complaint", "job_request", "spam", "other"] as const;
 export type CommentCategory = (typeof COMMENT_CATEGORIES)[number];
 
-export const CATEGORY_LABEL: Record<string, string> = {
-  praise: "مدح",
-  faq: "سؤال متكرر",
-  question: "سؤال",
-  complaint: "شكوى",
-  job_request: "طلب شغل",
-  spam: "سبام",
-  other: "حاجة تانية",
-};
+/** In Arabic, for what we send the owner outside the app. Screens take theirs from i18n/text/common.ts. */
+export const CATEGORY_LABEL = common.ar.category;

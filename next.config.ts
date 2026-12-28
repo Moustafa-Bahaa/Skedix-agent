@@ -11,6 +11,9 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // AGENTS.md is written by us: "next dev" would add its own parts to it.
+  agentRules: false,
+  experimental: { agentUpgrade: false },
   headers: async () => [{ source: "/:path*", headers: SECURITY_HEADERS }],
 };
 

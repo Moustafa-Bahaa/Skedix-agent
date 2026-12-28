@@ -181,9 +181,9 @@ describe("the next step", () => {
     expect(acts(input({ status: "replied" }, { hasDraft: true }))).toEqual([]);
   });
   it("a closed conversation needs no one", () => {
-    expect(escalation(input({ category: "complaint" }))).toContain("شكوى");
+    expect(escalation(input({ category: "complaint" }))).toBe("complaint");
     expect(escalation(input({ category: "complaint", status: "replied" }))).toBeNull();
-    expect(escalation(input({}, { classification: { isHostile: true } as Classification }))).toContain("متضايق");
+    expect(escalation(input({}, { classification: { isHostile: true } as Classification }))).toBe("hostile");
   });
 });
 
@@ -252,6 +252,7 @@ describe("reasons in the owner's words", () => {
     const reasons = [...src.matchAll(/(?:reason|note): "([a-z][^"]+)"/g), ...src.matchAll(/&& "([a-z][^"]+)"/g), ...src.matchAll(/return "((?:the|contains|empty) [^"]+)";/g), ...src.matchAll(/cancel\([^"]*"([a-z][^"]+)"/g)].map((m) => m[1]).filter((r) => r.includes(" ") && !/needs /.test(r));
     expect(reasons.length).toBeGreaterThan(30);
     expect(reasons.filter((r) => !/[\u0600-\u06ff]/.test(explain(r)))).toEqual([]);
+    expect(reasons.filter((r) => /[\u0600-\u06ff]/.test(explain(r, "en")) || explain(r, "en") === r)).toEqual([]);
   });
   it("names what it is about, and never hides an unknown one", () => {
     expect(explain("held: restricted topic (السياسة): owner handles it")).toContain("السياسة");

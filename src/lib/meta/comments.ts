@@ -1,9 +1,11 @@
-import { isGone } from "@/shared/errors";
+import type { OwnReplies } from "@/modules/integrations/platform";
+import { PlatformError } from "@/shared/errors";
+import { log } from "@/shared/log";
 import type { ChannelRow, IncomingComment, PageReply, SyncGap } from "@/shared/types";
 import { fbToEvents, type FbComment } from "./adapters/facebook";
 import { igToEvents, isOwnIg, type IgComment } from "./adapters/instagram";
 import { asReply, newer } from "./adapters/shared";
-import { channelToken, graph } from "./graph";
+import { BATCH_SIZE, channelToken, graph, graphMany } from "./graph";
 
 /**
  * Reads new comments straight from the Graph API.
@@ -53,6 +55,20 @@ export async function fetchCommentPage(ch: ChannelRow, postId: string, after: st
   return { events: fbToEvents(ch, postId, res.data, since), next: more(res, (c) => c.created_time) };
 }
 
+/** Posts read at the same time: shorter runs, without a burst that Meta would count against the page. */
+const AT_ONCE = 3;
+
+/** Runs `work` on a few items at a time. After a failure nothing more is started, and it is thrown once the rest has ended. */
+async function fewAtATime<T>(items: T[], work: (item: T) => Promise<void>): Promise<void> {
+  const waiting = [...items];
+  const failed: unknown[] = [];
+  const worker = async () => {
+    for (let item = waiting.shift(); item !== undefined && !failed.length; item = waiting.shift()) await work(item).catch((err) => void failed.push(err));
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, worker));
+  if (failed.length) throw failed[0];
+}
+
 /** Posts checked for new comments, newest first. */
 async function recentPosts(ch: ChannelRow): Promise<string[]> {
   const ig = ch.platform === "instagram";
@@ -74,7 +90,7 @@ export async function fetchNewComments(
   const since = new Date(sinceIso).getTime();
   const comments: IncomingComment[] = [];
   const gaps: SyncGap[] = [];
-  for (const post of await recentPosts(ch)) {
+  await fewAtATime(await recentPosts(ch), async (post) => {
     let after: string | null = null;
     for (let page = 0; ; page++) {
       if (page >= PAGES_PER_POST || Date.now() > deadline) {
@@ -86,55 +102,92 @@ export async function fetchNewComments(
       if (!res.next) break;
       after = res.next;
     }
-  }
+  });
   comments.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   return { comments, gaps };
 }
 
+/** Requests one look at the replies may cost, however many of them fail. Without failures it takes one for every 50 threads. */
+export const REPLY_READS = 6;
+
 /**
  * The account's own replies in already-known comment threads, keyed by the thread's
  * top comment id. Used to close threads answered outside Skedix after they arrived
- * (by hand in the Meta apps, or by a Business Suite automation). One API call per 50 threads.
+ * (by hand in the Meta apps, or by a Business Suite automation), and right before a reply is sent.
+ *
+ * "Nobody answered" is only said of a thread that was read to its last page. A comment that can't
+ * be read costs only its own answer. When a whole request fails it is asked again in halves, but
+ * never past REPLY_READS requests, and not at all when Meta says "too many calls" or refuses the
+ * token. What was not read, or not to its end, is in `unread`, and `failure` says why if Meta did.
  */
-export async function fetchPageReplies(
-  ch: ChannelRow,
-  threadIds: string[],
-): Promise<{ replies: Map<string, PageReply[]>; gone: string[] }> {
+export async function fetchPageReplies(ch: ChannelRow, threadIds: string[]): Promise<OwnReplies> {
   const replies = new Map<string, PageReply[]>();
   const gone: string[] = [];
+  const unread = new Set(threadIds);
+  let failure: PlatformError | undefined;
   const token = channelToken(ch);
-  const fields =
-    ch.platform === "instagram"
-      ? "replies{id,text,timestamp,username,from{id,username}}"
-      : "comments.limit(50){id,message,created_time,from{id}}";
+  const ig = ch.platform === "instagram";
+  const edge = ig ? "replies" : "comments";
+  const fields = ig ? "id,text,timestamp,username,from{id,username}" : "id,message,created_time,from{id}";
 
-  const read = (id: string, c: { replies?: { data?: IgComment[] }; comments?: { data?: FbComment[] } }) => {
-    const own =
-      ch.platform === "instagram"
-        ? (c.replies?.data ?? []).filter((r) => isOwnIg(ch, r) && r.text).map((r) => asReply(r, r.timestamp))
-        : (c.comments?.data ?? []).filter((r) => r.from?.id === ch.external_id && r.message).map((r) => asReply(r, r.created_time));
-    if (own.length) replies.set(id, own);
+  /** A thread from its start, or from where its last page ended. */
+  type Read = { id: string; after?: string };
+  type Replies = Page<IgComment & FbComment>;
+  const ask = (r: Read): { path: string; params: Record<string, string> } => (r.after ? { path: `${r.id}/${edge}`, params: { fields, limit: "50", after: r.after } } : { path: r.id, params: { fields: `id,${ig ? "" : "comment_count,"}${edge}.limit(50){${fields}}` } });
+  const next: Read[] = [];
+  const read = (r: Read, body: Replies & { id?: string; comment_count?: number; replies?: Replies; comments?: Replies }) => {
+    const page = r.after ? body : body[edge];
+    // Meta leaves an empty list out, so a thread without one has no replies: but only if the answer is about this
+    // thread and doesn't count any. A page without a list, or anything else, is an answer that isn't whole.
+    if (!r.after && body.id !== r.id) return;
+    if (page ? !Array.isArray(page.data) : (body.comment_count ?? 0) > 0) return;
+    const own = (page?.data ?? [])
+      .filter((x) => (ig ? isOwnIg(ch, x) && x.text : x.from?.id === ch.external_id && x.message))
+      .map((x) => asReply(x, ig ? x.timestamp : x.created_time));
+    if (own.length) replies.set(r.id, [...(replies.get(r.id) ?? []), ...own]);
+    const after = page?.paging?.next ? page.paging.cursors?.after : undefined;
+    if (after && after !== r.after) next.push({ id: r.id, after });
+    else if (!page?.paging?.next) unread.delete(r.id);
   };
 
-  for (let i = 0; i < threadIds.length; i += 50) {
-    const chunk = threadIds.slice(i, i + 50);
+  const queue: Read[][] = [];
+  const queueUp = (reads: Read[]) => { for (let i = 0; i < reads.length; i += BATCH_SIZE) queue.push(reads.slice(i, i + BATCH_SIZE)); };
+  queueUp(threadIds.map((id) => ({ id })));
+  const skipped: Read[] = [];
+  let askedAgain = false;
+  for (let left = REPLY_READS; left > 0; left--) {
+    if (!queue.length) queueUp(next.splice(0));
+    if (!queue.length && !askedAgain) {
+      askedAgain = true; // Meta ran out of time for these: once more, by themselves
+      queueUp(skipped.splice(0));
+    }
+    const part = queue.shift();
+    if (!part) break;
     try {
-      const res = await graph<Record<string, { replies?: { data?: IgComment[] }; comments?: { data?: FbComment[] } }>>("", token, {
-        params: { ids: chunk.join(","), fields },
+      const answers = part.length > 1 ? await graphMany<Replies>(part.map(ask), token) : [await graph<Replies>(ask(part[0]).path, token, { params: ask(part[0]).params })];
+      let limited = false;
+      answers.forEach((c, i) => {
+        if (c === null) skipped.push(part[i]);
+        else if (!(c instanceof PlatformError)) read(part[i], c);
+        else if (c.gone) gone.push(part[i].id), unread.delete(part[i].id);
+        else (failure ??= c), (limited ||= c.rateLimited);
       });
-      for (const [id, c] of Object.entries(res)) read(id, c);
-    } catch {
-      // One deleted comment fails the whole batch: check them one by one.
-      for (const id of chunk) {
-        try {
-          read(id, await graph(id, token, { params: { fields } }));
-        } catch (err) {
-          if (isGone(err)) gone.push(id);
-        }
+      if (limited) break;
+    } catch (err) {
+      const why = err instanceof PlatformError ? err : new PlatformError(String(err));
+      if (why.gone && part.length === 1) {
+        gone.push(part[0].id);
+        unread.delete(part[0].id);
+        continue;
       }
+      failure = why;
+      if (why.rateLimited || why.permission) break;
+      const half = Math.ceil(part.length / 2);
+      if (part.length > 1) queue.push(part.slice(0, half), part.slice(half));
     }
   }
-  return { replies, gone };
+  if (unread.size) log.warn("[meta] replies not read", { threads: threadIds.length, unread: unread.size, why: failure ? `${failure.name}: ${failure.message}` : "more pages, or no answer" });
+  return { replies, gone, unread: [...unread], failure };
 }
 
 /**

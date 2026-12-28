@@ -11,7 +11,7 @@ export async function POST(req: NextRequest) {
     await requireApi({ admin: true });
     const { webhookSecret } = telegramConfig();
     if (!telegramReady() || !webhookSecret) {
-      return NextResponse.json({ error: "Telegram variables are missing" }, { status: 400 });
+      return NextResponse.json({ error: "Telegram variables are missing", code: "not_configured" }, { status: 400 });
     }
     await telegramApi("setWebhook", {
       url: `${req.nextUrl.origin}/api/telegram/webhook`,

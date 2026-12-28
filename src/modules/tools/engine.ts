@@ -18,6 +18,8 @@ export interface ToolCall {
   run?: { id: string | null; onRecord: boolean } | null;
   /** A person's approval of exactly this action. Checked and used up here; only modules/approvals passes one. */
   approvalId?: string;
+  /** Whoever carries that approval out. Null: a job. */
+  executor?: string | null;
   /** Stops the call before it starts to act. Low risk work is also dropped half way. */
   signal?: AbortSignal;
 }
@@ -76,9 +78,9 @@ export async function executeTool(registry: ToolRegistry, call: ToolCall): Promi
 
     stage = "approval";
     if (call.approvalId) {
-      const c = await claimApproval(call.approvalId, scope, tool.name, input);
+      const c = await claimApproval(call.approvalId, scope, tool.name, input, call.executor ?? null);
       if (!c.ok) throw new Halt("approval_required", c.reason);
-      approval = { id: c.approval.id, by: c.approval.decided_by, draftId: c.approval.draft_id };
+      approval = { id: c.approval.id, by: c.approval.decided_by, draftId: c.approval.draft_id, author: c.approval.created_by ?? null, executor: call.executor ?? null };
     } else if (v.verdict === "ask") throw new Halt("approval_required", v.reason);
     else if (tool.approval === "always") throw new Halt("approval_required", "a person must approve this");
 

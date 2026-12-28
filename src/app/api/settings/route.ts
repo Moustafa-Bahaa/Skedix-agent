@@ -2,7 +2,8 @@ import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, requireApi } from "@/lib/auth";
 import { brandOf, FaqSchema, QuickReplySchema } from "@/lib/brand";
-import { updateWorkspace } from "@/lib/db";
+import { logAction, updateWorkspace } from "@/lib/db";
+import { log } from "@/shared/log";
 
 export const runtime = "nodejs";
 
@@ -40,9 +41,9 @@ const Body = z.object({
 /** Saves the workspace's brand voice, FAQs and auto-reply switch. Owners and admins only. */
 export async function POST(req: NextRequest) {
   try {
-    const { ws } = await requireApi({ admin: true });
+    const { ws, user } = await requireApi({ admin: true });
     const parsed = Body.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Bad request" }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: parsed.error.issues[0]?.message ?? "Bad request", code: "invalid_request" }, { status: 400 });
     const b = parsed.data;
     const clean = (xs?: string[]) => xs?.map((x) => x.trim()).filter(Boolean);
     const brand = b.brand
@@ -86,6 +87,10 @@ export async function POST(req: NextRequest) {
       ...(b.autoReplyEnabled !== undefined ? { auto_reply_enabled: b.autoReplyEnabled } : {}),
       ...(brand ? { brand } : {}),
     });
+    // Who changed what, by name only. Turning automatic replies on or off is said in full.
+    const changed = [...(b.name && b.name !== ws.name ? ["name"] : []), ...Object.keys(b.brand ?? {}).filter((k) => JSON.stringify((brand as Record<string, unknown>)[k]) !== JSON.stringify((ws.brand as Record<string, unknown>)[k]))];
+    const auto = b.autoReplyEnabled !== undefined && b.autoReplyEnabled !== ws.auto_reply_enabled ? { autoReply: b.autoReplyEnabled } : {};
+    if (changed.length || "autoReply" in auto) await logAction(ws, "settings_changed", ws.id, { actor: user.id, changed, ...auto }).catch((e) => log.error("[audit]", e));
     return NextResponse.json({ ok: true });
   } catch (err) {
     return apiError(err);

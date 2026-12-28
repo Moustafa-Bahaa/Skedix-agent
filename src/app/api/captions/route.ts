@@ -21,7 +21,7 @@ export const POST = traced("captions", async (req: NextRequest) => {
   try {
     const { ws } = await requireApi();
     const parsed = Body.safeParse(await req.json().catch(() => null));
-    if (!parsed.success) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+    if (!parsed.success) return NextResponse.json({ error: "Bad request", code: "invalid_request" }, { status: 400 });
     await limitRate("captions", ws.id);
     const { data, model } = await draftCaptions(brandOf(ws), parsed.data);
     const saved = await saveCaptionDraft(ws, parsed.data, data, model);

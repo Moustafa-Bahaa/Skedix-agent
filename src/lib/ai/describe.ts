@@ -1,5 +1,8 @@
 /** How a message, and what is known around it, is put to the model. Outside text can't open or close a section. */
 
+/** Outside text as it was written, except that its < and > can't be taken for a section's. People here do ask about "<div>". */
+const outside = (t: string) => t.replace(/&(?=(?:lt|gt|amp);)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
 export interface CommentInput {
   platform: "facebook" | "instagram";
   /** A public comment, or a private message to the page. */
@@ -22,12 +25,12 @@ export function describeComment(c: CommentInput) {
   const history = (c.history ?? []).slice(-8);
   return [
     `<${tag} platform="${c.platform}">`,
-    c.postText ? `<post_text>${c.postText.slice(0, 600)}</post_text>` : "",
+    c.postText ? `<post_text>${outside(c.postText.slice(0, 600))}</post_text>` : "",
     history.length
-      ? `<earlier_messages>\n${history.map((h) => `<${h.fromPage ? "page" : "person"}>${h.text.slice(0, 400)}</${h.fromPage ? "page" : "person"}>`).join("\n")}\n</earlier_messages>`
+      ? `<earlier_messages>\n${history.map((h) => `<${h.fromPage ? "page" : "person"}>${outside(h.text.slice(0, 400))}</${h.fromPage ? "page" : "person"}>`).join("\n")}\n</earlier_messages>`
       : "",
-    `<author>${c.authorName ?? "unknown"}</author>`,
-    `<text>${c.text}</text>`,
+    `<author>${outside((c.authorName ?? "unknown").slice(0, 200))}</author>`,
+    `<text>${outside(c.text)}</text>`,
     `</${tag}>`,
   ]
     .filter(Boolean)
@@ -39,7 +42,7 @@ export function describeExamples(examples: StyleExample[]) {
   return [
     `<owner_edits>`,
     `The owner changed these drafts before sending. Write the way the final versions are written.`,
-    ...examples.map((e) => `<edit><draft>${e.draft.slice(0, 300)}</draft><final>${e.final.slice(0, 300)}</final></edit>`),
+    ...examples.map((e) => `<edit><draft>${outside(e.draft.slice(0, 300))}</draft><final>${outside(e.final.slice(0, 300))}</final></edit>`),
     `</owner_edits>`,
   ].join("\n");
 }

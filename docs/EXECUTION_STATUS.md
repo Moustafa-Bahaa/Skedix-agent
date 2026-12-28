@@ -1,20 +1,37 @@
 # Execution tracker — ChatGPT / Claude
 
-Date: 2026-12-28 (Africa/Cairo). Base: 8034331e46ba65acc1dc10a93aa2624155c79067.
+Updated 2026-12-28 (Africa/Cairo). Verified main: `8034331`. Production unchanged according to independent Validation 007.
+
+This tracker supersedes historical status in HANDOFF.md for the current workstream. HANDOFF.md is left unchanged here to avoid the known overlap with the separate documentation PR #19; reconcile documentation before merging that PR.
 
 | Task | Status | Next action |
 |---|---|---|
 | REL-001 | INVESTIGATING | Complete release reconciliation. |
-| META-005 | REVIEW_PENDING | V2 implementation independently validated; draft review and release approval pending. Channel health and silence alerts remain separate. |
-| META-001 | INVESTIGATING | Verify login-specific delivery and permissions before live testing. |
-| AI-001 | INVESTIGATING | Complete provider-policy review and containment design before real-data tests. |
+| META-005 | REVIEW_PENDING | PR #20 final commit verified; channel health and live checks remain. |
+| META-001 | INVESTIGATING | Verify login-specific delivery and permissions before approved live testing. |
+| AI-001 | INVESTIGATING | Existing provider unchanged during development; provider privacy and real-data gate remain. |
 | REL-004 | BLOCKED_EXTERNAL | 24h measurement due 29 December 14:07 Cairo. |
+| META-006 | INVESTIGATING | Verify official conversation retrieval constraints and design bounded recovery. |
 
-## META-005 validation
+## Current release stack
 
-- V2 patch SHA-256: 34f3338c608e2f422bdf5ef699e0c4a731b7d5506b1f0da9a972a36592a886e2.
-- Independent Validation 002: Node 24.24.0, npm ci, typecheck, build, 651 memory tests, 651 isolated PostgreSQL 17.12 tests, 23 extra probes per environment passed. No new secret findings; one previously documented synthetic historical finding. Live API tests not run.
-- M1–M4 and L1–L6 closed. Non-blocking follow-ups: error classification precision, persistent regression coverage, structured reason codes. Separate safety and logging review remains open; no automatic private-message replies until its gates pass.
-- Instagram field/value messages are diagnostic-only pending verification of the actual login-specific schema. They are acknowledged without intake or dispatch. Monitor the counter in a separately approved live test. Existing messaging-array behavior is unchanged.
-- Sources: https://developers.facebook.com/docs/graph-api/webhooks/reference/instagram/ and https://developers.facebook.com/documentation/instagram-platform/webhooks/examples.
-- No migration. Rollback is code-only with owner approval. No production changes authorized by this tracker.
+| PR / branch | Independent validation |
+|---|---|
+| #20 — fix/meta-webhook-diagnostics | Final commit verified; 651/651 memory and PostgreSQL tests. |
+| #21 — fix/meta-message-validation | Final commit verified; 657/657 on both. |
+| #22 — fix/agent-log-privacy | Final commit verified; 660/660 on both. |
+| #23 — fix/agent-retry-telemetry | Final commit verified; 663/663 on both. |
+| fix/scheduler-observability | Validation 007: 667/667 on both, seven additional probes per environment; typecheck/build/secret scan passed. Final remote commit check pending. |
+
+Validation 007 patch SHA-256: `50f19059f56b6a96c162e931fd5a49d154a02aaecc08e59d0287ef8b53504497`.
+Implementation and tests are unchanged from the validated patch; documentation is updated separately. Broader low-priority telemetry refinements remain tracked privately. No claim of application-wide privacy or commercial readiness.
+
+Instagram field/value messages remain diagnostic-only pending verification of the actual login-specific schema. Sources: https://developers.facebook.com/docs/graph-api/webhooks/reference/instagram/ and https://developers.facebook.com/documentation/instagram-platform/webhooks/examples.
+
+## Product direction and release gates
+
+- Industry-neutral shared agent runtime; creator pages are an operational pilot, not the product benchmark. Isolated commerce, services and creator scenario evaluations are required.
+- Live Meta delivery/compatibility and permissions, provider privacy, operational measurement and owner approval remain release gates.
+- No automatic private-message replies until the relevant gates pass.
+- No merge, deployment, production settings change, migration, billing activation or live external action without explicit owner authorization.
+- Coordination: PR #19. Keep detailed security findings out of the public repository.

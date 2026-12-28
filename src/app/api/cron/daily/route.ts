@@ -17,7 +17,12 @@ import { classifyFailure } from "@/modules/events/failures";
 import { dailyTick } from "@/modules/jobs/tick";
 import { log } from "@/shared/log";
 
-const safeError = (err: unknown) => ({ error: classifyFailure(err).kind });
+type DailyStep = "resume_events" | "recover_interrupted" | "retry_failed" | "tidy_approvals" | "jobs";
+const safeError = (step: DailyStep, workspace?: string) => (err: unknown) => {
+  const f = classifyFailure(err);
+  log.error("[cron] daily step failed", undefined, { step, workspace, error_kind: f.kind, retryable: f.retryable });
+  return { error: f.kind };
+};
 const cleanupError = (event: string) => (err: unknown) => {
   const f = classifyFailure(err);
   log.error(event, undefined, { error_kind: f.kind, retryable: f.retryable });
@@ -44,13 +49,13 @@ export const GET = traced("cron:daily", async (req: NextRequest) => {
   const out: Record<string, unknown> = {};
   const deadline = Date.now() + 120_000;
   for (const ws of await listAllWorkspaces()) {
-    const events = await resumeWorkspaceEvents(ws, deadline).catch(safeError);
-    const recovered = await recoverInterrupted(ws, deadline).catch(safeError);
-    const retried = await retryFailed(ws).catch(safeError);
-    const approvals = await tidyApprovals(ws).catch(safeError);
+    const events = await resumeWorkspaceEvents(ws, deadline).catch(safeError("resume_events", ws.id));
+    const recovered = await recoverInterrupted(ws, deadline).catch(safeError("recover_interrupted", ws.id));
+    const retried = await retryFailed(ws).catch(safeError("retry_failed", ws.id));
+    const approvals = await tidyApprovals(ws).catch(safeError("tidy_approvals", ws.id));
     out[ws.slug] = { approvals, events, recovered, retried };
   }
-  const jobs = await dailyTick(Date.now() + 100_000).catch(safeError);
+  const jobs = await dailyTick(Date.now() + 100_000).catch(safeError("jobs"));
   await purgeJobs().catch(cleanupError("[cron] old jobs not removed"));
   await tidyExecutions().catch(cleanupError("[cron] agent runs not tidied"));
   await tidyToolCalls().catch(cleanupError("[cron] tool calls not tidied"));

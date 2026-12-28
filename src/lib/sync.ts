@@ -110,7 +110,10 @@ async function storeQuietly(ws: WorkspaceRow, ch: ChannelRow, events: IncomingCo
     );
     for (const r of res) {
       if (r.status === "fulfilled") missing--;
-      else log.error(`[sync] ${ws.slug}/${ch.name} comment not stored:`, r.reason);
+      else {
+        const f = classifyFailure(r.reason);
+        log.error("[sync] comment not stored", undefined, { workspace: ws.id, channel: ch.id, error_kind: f.kind, retryable: f.retryable });
+      }
     }
   }
   return missing;
@@ -157,7 +160,6 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   const now = Date.now();
   const share = (part: number) => now + (deadline - now) * part;
   const since = ch.synced_at ?? new Date(now - FIRST_RUN_LOOKBACK_MS).toISOString();
-  const label = ch.username ?? ch.name;
   const readFrom = new Date(new Date(since).getTime() - OVERLAP_MS).toISOString();
   const { comments: found, gaps: newGaps } = await platformOf(ch).newComments(ch, readFrom, share(0.35));
   const ids = found.map((ev) => ev.externalId);
@@ -188,7 +190,8 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
       // Space out replies sent without a person, so Meta doesn't read them as spam.
       if (r.status === "auto_replied") await new Promise((res) => setTimeout(res, 1500));
     } catch (err) {
-      log.error(`[sync] ${ws.slug}/${label} comment ${ev.externalId} failed:`, err);
+      const f = classifyFailure(err);
+      log.error("[sync] comment failed", undefined, { workspace: ws.id, channel: ch.id, error_kind: f.kind, retryable: f.retryable });
     }
     handled++;
   }
@@ -221,7 +224,8 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
   // Each step stands alone: when Meta won't list comments, interrupted work is still recovered.
   const step = <T>(name: string, run: Promise<T>) =>
     run.catch((err) => {
-      log.error(`[sync] ${ws.slug}/${label} ${name} failed:`, err);
+      const f = classifyFailure(err);
+      log.error("[sync] step failed", undefined, { step: name, workspace: ws.id, channel: ch.id, error_kind: f.kind, retryable: f.retryable });
       return undefined;
     });
   await step("send recovery", recoverSends(ws, ch, Date.now() + (deadline - Date.now()) * 0.2));
@@ -235,7 +239,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
     if (err instanceof PlatformError && err.permission) lostAccess = err.message.slice(0, 500);
     error = reason(err);
     failure = classifyFailure(err);
-    log.error(`[sync] ${ws.slug}/${label} failed:`, error);
+    log.error("[sync] read failed", undefined, { workspace: ws.id, channel: ch.id, error_kind: failure.kind, retryable: failure.retryable });
     return { found: 0, handled: 0 };
   });
   // The channel stays on (Meta may give the access back), but Settings says it must be connected again.
@@ -251,7 +255,11 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
 /** Without the jobs table (see tick). A channel the platform asked us to leave alone is not read before its time. */
 export async function syncWorkspace(ws: WorkspaceRow, deadline = Date.now() + 45_000): Promise<SyncResult[]> {
   const out: SyncResult[] = [];
-  const resting = await restingChannels(ws.id).catch((err) => (log.error("[sync] resting channels not read:", err), new Set<string>()));
+  const resting = await restingChannels(ws.id).catch((err) => {
+    const f = classifyFailure(err);
+    log.error("[sync] resting channels not read", undefined, { workspace: ws.id, error_kind: f.kind, retryable: f.retryable });
+    return new Set<string>();
+  });
   for (const ch of await listChannels(ws.id)) {
     if (ch.status !== "active" || resting.has(ch.id)) continue;
     out.push(await syncChannel(ws, ch, deadline));
@@ -260,10 +268,13 @@ export async function syncWorkspace(ws: WorkspaceRow, deadline = Date.now() + 45
 }
 
 export async function syncAll(deadline = Date.now() + 50_000) {
-  const out: Record<string, SyncResult[]> = {};
+  const out: Record<string, Omit<SyncResult, "failure">[]> = {};
   for (const ws of await listAllWorkspaces()) {
     if (Date.now() > deadline) break;
-    out[ws.slug] = await syncWorkspace(ws, deadline);
+    // Only the worker needs the detailed Failure. The scheduler gets a fixed error kind.
+    out[ws.slug] = (await syncWorkspace(ws, deadline)).map(({ failure, error, ...result }) => ({
+      ...result, ...(error || failure ? { error: failure?.kind ?? "internal" } : {}),
+    }));
   }
   return out;
 }
@@ -279,7 +290,8 @@ export async function drainBacklogAll(deadline = Date.now() + 52_000) {
     for (const ch of await listChannels(ws.id)) {
       if (ch.status !== "active" || Date.now() > deadline) continue;
       const r = await processBacklog(ws, ch, deadline, 8).catch((err) => {
-        log.error(`[backlog] ${ws.slug}/${ch.username ?? ch.name} failed:`, err);
+        const f = classifyFailure(err);
+        log.error("[backlog] channel failed", undefined, { workspace: ws.id, channel: ch.id, error_kind: f.kind, retryable: f.retryable });
         return { quick: 0, ai: 0, closed: 0 };
       });
       (out[ws.slug] ??= []).push({ channel: ch.username ?? ch.name, ...r });

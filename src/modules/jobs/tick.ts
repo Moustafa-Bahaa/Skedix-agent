@@ -19,7 +19,11 @@ export async function dailyTick(deadline: number) {
     const f = classifyFailure(err);
     log.error("[jobs] not available, writing the report directly", undefined, { error_kind: f.kind, retryable: f.retryable });
     const direct: Record<string, unknown> = {};
-    for (const ws of await listAllWorkspaces()) direct[ws.slug] = await runWeeklyReportIfDue(ws).catch((err: unknown) => ({ error: classifyFailure(err).kind }));
+    for (const ws of await listAllWorkspaces()) direct[ws.slug] = await runWeeklyReportIfDue(ws).catch((err: unknown) => {
+      const f = classifyFailure(err);
+      log.error("[jobs] direct report failed", undefined, { workspace: ws.id, error_kind: f.kind, retryable: f.retryable });
+      return { error: f.kind };
+    });
     return { direct };
   }
 }
@@ -36,7 +40,8 @@ export async function tick(deadline: number) {
     // Reading comments must not depend on the jobs table: without it, do what was always done. With it, a
     // moment's trouble waits for the next call: a run outside the queue could overlap one that is under way.
     if (!noJobs(err)) throw err;
-    log.error("[jobs] not available, syncing directly:", err);
+    const f = classifyFailure(err);
+    log.error("[jobs] not available, syncing directly", undefined, { error_kind: f.kind, retryable: f.retryable });
     return { direct: await syncAll(deadline) };
   }
 }

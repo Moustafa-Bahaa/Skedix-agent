@@ -361,7 +361,12 @@ export async function retryFailed(ws: WorkspaceRow) {
   const since = new Date(Date.now() - 2 * DAY_MS).toISOString();
   const results: Array<{ id: string; status: string }> = [];
   for (const { id } of await listErroredConversationsSince(ws.id, since)) {
-    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${classifyFailure(err).kind}`) });
+    const status = await retryConversation(ws, id).catch((err) => {
+      const f = classifyFailure(err);
+      log.error("[agent] daily retry failed", undefined, { workspace: ws.id, conversation: id, error_kind: f.kind, retryable: f.retryable });
+      return `error: ${f.kind}`;
+    });
+    results.push({ id, status });
   }
   return results;
 }

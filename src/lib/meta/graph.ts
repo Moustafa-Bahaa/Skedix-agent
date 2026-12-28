@@ -92,6 +92,30 @@ export async function graph<T>(
   return body;
 }
 
+/** Meta takes this many reads in one request. */
+export const BATCH_SIZE = 50;
+
+/**
+ * Many reads in one request (Graph API batch). Each has an answer of its own, in order: what was
+ * asked for, the error for that one alone, or null when Meta ran out of time for it. Throws when
+ * the request as a whole failed. Meta counts every read in it towards its limits.
+ */
+export async function graphMany<T>(reads: { id: string; fields: string }[], token: string): Promise<(T | GraphError | null)[]> {
+  const batch = reads.map((r) => ({ method: "GET", relative_url: `${encodeURIComponent(r.id)}?${new URLSearchParams({ fields: r.fields })}` }));
+  const res = await graph<({ code: number; body: string } | null)[]>("", token, { method: "POST", params: { batch: JSON.stringify(batch), include_headers: "false" } });
+  if (!Array.isArray(res) || res.length !== reads.length) throw new GraphNetworkError("Graph API: the answer doesn't fit the batch");
+  return res.map((one) => {
+    if (!one) return null;
+    let body: { error?: { message: string; code: number } } & T;
+    try {
+      body = JSON.parse(one.body);
+    } catch {
+      return null;
+    }
+    return one.code >= 400 || body.error ? new GraphError(body.error?.message ?? `Graph API ${one.code}`, one.code, body.error?.code) : body;
+  });
+}
+
 // ---------- Reading ----------
 
 interface FbPost {

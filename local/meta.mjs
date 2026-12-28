@@ -44,11 +44,6 @@ export async function createMeta(pg, { appSecret, appUrl }) {
   const error = (code, message) => ({ status: 400, body: { error: { code, message } } });
 
   async function read(parts, q) {
-    if (q.has("ids")) {
-      const rows = await all("select * from local.meta where id = any($1)", [q.get("ids").split(",")]);
-      if (rows.length !== new Set(q.get("ids").split(",")).size) return error(100, "Object does not exist, cannot be loaded");
-      return { body: Object.fromEntries(await Promise.all(rows.map(async (r) => [r.id, await withReplies(r)]))) };
-    }
     const [target, edge] = parts;
     const platform = PLATFORM[target];
     if (platform && !edge) return { body: { id: target, name: ACCOUNTS[platform].name, username: ACCOUNTS[platform].username ?? undefined } };
@@ -86,7 +81,22 @@ export async function createMeta(pg, { appSecret, appUrl }) {
     return person ? { body: { id: target, name: person.person } } : error(100, "Object does not exist, cannot be loaded");
   }
 
+  /** Many reads in one request, each with its own answer. */
+  async function batch(text) {
+    const reads = JSON.parse(new URLSearchParams(text).get("batch"));
+    return {
+      body: await Promise.all(
+        reads.map(async ({ relative_url }) => {
+          const url = new URL(relative_url, "http://x/");
+          const { status = 200, body } = await read(url.pathname.split("/").filter(Boolean), url.searchParams);
+          return { code: status, body: JSON.stringify(body) };
+        }),
+      ),
+    };
+  }
+
   async function send(parts, type, text) {
+    if (!parts.length) return batch(text);
     const [target, edge] = parts;
     if (edge === "subscribed_apps") return { body: { success: true } };
     if (state.sending === "reject") return error(100, "Invalid parameter (local: sending is set to fail)");

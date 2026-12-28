@@ -74,6 +74,11 @@ export async function reviveJob(workspaceId: string, id: string): Promise<JobRow
   return (check(res) as JobRow[])[0] ?? null;
 }
 
+/** Whether anybody asked for this workspace's comments to be read since a time: the scheduler, or an open inbox. */
+export async function syncAskedSince(workspaceId: string, sinceIso: string): Promise<boolean> {
+  return (check(await table().select("id").eq("workspace_id", workspaceId).eq("type", "sync_comments").gte("created_at", sinceIso).limit(1)) as unknown[]).length > 0;
+}
+
 /** Channels the platform told us to leave alone for a while: their sync waits for its turn. */
 export async function restingChannels(workspaceId: string): Promise<Set<string>> {
   const rows = check(

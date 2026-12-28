@@ -1,4 +1,15 @@
+import type { PlatformError } from "@/shared/errors";
 import type { ChannelRow, IncomingComment, IncomingMessage, PageReply, PostMetrics, SyncGap } from "@/shared/types";
+
+export interface OwnReplies {
+  replies: Map<string, PageReply[]>;
+  /** Threads that were deleted. */
+  gone: string[];
+  /** Threads nothing can be said about this time: "no reply" here is not "nobody answered". */
+  unread: string[];
+  /** Why, when the platform said so. */
+  failure?: PlatformError;
+}
 
 /**
  * What Skedix needs from a social platform. The agent, the sync and the reports know only
@@ -18,8 +29,8 @@ export interface SocialPlatform {
     ch: ChannelRow,
     o: { posts?: number; pagesPerPost?: number; deadline: number },
   ): Promise<{ comments: IncomingComment[]; postsRead: number; done: boolean }>;
-  /** The account's own replies in known threads, and which threads were deleted. */
-  ownReplies(ch: ChannelRow, threadIds: string[]): Promise<{ replies: Map<string, PageReply[]>; gone: string[] }>;
+  /** The account's own replies in known threads, at a bounded cost. Doesn't throw: what wasn't read is in the answer. */
+  ownReplies(ch: ChannelRow, threadIds: string[]): Promise<OwnReplies>;
   /** Only lib/moderation.ts may call it. Throws unless the platform said that it is hidden. */
   hideComment(ch: ChannelRow, commentId: string): Promise<void>;
   /** Null when the platform doesn't say. */

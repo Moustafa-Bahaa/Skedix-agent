@@ -2,15 +2,16 @@ import { createHash } from "node:crypto";
 import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { tellOwner } from "@/modules/notifications/owner";
-import { AppError, certainlyNotSent, ConflictError, PageNotLiveError } from "@/shared/errors";
+import { AppError, certainlyNotSent, ConflictError, PageNotLiveError, PlatformError } from "@/shared/errors";
 import { log } from "@/shared/log";
-import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
+import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
 import { markDraftExecuted, markDraftNotPosted } from "./approval-store";
 import {
   claimAction,
   findAction,
   getConversation,
   insertMessage,
+  knownMessageIds,
   listActions,
   logAction,
   messageTime,
@@ -21,6 +22,7 @@ import {
   updateDraft,
   usedExternalIds,
 } from "./db";
+import { dropPendingDraft } from "./drafts";
 
 /**
  * The only way a reply leaves Skedix.
@@ -78,6 +80,28 @@ async function deliver(channel: ChannelRow, conv: ConversationRow, targetId: str
     return platformOf(channel).sendPrivateMessage(channel, targetId, text);
   }
   return platformOf(channel).replyToComment(channel, targetId, text);
+}
+
+/** An automatic reply to a comment that was read this recently needs no second look: its replies were read with it. */
+const JUST_READ_MS = 5 * 60_000;
+
+/**
+ * Replies the account wrote under this comment outside Skedix, that Skedix doesn't know of yet. The sync
+ * looks at waiting threads only every half hour, so this is asked right before a reply leaves. When Meta
+ * can't say, an automatic reply doesn't leave; a person's waits only if asking again may help.
+ */
+async function answeredElsewhere({ ws, channel, conv, target, kind }: SendRequest): Promise<PageReply[]> {
+  if (conv.kind !== "comment") return [];
+  const at = Date.parse(target?.created_at ?? conv.last_inbound_at ?? conv.created_at);
+  if (kind !== "owner_reply" && Date.now() - at < JUST_READ_MS) return [];
+  const { replies, unread, failure } = await platformOf(channel).ownReplies(channel, [conv.thread_key]);
+  if (unread.length && (kind !== "owner_reply" || !failure?.refused)) throw new PlatformError(`could not check for an earlier reply: ${failure?.message ?? "no answer"}`, { rateLimited: failure?.rateLimited, permission: failure?.permission });
+  // Meta's times are in whole seconds.
+  const later = [...replies.values()].flat().filter((r) => Date.parse(r.createdAt) >= Math.floor(at / 1000) * 1000);
+  if (!later.length) return [];
+  const ids = later.map((r) => r.id);
+  const [stored, ours] = await Promise.all([knownMessageIds(ws.id, ids), usedExternalIds(ids)]);
+  return later.filter((r) => !stored.has(r.id) && !ours.has(r.id));
 }
 
 export interface SendRequest {
@@ -139,6 +163,12 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
   try {
     if (r.stillWanted && !(await r.stillWanted())) {
       await insist(() => moveAction(claimed.id, "sending", { status: "failed", error: "no longer wanted", finished_at: new Date().toISOString() }));
+      return { status: "superseded" };
+    }
+    const before = await answeredElsewhere(r);
+    if (before.length) {
+      await insist(() => moveAction(claimed.id, "sending", { status: "failed", error: "answered outside Skedix", finished_at: new Date().toISOString() }));
+      await markAnsweredOnPlatform(ws, channel, conv, before);
       return { status: "superseded" };
     }
     ({ id } = await deliver(channel, conv, targetId, r.text));
@@ -246,6 +276,36 @@ export async function settleFromPlatform(ws: WorkspaceRow, channel: ChannelRow, 
   if (a?.status !== "unknown") return false;
   const hit = replies.find((r) => same(r.text, a.text));
   return hit ? confirmSent(ws, channel, a, hit.id) : false;
+}
+
+/**
+ * Records replies the account wrote outside Skedix (Meta apps, Business Suite
+ * automations) and closes the conversation, dropping any pending draft.
+ */
+export async function markAnsweredOnPlatform(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, replies: PageReply[]) {
+  const sorted = [...replies].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  for (const r of sorted) {
+    await insertMessage({
+      conversation_id: conv.id,
+      workspace_id: ws.id,
+      direction: "out",
+      sent_by: "owner",
+      external_id: r.id,
+      text: r.text,
+      author_name: channel.username ?? channel.name,
+      created_at: r.createdAt,
+    });
+  }
+  await settleFromPlatform(ws, channel, conv.id, sorted);
+  await dropPendingDraft(conv.id);
+  const last = sorted.at(-1)!;
+  await updateConversation(conv.id, {
+    status: "replied",
+    error: null,
+    decision_reason: REASON.answeredOnPlatform,
+    last_message_at: last.createdAt,
+    last_message_text: last.text,
+  });
 }
 
 /**

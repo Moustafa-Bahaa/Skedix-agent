@@ -5,18 +5,18 @@ import { platformOf } from "@/modules/integrations";
 import { PlatformError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import type { ChannelRow, IncomingComment, SyncGap, WorkspaceRow } from "@/shared/types";
-import { markAnsweredOnPlatform, processBacklog, releaseWaiting } from "./agent";
+import { processBacklog, releaseWaiting } from "./agent";
 import { listAllWorkspaces, logAction, listChannels, listOpenComments, saveSync, updateChannel, updateConversation } from "./db";
 import { restingChannels } from "./job-store";
 import { recoverHides } from "./moderation";
-import { recoverSends } from "./outbound";
+import { markAnsweredOnPlatform, recoverSends } from "./outbound";
 
 /**
  * Comment sync: reads new comments from the Graph API and runs each one through
  * the agent, exactly like a webhook event. It keeps the inbox complete while Meta
  * only sends webhooks for people with a role on the app (unpublished app).
- * Runs as a job (modules/jobs) whenever /api/cron/sync is called, and from the open inbox. Overlapping runs are
- * safe: a comment already stored is skipped before the agent sees it.
+ * Runs only as a job (modules/jobs), whoever asked for it: the database lets one run at a time in a workspace.
+ * If two ever overlapped, a comment already stored is skipped before the agent sees it.
  */
 
 /** How far back the first run of a new channel looks. Older comments are left out. */
@@ -59,11 +59,14 @@ export interface SyncResult {
 /** Open threads this recent are checked for answers written outside Skedix. */
 const OPEN_WINDOW_MS = 7 * 86400_000;
 
-/** Closes waiting comment threads the account already answered in the Meta apps or by automation. */
-export async function closeAnsweredElsewhere(ws: WorkspaceRow, ch: ChannelRow): Promise<number> {
-  const open = await listOpenComments(ch.id, new Date(Date.now() - OPEN_WINDOW_MS).toISOString());
+/**
+ * Closes waiting comment threads the account already answered in the Meta apps or by automation.
+ * `untouched`: only those that Skedix is about to work on by itself, which every sync looks at.
+ */
+export async function closeAnsweredElsewhere(ws: WorkspaceRow, ch: ChannelRow, untouched = false): Promise<number> {
+  const open = await listOpenComments(ch.id, new Date(Date.now() - OPEN_WINDOW_MS).toISOString(), untouched);
   if (!open.length) return 0;
-  const { replies, gone } = await platformOf(ch).ownReplies(ch, open.map((c) => c.thread_key));
+  const { replies, gone, unread, failure } = await platformOf(ch).ownReplies(ch, open.map((c) => c.thread_key));
   let closed = 0;
   for (const conv of open) {
     if (gone.includes(conv.thread_key)) {
@@ -78,6 +81,8 @@ export async function closeAnsweredElsewhere(ws: WorkspaceRow, ch: ChannelRow): 
     await markAnsweredOnPlatform(ws, ch, conv, after);
     closed++;
   }
+  // One thread that can't be read is normal. These two concern every call to come.
+  if (failure?.rateLimited || (failure?.permission && unread.length === open.length)) throw failure;
   return closed;
 }
 
@@ -166,7 +171,7 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   // Progress is what the database holds now, not what this run believes it did.
   let stored = known;
   const save = async () => {
-    stored = await seenComments(ch, ids);
+    if (fresh.length) stored = await seenComments(ch, ids);
     const at = (isStored: boolean) => found.filter((ev) => stored.has(ev.externalId) === isStored).map((ev) => ev.createdAt);
     const synced_at = nextCursor(since, at(true), now, at(false));
     if (synced_at === ch.synced_at && JSON.stringify(gaps) === JSON.stringify(ch.sync_gaps ?? [])) return true;
@@ -188,7 +193,7 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
     handled++;
   }
   if (mine && handled) await save();
-  else stored = await seenComments(ch, ids);
+  else if (fresh.length) stored = await seenComments(ch, ids);
   const failed = [...batch.slice(0, handled), ...rest].filter((ev) => !stored.has(ev.externalId)).length;
   return { found: found.length, handled: handled + rest.length, ...(failed ? { failed } : {}), ...(gaps.length ? { gaps: gaps.length } : {}) };
 }
@@ -210,7 +215,8 @@ async function takeOverMessages(ws: WorkspaceRow, ch: ChannelRow) {
   await updateChannel(ch.id, { messages_from: null });
 }
 
-export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: number): Promise<SyncResult> {
+/** `all`: also looks for answers written outside Skedix in threads that wait for a person. As a job that is work of its own, every half hour. */
+export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: number, all = true): Promise<SyncResult> {
   const label = ch.username ?? ch.name;
   // Each step stands alone: when Meta won't list comments, interrupted work is still recovered.
   const step = <T>(name: string, run: Promise<T>) =>
@@ -234,7 +240,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
   });
   // The channel stays on (Meta may give the access back), but Settings says it must be connected again.
   if (lostAccess !== (ch.error ?? null) && (lostAccess || !error)) await step("channel note", updateChannel(ch.id, { error: lostAccess }));
-  const closed = (await step("answered-check", closeAnsweredElsewhere(ws, ch))) ?? 0;
+  const closed = (await step("answered-check", closeAnsweredElsewhere(ws, ch, !all))) ?? 0;
   await step("release", releaseWaiting(ws, ch));
   // Also works the queue with whatever time is left. A dedicated run
   // (/api/cron/sync?only=backlog) adds throughput; claims keep runs from overlapping.
@@ -242,7 +248,7 @@ export async function syncChannel(ws: WorkspaceRow, ch: ChannelRow, deadline: nu
   return { channel: label, ...read, closed, backlog, ...(events?.resumed || events?.interrupted ? { events } : {}), ...(error ? { error, failure } : {}) };
 }
 
-/** For an open inbox. A channel the platform asked us to leave alone is not read before its time. */
+/** Without the jobs table (see tick). A channel the platform asked us to leave alone is not read before its time. */
 export async function syncWorkspace(ws: WorkspaceRow, deadline = Date.now() + 45_000): Promise<SyncResult[]> {
   const out: SyncResult[] = [];
   const resting = await restingChannels(ws.id).catch((err) => (log.error("[sync] resting channels not read:", err), new Set<string>()));

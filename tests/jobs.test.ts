@@ -498,7 +498,7 @@ describe("without the new table (migration 0011 not run)", () => {
   it("comments are read, failures are marked, and the daily call still works", async () => {
     await world.setup({ auto: false });
     world.comments = [{ id: "C1", text: "جامد", at: new Date().toISOString() }];
-    world.dbFault = (r) => /jobs/.test(r.path);
+    world.dbFault = (r) => /jobs/.test(r.path) && "PGRST205"; // what PostgREST says about a table that isn't there
     expect(await cron(cronSync)).toHaveProperty("direct");
     expect((await conv()).status).toBe("pending_approval");
     world.onModel = async () => { throw new Error("busy"); };

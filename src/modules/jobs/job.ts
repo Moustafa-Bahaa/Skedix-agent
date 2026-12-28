@@ -35,6 +35,8 @@ export const JOB_TYPES = {
   process_event: type({ payload: z.strictObject({ eventId: id }), priority: 30, attempts: MAX_ATTEMPTS, wait: MINUTE, max: 180 * MINUTE, key: (p) => p.eventId, alone: true }),
   /** Read a channel's new comments, and work through its queue. */
   sync_comments: type({ payload: z.strictObject({ channelId: id }), priority: 40, attempts: 6, wait: 4 * MINUTE, max: 60 * MINUTE, key: (p) => p.channelId, alone: true }),
+  /** Look for answers written outside Skedix in the threads that wait for a person. `slot` is the half hour it is for. */
+  check_answered: type({ payload: z.strictObject({ channelId: id, slot: z.string() }), priority: 45, attempts: 2, wait: 5 * MINUTE, max: 20 * MINUTE, key: (p) => `${p.channelId}:${p.slot}`, alone: true }),
   /** Run the agent again on a message it failed on. */
   run_agent: type({ payload: z.strictObject({ conversationId: id, messageId: id }), priority: 50, attempts: 5, wait: 5 * MINUTE, max: 120 * MINUTE, key: (p) => p.messageId, alone: true }),
   /** Not `alone`: it is one call to the model, and reading comments must not wait for it. */

@@ -262,15 +262,15 @@ export async function updateConversation(
   check(await db().from("conversations").update(patch).eq("id", id));
 }
 
-/** Comment threads on a channel still waiting for an answer, newest first. */
-export async function listOpenComments(channelId: string, sinceIso: string, limit = 50): Promise<ConversationRow[]> {
+/** Comment threads on a channel still waiting for an answer, newest first. `untouched`: only those nobody has worked on yet. */
+export async function listOpenComments(channelId: string, sinceIso: string, untouched = false, limit = 100): Promise<ConversationRow[]> {
   return check(
     await db()
       .from("conversations")
       .select("*")
       .eq("channel_id", channelId)
       .eq("kind", "comment")
-      .in("status", ["new", "pending_approval", "needs_owner", "error"])
+      .in("status", untouched ? ["new"] : ["new", "pending_approval", "needs_owner", "error"])
       .gte("last_inbound_at", sinceIso)
       .order("last_inbound_at", { ascending: false })
       .limit(limit),

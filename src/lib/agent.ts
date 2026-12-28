@@ -34,7 +34,10 @@ import {
 import { dropPendingDraft, insertDraft } from "./drafts";
 import { failMessageEvent, settleMessageEvent } from "./event-log";
 import { publicName, restrictedLink } from "./links";
-import { autoKey, blockedByEarlierSend, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
+import { autoKey, blockedByEarlierSend, markAnsweredOnPlatform, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
+
+/** For modules/events, which never reaches the sending side itself. */
+export { markAnsweredOnPlatform };
 
 const DAY_MS = 86400_000;
 
@@ -108,6 +111,7 @@ export async function processBacklog(
   let quick = 0;
   let ai = 0;
   let closed = 0;
+  if (!queued.length) return { quick, ai, closed };
   let quickLeft = Math.max(
     0,
     brand.quickReplyMaxPerHour - (await countAutoRepliesSince(ws.id, new Date(Date.now() - 3600_000).toISOString(), "quick_reply")),
@@ -169,36 +173,6 @@ async function handleComment(ws: WorkspaceRow, channel: ChannelRow, conv: Conver
     return { status: "answered_on_platform" as const };
   }
   return processConversation(ws, channel, { ...conv, last_inbound_at: ev.occurredAt, decision_reason: null }, msg);
-}
-
-/**
- * Records replies the account wrote outside Skedix (Meta apps, Business Suite
- * automations) and closes the conversation, dropping any pending draft.
- */
-export async function markAnsweredOnPlatform(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, replies: PageReply[]) {
-  const sorted = [...replies].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  for (const r of sorted) {
-    await insertMessage({
-      conversation_id: conv.id,
-      workspace_id: ws.id,
-      direction: "out",
-      sent_by: "owner",
-      external_id: r.id,
-      text: r.text,
-      author_name: channel.username ?? channel.name,
-      created_at: r.createdAt,
-    });
-  }
-  await settleFromPlatform(ws, channel, conv.id, sorted);
-  await dropPendingDraft(conv.id);
-  const last = sorted.at(-1)!;
-  await updateConversation(conv.id, {
-    status: "replied",
-    error: null,
-    decision_reason: REASON.answeredOnPlatform,
-    last_message_at: last.createdAt,
-    last_message_text: last.text,
-  });
 }
 
 async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, ev: NormalizedEvent) {

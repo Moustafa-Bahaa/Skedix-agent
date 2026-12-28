@@ -1,6 +1,7 @@
 import { retryConversation } from "@/lib/agent";
 import { findOwnChannel, updateChannel } from "@/lib/db";
-import { syncChannel } from "@/lib/sync";
+import { restingChannels } from "@/lib/job-store";
+import { closeAnsweredElsewhere, syncChannel } from "@/lib/sync";
 import { runWeeklyReportIfDue } from "@/modules/analytics/weekly-report";
 import { resumeApproval } from "@/modules/approvals/decisions";
 import { resumeEvent } from "@/modules/events/engine";
@@ -27,9 +28,16 @@ export const HANDLERS: { [T in JobTypeName]: Handler<T> } = {
   async sync_comments(ws, { channelId }, { deadline }) {
     const ch = await findOwnChannel(ws.id, channelId);
     if (ch?.status !== "active") return "the channel is not connected";
-    const { error: _, failure, ...r } = await syncChannel(ws, ch, deadline);
+    const { error: _, failure, ...r } = await syncChannel(ws, ch, deadline, false);
     if (failure) throw new JobError(failure);
     return r;
+  },
+
+  async check_answered(ws, { channelId }) {
+    const ch = await findOwnChannel(ws.id, channelId);
+    if (ch?.status !== "active") return "the channel is not connected";
+    if ((await restingChannels(ws.id)).has(ch.id)) return "the platform asked for a rest"; // the next half hour looks again
+    return { channel: ch.username ?? ch.name, closed: await closeAnsweredElsewhere(ws, ch) };
   },
 
   async refresh_channel(ws, { channelId }) {

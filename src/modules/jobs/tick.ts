@@ -1,6 +1,7 @@
 import { listAllWorkspaces } from "@/lib/db";
 import { syncAll } from "@/lib/sync";
 import { runWeeklyReportIfDue } from "@/modules/analytics/weekly-report";
+import { classifyFailure } from "@/modules/events/failures";
 import { DatabaseError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import { enqueueDue } from "./schedule";
@@ -15,9 +16,10 @@ export async function dailyTick(deadline: number) {
     const { added } = await enqueueDue({ sync: false });
     return { added, ...(await runJobs(deadline)) };
   } catch (err) {
-    log.error("[jobs] not available, writing the report directly:", err);
+    const f = classifyFailure(err);
+    log.error("[jobs] not available, writing the report directly", undefined, { error_kind: f.kind, retryable: f.retryable });
     const direct: Record<string, unknown> = {};
-    for (const ws of await listAllWorkspaces()) direct[ws.slug] = await runWeeklyReportIfDue(ws).catch((e: Error) => ({ error: e.message }));
+    for (const ws of await listAllWorkspaces()) direct[ws.slug] = await runWeeklyReportIfDue(ws).catch((err: unknown) => ({ error: classifyFailure(err).kind }));
     return { direct };
   }
 }

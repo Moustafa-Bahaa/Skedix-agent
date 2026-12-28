@@ -13,8 +13,15 @@ import { traced } from "@/lib/route";
 import { tidyToolCalls } from "@/lib/tool-log";
 import { tidyApprovals } from "@/modules/approvals/decisions";
 import { resumeWorkspaceEvents } from "@/modules/events/engine";
+import { classifyFailure } from "@/modules/events/failures";
 import { dailyTick } from "@/modules/jobs/tick";
-import { log, reason } from "@/shared/log";
+import { log } from "@/shared/log";
+
+const safeError = (err: unknown) => ({ error: classifyFailure(err).kind });
+const cleanupError = (event: string) => (err: unknown) => {
+  const f = classifyFailure(err);
+  log.error(event, undefined, { error_kind: f.kind, retryable: f.retryable });
+};
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -37,20 +44,21 @@ export const GET = traced("cron:daily", async (req: NextRequest) => {
   const out: Record<string, unknown> = {};
   const deadline = Date.now() + 120_000;
   for (const ws of await listAllWorkspaces()) {
-    const events = await resumeWorkspaceEvents(ws, deadline).catch((err: Error) => ({ error: reason(err) }));
-    const recovered = await recoverInterrupted(ws, deadline).catch((err: Error) => ({ error: reason(err) }));
-    const retried = await retryFailed(ws).catch((err: Error) => ({ error: reason(err) }));
-    const approvals = await tidyApprovals(ws).catch((err: Error) => ({ error: reason(err) }));
+    const events = await resumeWorkspaceEvents(ws, deadline).catch(safeError);
+    const recovered = await recoverInterrupted(ws, deadline).catch(safeError);
+    const retried = await retryFailed(ws).catch(safeError);
+    const approvals = await tidyApprovals(ws).catch(safeError);
     out[ws.slug] = { approvals, events, recovered, retried };
   }
-  const jobs = await dailyTick(Date.now() + 100_000).catch((err: Error) => ({ error: reason(err) }));
-  await purgeJobs().catch((err) => log.error("[cron] old jobs not removed:", err));
-  await tidyExecutions().catch((err) => log.error("[cron] agent runs not tidied:", err));
-  await tidyToolCalls().catch((err) => log.error("[cron] tool calls not tidied:", err));
-  await purgeExpiredMemories().catch((err) => log.error("[cron] expired notes not removed:", err));
-  await purgeOldEvents().catch((err) => log.error("[cron] old events not removed:", err));
-  await purgeLlmCalls().catch((err) => log.error("[cron] old model calls not removed:", err));
-  await purgeRateLimits().catch((err) => log.error("[cron] old limits not removed:", err));
-  log.info("[cron] daily", { result: JSON.stringify({ ...out, jobs }) });
+  const jobs = await dailyTick(Date.now() + 100_000).catch(safeError);
+  await purgeJobs().catch(cleanupError("[cron] old jobs not removed"));
+  await tidyExecutions().catch(cleanupError("[cron] agent runs not tidied"));
+  await tidyToolCalls().catch(cleanupError("[cron] tool calls not tidied"));
+  await purgeExpiredMemories().catch(cleanupError("[cron] expired notes not removed"));
+  await purgeOldEvents().catch(cleanupError("[cron] old events not removed"));
+  await purgeLlmCalls().catch(cleanupError("[cron] old model calls not removed"));
+  await purgeRateLimits().catch(cleanupError("[cron] old limits not removed"));
+  // The authorized scheduler gets per-workspace results; shared logs get counts only.
+  log.info("[cron] daily", { workspace_count: Object.keys(out).length });
   return NextResponse.json({ ...out, jobs });
 });

@@ -160,7 +160,8 @@ export async function processBacklog(
     } catch (err) {
       await failMessageEvent(msg.id, err);
       await retryLater(ws, conv.id, msg.id, err);
-      log.error(`[backlog] conversation ${conv.id} failed:`, err);
+      const f = classifyFailure(err);
+      log.error("[backlog] conversation failed", undefined, { conversation: conv.id, error_kind: f.kind, retryable: f.retryable });
     }
   }
   return { quick, ai, closed };
@@ -360,7 +361,7 @@ export async function retryFailed(ws: WorkspaceRow) {
   const since = new Date(Date.now() - 2 * DAY_MS).toISOString();
   const results: Array<{ id: string; status: string }> = [];
   for (const { id } of await listErroredConversationsSince(ws.id, since)) {
-    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${reason(err)}`) });
+    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${classifyFailure(err).kind}`) });
   }
   return results;
 }

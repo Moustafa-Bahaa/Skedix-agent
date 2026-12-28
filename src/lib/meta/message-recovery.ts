@@ -89,7 +89,7 @@ export function parseRecoveryPage(ch: RecoveryChannel, w: RecoveryWindow, payloa
   const next = hasNext && typeof p.next === "string" && p.next.length ? cursor(object(p.cursors).after) : null;
   const nextAfter = next && next !== w.after ? next : null;
   const result: RecoveryPage = { scope: "visible_page_only", messages: [], nextAfter,
-    outerGap: malformedPaging || (hasNext && !nextAfter), threadsRead: page.data.length, threadGaps: 0,
+    outerGap: malformedPaging || (hasNext && !nextAfter) || (!hasNext && page.data.length === RECOVERY_THREADS_PER_PAGE), threadsRead: page.data.length, threadGaps: 0,
     invalidMessages: 0, unsupportedMessages: 0, duplicateMessages: 0 };
   const known = new Map<string, IncomingMessage>();
   const conflicts = new Set<string>();
@@ -98,7 +98,8 @@ export function parseRecoveryPage(ch: RecoveryChannel, w: RecoveryWindow, payloa
     const edge = object(thread.messages);
     if (!id(thread.id) || !Array.isArray(edge.data)) { result.threadGaps++; continue; }
     // At the detail limit there may be older messages even if no next cursor is supplied.
-    if (edge.data.length >= RECOVERY_MESSAGES_PER_THREAD || object(edge.paging).next != null) result.threadGaps++;
+    if (edge.data.length >= RECOVERY_MESSAGES_PER_THREAD || object(edge.paging).next != null ||
+        (edge.paging != null && (typeof edge.paging !== "object" || Array.isArray(edge.paging)))) result.threadGaps++;
     for (const rawMessage of edge.data.slice(0, RECOVERY_MESSAGES_PER_THREAD)) {
       const m = readMessage(ch, rawMessage, since, until);
       if (m === "outside") continue;
@@ -131,4 +132,95 @@ export async function readMessageRecoveryPage(ch: RecoveryChannel, w: RecoveryWi
     fields: FIELDS, ...(w.after ? { after: w.after } : {}),
   } });
   return parseRecoveryPage(ch, w, payload);
+}
+
+/** An ephemeral scan, never a durable cursor or a promise of complete inbox history. */
+export interface RecoveryScan {
+  scope: "visible_scan_only";
+  window: Pick<RecoveryWindow, "since" | "until">;
+  stop: "end_of_visible_edge" | "page_budget" | "deadline" | "cursor_cycle" | "outer_gap";
+  pagesRead: number;
+  threadsRead: number;
+  threadGaps: number;
+  invalidMessages: number;
+  unsupportedMessages: number;
+  duplicateMessages: number;
+  conflictingMessages: number;
+  /** Candidates are withheld for any known gap, ambiguity or interrupted scan. */
+  candidates: IncomingMessage[];
+  eligibleForStaging: boolean;
+}
+
+const MAX_SCAN_PAGES = 5;
+const MAX_SCAN_MS = 120_000;
+// The existing Graph transport has a 20-second timeout. Reserve that time before each request.
+const READ_RESERVE_MS = 20_000;
+const PAGE_PAUSE_MS = 600;
+
+/** Inactive bounded reader. No writes, dispatch, retries, or durable progress.
+ * A future caller must enforce workspace ownership, cross-run quotas and activation gates.
+ * Provider failures propagate unchanged; nothing from an interrupted scan is returned for staging.
+ */
+export async function readMessageRecoveryWindow(
+  ch: RecoveryChannel,
+  w: RecoveryWindow,
+  options: { maxPages?: number; budgetMs?: number } = {},
+): Promise<RecoveryScan> {
+  bounds(ch, w);
+  if (w.after != null) throw new Error("recovery scan must start without a cursor");
+  const maxPages = options.maxPages ?? 3;
+  const budgetMs = options.budgetMs ?? 75_000;
+  if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > MAX_SCAN_PAGES ||
+      !Number.isInteger(budgetMs) || budgetMs < READ_RESERVE_MS || budgetMs > MAX_SCAN_MS) {
+    throw new Error("invalid recovery scan budget");
+  }
+  const window = { since: w.since, until: w.until };
+  const deadline = Date.now() + budgetMs;
+  const scan: RecoveryScan = { scope: "visible_scan_only", window, stop: "page_budget", pagesRead: 0,
+    threadsRead: 0, threadGaps: 0, invalidMessages: 0, unsupportedMessages: 0,
+    duplicateMessages: 0, conflictingMessages: 0, candidates: [], eligibleForStaging: false };
+  const seenCursors = new Set<string>();
+  const known = new Map<string, IncomingMessage>();
+  const conflicts = new Set<string>();
+  let after: string | null = null;
+  while (scan.pagesRead < maxPages) {
+    if (deadline - Date.now() < READ_RESERVE_MS) { scan.stop = "deadline"; break; }
+    if (scan.pagesRead) {
+      // Sequential reads, spaced even when the provider returns immediately.
+      if (deadline - Date.now() < READ_RESERVE_MS + PAGE_PAUSE_MS) { scan.stop = "deadline"; break; }
+      await new Promise<void>((resolve) => setTimeout(resolve, PAGE_PAUSE_MS));
+      if (deadline - Date.now() < READ_RESERVE_MS) { scan.stop = "deadline"; break; }
+    }
+    const page = await readMessageRecoveryPage(ch, { ...window, after });
+    scan.pagesRead++;
+    scan.threadsRead += page.threadsRead;
+    scan.threadGaps += page.threadGaps;
+    scan.invalidMessages += page.invalidMessages;
+    scan.unsupportedMessages += page.unsupportedMessages;
+    scan.duplicateMessages += page.duplicateMessages;
+    for (const m of page.messages) {
+      const prev = known.get(m.messageId);
+      if (prev || conflicts.has(m.messageId)) {
+        scan.duplicateMessages++;
+        if (prev && (prev.contactId !== m.contactId || prev.fromPage !== m.fromPage ||
+            prev.createdAt !== m.createdAt || prev.text !== m.text)) {
+          known.delete(m.messageId);
+          conflicts.add(m.messageId);
+          scan.conflictingMessages++;
+        }
+      } else known.set(m.messageId, m);
+    }
+    if (Date.now() > deadline) { scan.stop = "deadline"; break; }
+    if (page.outerGap) { scan.stop = "outer_gap"; break; }
+    if (!page.nextAfter) { scan.stop = "end_of_visible_edge"; break; }
+    if (seenCursors.has(page.nextAfter)) { scan.stop = "cursor_cycle"; break; }
+    seenCursors.add(page.nextAfter);
+    after = page.nextAfter;
+  }
+  scan.eligibleForStaging = scan.stop === "end_of_visible_edge" && scan.threadGaps === 0 &&
+    scan.invalidMessages === 0 && scan.unsupportedMessages === 0 && scan.conflictingMessages === 0;
+  if (scan.eligibleForStaging) {
+    scan.candidates = [...known.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId));
+  }
+  return scan;
 }

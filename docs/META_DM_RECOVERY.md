@@ -25,3 +25,9 @@ Current official references (the public reference displayed v27.0; the applicati
 - Test different business types; creator accounts are an operational pilot only.
 
 No schema, scheduler, provider, permissions, configuration, live external calls or sends are changed by this increment.
+
+## Second increment — bounded ephemeral scan (not connected to intake)
+
+`readMessageRecoveryWindow` scans a fixed window, at most five sequential pages (default three), with at least 600 ms between completed reads and a 20-second transport timeout reserve before each request. Default budget is 75 seconds, maximum 120 seconds. It detects cursor cycles, accumulates counters and deduplicates exact IDs across pages. A conflict, incomplete nested edge, unsupported/invalid message, ambiguous outer boundary or exhausted budget withholds **all** staging candidates. A provider failure propagates; it is never an empty successful scan. This intentionally conservative behavior may withhold many real inboxes until nested pagination and unsupported-content handling are designed.
+
+Cursors exist only inside the scan. No durable progress is advanced. `eligibleForStaging` means no detected gaps in the visible bounded scan, not complete inbox history, permissions, message-ID equality, or permission to persist anything. A subsequent independent historical-intake transaction must recheck channel ownership and generation, reconcile live events and deletion tombstones atomically, and avoid any agent or send dispatch. Per-account quota coordination, durable windows, retries/cooldowns, nested pagination and actual historical intake remain unimplemented; no production caller is added. Do not activate before the separately approved compatibility and privacy checks.

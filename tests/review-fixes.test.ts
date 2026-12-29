@@ -194,10 +194,14 @@ describe("recovery", () => {
 });
 
 describe("more comments than one sync can read", () => {
+  let channel = "";
+  /** What is still to be read. The newest posts are on record there as well: see SyncGap. */
+  const owed = async () => (await getChannel(channel)).sync_gaps!.filter((g) => !g.listed);
   const load = async (n: number) => {
     const { ws, ch } = await world.setup({ auto: false });
     await world.patch("channels", ch.id, { synced_at: minutesAgo(60) });
     world.comments = Array.from({ length: n }, (_, i) => ({ id: `K${i}`, text: "🔥", at: new Date(Date.now() - 3000_000 + i * 1000).toISOString() }));
+    channel = ch.id;
     return { ws, sync: async (d = soon()) => syncChannel(ws, await getChannel(ch.id), d), ch: () => getChannel(ch.id) };
   };
   const ids = async () => new Set(((await world.allRows("messages")) as { external_id: string }[]).map((m) => m.external_id));
@@ -225,7 +229,7 @@ describe("more comments than one sync can read", () => {
     const { sync, ch } = await load(2100);
     await settle(sync);
     expect((await ids()).size).toBe(2100);
-    expect((await ch()).sync_gaps).toEqual([]);
+    expect(await owed()).toEqual([]);
     expect(Date.parse((await ch()).synced_at!)).toBeGreaterThan(Date.now() - 1000_000);
   }, 120_000);
 
@@ -234,11 +238,11 @@ describe("more comments than one sync can read", () => {
     world.dbFault = (r) => JSON.stringify(r.body).includes('"K60"');
     await settle(sync);
     expect((await ids()).size).toBe(2099);
-    expect((await ch()).sync_gaps).toHaveLength(1);
+    expect(await owed()).toHaveLength(1);
     world.dbFault = null;
     await sync();
     expect((await ids()).size).toBe(2100);
-    expect((await ch()).sync_gaps).toEqual([]);
+    expect(await owed()).toEqual([]);
   }, 120_000);
 
   it("starts a gap over when Meta no longer accepts its page marker", async () => {
@@ -261,7 +265,7 @@ describe("more comments than one sync can read", () => {
     const { sync, ch } = await load(2100);
     await settle(() => Promise.all([sync(), sync()]));
     await intact(2100);
-    expect((await ch()).sync_gaps).toEqual([]);
+    expect(await owed()).toEqual([]);
     expect(Date.parse((await ch()).synced_at!)).toBe(Date.parse(world.comments.at(-1)!.at) - 1000);
   }, 120_000);
 
@@ -295,6 +299,6 @@ describe("more comments than one sync can read", () => {
     expect(left[0]).toBeLessThanOrEqual(60);
     expect(left).toEqual(Array.from({ length: Math.ceil(left[0] / 15) + 1 }, (_, i) => Math.max(0, left[0] - 15 * i)));
     await intact(200);
-    expect(await ch()).toMatchObject({ sync_gaps: [] });
+    expect(await owed()).toEqual([]);
   });
 });

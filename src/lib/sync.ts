@@ -121,9 +121,22 @@ async function storeQuietly(ws: WorkspaceRow, ch: ChannelRow, events: IncomingCo
   return missing;
 }
 
-/** Reads on where earlier runs stopped. A page is left behind only once all of it is stored. */
-async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadline: number): Promise<SyncGap[]> {
+/**
+ * How long a post may be refused, without one answer in between, before its gap is given up. "No such post" is also what
+ * the platform says of one it hides for a while, or that we may not see right now: it doesn't prove that it was deleted.
+ */
+const REFUSED_MS = 7 * 86400_000;
+
+/** Whether two lists of gaps say the same. The database writes times and the order of fields its own way. */
+const sameGaps = (a: SyncGap[], b: SyncGap[]) => {
+  const plain = (gs: SyncGap[]) => JSON.stringify(gs.map((g) => [g.post, g.after, Date.parse(g.since), g.one ?? false, g.listed ?? false, g.refused ? Date.parse(g.refused) : null]));
+  return plain(a) === plain(b);
+};
+
+/** Reads on where earlier runs stopped. A page is left behind only once all of it is stored. `lost`: given up unread. */
+async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadline: number): Promise<{ left: SyncGap[]; lost: SyncGap[] }> {
   const left: SyncGap[] = [];
+  const lost: SyncGap[] = [];
   for (const gap of gaps) {
     let g = gap;
     for (;;) {
@@ -137,13 +150,18 @@ async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadl
       } catch (err) {
         const refused = err instanceof PlatformError && err.refused; // bad page marker, or no such post
         if (refused && g.after) {
-          g = { post: g.post, after: null, since: g.since }; // start over; what is stored is skipped
+          g = { ...g, after: null, one: undefined }; // start over; what is stored is skipped
           continue;
         }
-        // Meta is busy, or the post is out of reach: next time. A post still refused after a week is gone.
-        if (!refused || Date.now() - Date.parse(g.since) < 7 * 86400_000) left.push(g);
+        if (!refused) {
+          left.push(g); // Meta is busy, a permission is missing, the connection died: next time, for as long as it takes
+          break;
+        }
+        const from = g.refused ?? new Date().toISOString();
+        (Date.now() - Date.parse(from) < REFUSED_MS ? left : lost).push({ ...g, refused: from });
         break;
       }
+      g = { ...g, refused: undefined };
       const missing = await storeQuietly(ws, ch, page.events);
       if (missing && (g.one || missing === page.events.length)) {
         left.push(g);
@@ -154,23 +172,30 @@ async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadl
       g = { ...g, after: page.next };
     }
   }
-  return left;
+  return { left, lost };
 }
 
-/** Reads and handles new comments. Progress is saved before the slow work, and again after it. */
+/**
+ * Reads and handles new comments. Progress is saved before the slow work, and again after it.
+ *
+ * The cursor only waits for comments of posts that are still listed. So the posts it speaks for are saved with it, and
+ * one that has left the list since then becomes a gap: read from that cursor to its end, however many runs it takes.
+ */
 async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) {
   const now = Date.now();
   const share = (part: number) => now + (deadline - now) * part;
   const since = ch.synced_at ?? new Date(now - FIRST_RUN_LOOKBACK_MS).toISOString();
   const readFrom = new Date(new Date(since).getTime() - OVERLAP_MS).toISOString();
-  const { comments: found, gaps: newGaps } = await platformOf(ch).newComments(ch, readFrom, share(0.35));
+  const { comments: found, gaps: newGaps, posts } = await platformOf(ch).newComments(ch, readFrom, share(0.35));
   const ids = found.map((ev) => ev.externalId);
   const known = await seenComments(ch, ids);
   const fresh = found.filter((ev) => !known.has(ev.externalId));
   const batch = fresh.slice(0, MAX_PER_RUN);
   const rest = fresh.length > BURST ? fresh.slice(MAX_PER_RUN) : [];
   if (rest.length) await storeQuietly(ws, ch, rest, share(0.55));
-  const gaps = await readGaps(ws, ch, [...(ch.sync_gaps ?? []), ...newGaps], share(0.7));
+  const saved = ch.sync_gaps ?? [];
+  const leftList = saved.filter((g) => g.listed && !posts.includes(g.post)).map((g): SyncGap => ({ post: g.post, after: null, since: readFrom }));
+  const { left: gaps, lost } = await readGaps(ws, ch, [...saved.filter((g) => !g.listed), ...newGaps, ...leftList], share(0.7));
 
   // Progress is what the database holds now, not what this run believes it did.
   let stored = known;
@@ -178,11 +203,14 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
     if (fresh.length) stored = await seenComments(ch, ids);
     const at = (isStored: boolean) => found.filter((ev) => stored.has(ev.externalId) === isStored).map((ev) => ev.createdAt);
     const synced_at = nextCursor(since, at(true), now, at(false));
-    if (synced_at === ch.synced_at && JSON.stringify(gaps) === JSON.stringify(ch.sync_gaps ?? [])) return true;
-    return saveSync(ch, { synced_at, sync_gaps: gaps });
+    const sync_gaps = [...gaps, ...posts.map((post): SyncGap => ({ post, after: null, since: synced_at, listed: true }))];
+    if (synced_at === ch.synced_at && sameGaps(sync_gaps, ch.sync_gaps ?? [])) return true;
+    return saveSync(ch, { synced_at, sync_gaps });
   };
   // Another run saved first: its progress stands, and this one's work is found as stored next time.
   const mine = await save();
+  // Said once, by the run whose word stands: the comments behind this gap will not be looked for again.
+  if (mine) for (const g of lost) log.warn("[sync] gap given up", { workspace: ws.id, channel: ch.id, post: g.post, read_from: g.since, refused_since: g.refused });
 
   let handled = 0;
   for (const ev of batch) {

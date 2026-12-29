@@ -6,7 +6,9 @@
 |---|---|---|---|
 | استقرار النسخة الحالية، والأمان، والاختبارات | Claude | `fix-high-isolation-approvals` ← PR #18 (Draft) | شغال |
 | تكامل المرحلة 0: وضع المراقبة + الرسايل بنسخ + الاسترجاع | Claude | `integration/phase-0-observe-recovery` (محلي) | جاهز للمراجعة. بيشمل PR #20 لـ#28، فمتدمجش الاتنين |
-| المرحلة 1: المساعد الذكي وساحة التجربة | Claude | `feat/phase-1-intelligent-agent` ← PR مسودة | مستني المراجعة. لمس `modules/policy/*` و`shared/types.ts`، من غير migration |
+| المرحلة 1: المساعد الذكي وساحة التجربة | Claude | `feat/phase-1-intelligent-agent` ← PR #31 | اندمجت واتنشرت واتجربت على الإنتاج (29 ديسمبر). الـ AI وساحة التجربة ونسخ الرسايل والاسترجاع مقفولين |
+| المرحلة 2: محرك معرفة البيزنس | Claude | `feat/phase-2-business-knowledge` (محلي) | مستني المراجعة المستقلة. لمس `modules/approvals/decisions.ts` و`owner-actions.ts` و`modules/policy/explain.ts` و`shared/errors.ts`، من غير migration |
+| الكومنتات اللي ممكن تفوت المزامنة | Claude، جلسة منفصلة | فرع لوحده | بره المرحلة 2، والمزامنة ماتلمستش فيها |
 | TikTok Integration | ChatGPT | `feat/tiktok-review-callback` | لسه مترفعش وقت كتابة ده |
 | المراجعة المستقلة لـ PR #18 | ChatGPT | مراجعة على الـ PR | راجع `ab8e410` |
 | القرارات، والموافقات، والمفاتيح، وإعدادات الخدمات | صاحب المشروع (Moustafa) | | |

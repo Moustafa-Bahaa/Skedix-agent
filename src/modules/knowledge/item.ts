@@ -1,15 +1,21 @@
 import { z } from "zod";
 import { keywords, mentions } from "@/lib/words";
 import type { KnowledgeRow } from "@/shared/types";
+import { codeOf, nameOf } from "./identity";
 
 /**
  * What a workspace can know, and when it may still be used. Pure: no database, no network.
  * The brand description, voice and FAQs are not here: they stay in the brand profile
  * (Settings), which every prompt already starts with.
+ *
+ * What was saved before products and policies had parts of their own has none, and is read as it always was.
  */
 
 const line = (max: number) => z.string().trim().min(1).max(max);
+const lines = (max: number, each = 200) => z.array(line(each)).max(max).optional();
 const When = z.iso.datetime({ offset: true }).nullable().default(null);
+const Amount = z.number().min(0).max(1e9);
+const Currency = z.string().regex(/^[A-Z]{3}$/);
 const base = {
   title: line(200),
   body: z.string().trim().max(2000).default(""),
@@ -17,15 +23,76 @@ const base = {
   sourceRef: line(500).nullable().default(null),
   validFrom: When,
   validUntil: When,
+  /** Written down, but nobody has said yet that it is right: it is kept, and never used. */
+  draft: z.boolean().optional(),
 };
+
+/** What the owner last said about it. Nothing here counts pieces: no answer means that nobody knows. */
+export const AVAILABILITY = ["available", "limited", "preorder", "unavailable"] as const;
+export type Availability = (typeof AVAILABILITY)[number];
+
+const Variant = z.strictObject({ name: line(100), sku: line(60).optional(), amount: Amount.optional(), availability: z.enum(AVAILABILITY).optional() });
+export type Variant = z.infer<typeof Variant>;
+
+const ProductData = z
+  .strictObject({
+    type: z.enum(["product", "service"]).optional(),
+    /** Other names people use for it, in any language. */
+    aliases: lines(20, 100),
+    sku: line(60).optional(),
+    variants: z.array(Variant).max(30).optional(),
+    /** One price for all of it. With prices of their own, the variants say theirs, and there is none here. */
+    amount: Amount.optional(),
+    currency: Currency.optional(),
+    per: line(50).optional(),
+    availability: z.enum(AVAILABILITY).optional(),
+    conditions: lines(15),
+    url: z.url({ protocol: /^https?$/ }).max(500).optional(),
+    /** From before `availability`. The form had it on by itself, so only "false" was ever something the owner said. */
+    available: z.boolean().optional(),
+  })
+  .refine((d) => d.currency || (d.amount === undefined && !d.variants?.some((v) => v.amount !== undefined)), { path: ["currency"], message: "a price needs a currency" })
+  .refine((d) => d.amount === undefined || !d.variants?.some((v) => v.amount !== undefined), { path: ["amount"], message: "either one price for all, or a price for each variant" })
+  .refine((d) => d.availability === undefined || !d.variants?.some((v) => v.availability), { path: ["availability"], message: "either for all, or for each variant" })
+  .refine((d) => new Set(d.variants?.map((v) => [...nameOf(v.name)].sort().join(" ") || v.name.toLowerCase())).size === (d.variants?.length ?? 0), { path: ["variants"], message: "two variants have the same name" });
+export type ProductData = z.infer<typeof ProductData>;
+
+export const POLICY_TOPICS = ["shipping", "payment", "return", "exchange", "refund", "offer"] as const;
+export type PolicyTopic = (typeof POLICY_TOPICS)[number];
+const PolicyData = z
+  .strictObject({
+    topic: z.enum(POLICY_TOPICS).optional(),
+    /** What it is limited to: a kind of product, a branch. Without it, it is the general rule. */
+    appliesTo: line(200).optional(),
+    /** Shipping: how long it takes. Return, exchange and refund: how long people have. */
+    days: z.strictObject({ min: z.number().int().min(0).max(365).optional(), max: z.number().int().min(0).max(3650) }).refine((d) => d.min === undefined || d.min <= d.max, { path: ["min"], message: "must not be more than max" }).optional(),
+    fee: z.strictObject({ amount: Amount, currency: Currency }).optional(),
+    /** Shipping is free from this total up, in the fee's currency. */
+    freeOver: Amount.optional(),
+    /** Shipping: where to. None: everywhere, as far as this says. */
+    areas: lines(40, 100),
+    methods: lines(20, 100),
+    /** All of these have to hold for the person who asks. That nobody has checked them is never left out. */
+    conditions: lines(15),
+    exceptions: lines(15),
+    code: line(50).optional(),
+  })
+  .refine((d) => d.freeOver === undefined || d.fee, { path: ["fee"], message: "needs the usual fee as well" });
+export type PolicyData = z.infer<typeof PolicyData>;
+
+export const QUESTION_TOPICS = ["faq", "business"] as const;
+/** `also`: other ways people ask it. */
+const QuestionData = z.strictObject({ topic: z.enum(QUESTION_TOPICS).optional(), also: lines(20) });
+
+const says = (d: Record<string, unknown>) => Object.keys(d).some((k) => k !== "topic" && k !== "appliesTo");
 
 export const KnowledgeInput = z
   .discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("product"), ...base, data: z.strictObject({ url: z.url({ protocol: /^https?$/ }).max(500).optional(), available: z.boolean().optional() }).default({}) }),
-    z.strictObject({ kind: z.literal("pricing"), ...base, data: z.strictObject({ amount: z.number().min(0).max(1e9), currency: z.string().regex(/^[A-Z]{3}$/), per: line(50).optional() }) }),
-    z.strictObject({ kind: z.literal("policy"), ...base, body: line(2000) }),
+    z.strictObject({ kind: z.literal("product"), ...base, data: ProductData.default({}) }),
+    z.strictObject({ kind: z.literal("pricing"), ...base, data: z.strictObject({ amount: Amount, currency: Currency, per: line(50).optional() }) }),
+    z.strictObject({ kind: z.literal("policy"), ...base, data: PolicyData.optional() }),
     /** A question people ask, with its answer. For drafts; the ones that may be answered automatically are the FAQs in Settings. */
-    z.strictObject({ kind: z.literal("question"), ...base, body: line(2000) }),
+    z.strictObject({ kind: z.literal("question"), ...base, body: line(2000), data: QuestionData.optional() }),
     /** How to answer. The title is the rule. */
     z.strictObject({ kind: z.literal("guideline"), ...base }),
     /** What the page doesn't talk about. A message with one of the words goes to the owner. */
@@ -34,11 +101,14 @@ export const KnowledgeInput = z
       data: z.strictObject({ words: z.array(line(100).refine((w) => mentions(w, [w]), "needs letters or digits")).min(1).max(30) }),
     }),
   ])
+  .refine((i) => i.kind !== "policy" || i.body || says(i.data ?? {}), { path: ["body"], message: "a policy has to say something" })
+  .refine((i) => !i.draft || !i.validFrom, { path: ["validFrom"], message: "a draft starts when it is approved" })
   .refine((i) => !i.validFrom || !i.validUntil || Date.parse(i.validFrom) < Date.parse(i.validUntil), { path: ["validUntil"], message: "must be after validFrom" });
 export type KnowledgeInput = z.infer<typeof KnowledgeInput>;
 
 export const DocumentInput = z
-  .strictObject({ title: line(200), content: line(50_000), sourceRef: base.sourceRef, validFrom: When, validUntil: When })
+  .strictObject({ title: line(200), content: line(50_000), sourceRef: base.sourceRef, validFrom: When, validUntil: When, draft: base.draft })
+  .refine((i) => !i.draft || !i.validFrom, { path: ["validFrom"], message: "a draft starts when it is approved" })
   .refine((i) => !i.validFrom || !i.validUntil || Date.parse(i.validFrom) < Date.parse(i.validUntil), { path: ["validUntil"], message: "must be after validFrom" });
 export type DocumentInput = z.infer<typeof DocumentInput>;
 
@@ -53,29 +123,131 @@ export interface WorkspaceRules {
 /** The restricted topic a text touches, or null. */
 export const restrictedTopic = (rules: WorkspaceRules, text: string): string | null => rules.restricted.find((t) => mentions(text, t.words))?.title ?? null;
 
+// ---------- Where it stands ----------
+
 /** Prices change quietly: after this long without a person confirming one, it is no longer used. */
 const PRICE_GOOD_FOR_MS = 90 * 86400_000;
+/**
+ * A draft hasn't started yet, and won't until someone approves it; what was put away has long ended. Written
+ * in the dates every version of the code already obeys, so none of them, an older one included, can take
+ * either for a fact.
+ */
+export const DRAFT_FROM = "9999-01-01T00:00:00.000Z";
+export const PUT_AWAY = "1970-01-01T00:00:00.000Z";
+const isDraft = (from: string | null) => Boolean(from && Date.parse(from) >= Date.parse(DRAFT_FROM));
+const isPutAway = (until: string | null) => Boolean(until && Date.parse(until) <= Date.parse(PUT_AWAY));
+
+export const STATES = ["active", "draft", "scheduled", "expired", "needs_confirming", "archived"] as const;
+export type State = (typeof STATES)[number];
 
 /** Whether it may be used now, and why not. */
-export function stateOf(k: Pick<KnowledgeRow, "kind" | "valid_from" | "valid_until" | "confirmed_at">, now = Date.now()): "active" | "scheduled" | "expired" | "needs_confirming" {
+export function stateOf(k: Pick<KnowledgeRow, "kind" | "valid_from" | "valid_until" | "confirmed_at"> & { data?: KnowledgeRow["data"] }, now = Date.now()): State {
+  if (isPutAway(k.valid_until)) return "archived";
+  if (isDraft(k.valid_from)) return "draft";
   if (k.valid_until && Date.parse(k.valid_until) <= now) return "expired";
   if (k.valid_from && Date.parse(k.valid_from) > now) return "scheduled";
-  return k.kind === "pricing" && now - Date.parse(k.confirmed_at) > PRICE_GOOD_FOR_MS ? "needs_confirming" : "active";
+  const ages = k.kind === "pricing" || (k.kind === "product" && goesStale((k.data ?? {}) as ProductData));
+  return ages && now - Date.parse(k.confirmed_at) > PRICE_GOOD_FOR_MS ? "needs_confirming" : "active";
+}
+/** The same for a document, which has no price of its own to grow old. */
+export const documentState = (d: { valid_from: string | null; valid_until: string | null }, now = Date.now()): State => stateOf({ kind: "document", valid_from: d.valid_from, valid_until: d.valid_until, confirmed_at: new Date(now).toISOString() }, now);
+
+const goesStale = (d: ProductData) => d.amount !== undefined || d.availability !== undefined || Boolean(d.variants?.some((v) => v.amount !== undefined || v.availability));
+
+/**
+ * The item as it may be used now, or null. A product nobody confirmed for a long time is still that product, so
+ * it stays without its price and its stock: they are then unknown, not what they were.
+ */
+export function usable<K extends KnowledgeRow>(k: K, now = Date.now()): K | null {
+  const state = stateOf(k, now);
+  if (state === "active") return k;
+  if (state !== "needs_confirming" || k.kind !== "product") return null;
+  const { amount: _a, currency: _c, per: _p, availability: _v, variants, ...rest } = k.data as ProductData;
+  return { ...k, data: { ...rest, ...(variants ? { variants: variants.map(({ name, sku }) => ({ name, ...(sku ? { sku } : {}) })) } : {}) } };
+}
+
+// ---------- In words ----------
+
+/** A product's own parts, or null for anything else. `structured`: saved with parts of its own, so its silence means "unknown". */
+export function productOf(k: { kind: string; data?: Record<string, unknown> }): (ProductData & { structured: boolean }) | null {
+  if (k.kind !== "product") return null;
+  const d = (k.data ?? {}) as ProductData;
+  return { ...d, ...(d.availability === undefined && d.available === false ? { availability: "unavailable" as const } : {}), structured: Object.keys(d).some((key) => key !== "available" && key !== "url") };
+}
+export const policyOf = (k: { kind: string; data?: Record<string, unknown> }): PolicyData | null => (k.kind === "policy" ? ((k.data ?? {}) as PolicyData) : null);
+
+/** What one variant costs. Another variant's price, or none, is never taken for it. */
+export const amountOf = (p: ProductData, v: Variant | null): number | undefined => (p.variants?.some((x) => x.amount !== undefined) ? v?.amount : p.amount);
+export const availabilityOf = (p: ProductData, v: Variant | null): Availability | undefined => (p.variants?.some((x) => x.availability) ? v?.availability : p.availability);
+
+// In both languages, because the reply may be in either and is checked against these words (lib/policy.ts).
+const STOCK: Record<Availability, string> = { available: "available now / متوفر", limited: "limited quantity, available now / متوفر بكمية محدودة", preorder: "by pre-order only / بالطلب المسبق", unavailable: "not available now / غير متوفر" };
+const money = (amount: number, d: { currency?: string; per?: string }) => `${amount} ${d.currency ?? ""}${d.per ? ` / ${d.per}` : ""}`.trim();
+
+function productText(d: ProductData & { structured: boolean }): string[] {
+  if (!d.structured) return [d.available === false ? "not available now" : "", d.url ?? ""];
+  const of = (v: Variant | null) => {
+    const amount = amountOf(d, v);
+    const stock = availabilityOf(d, v);
+    return [amount === undefined ? "price not known" : money(amount, d), stock ? STOCK[stock] : "stock not known", v?.sku ? `ref ${v.sku}` : ""].filter(Boolean).join(", ");
+  };
+  return [
+    d.aliases?.length ? `Also called: ${d.aliases.join(", ")}` : "",
+    d.sku ? `ref ${d.sku}` : "",
+    ...(d.variants?.length ? d.variants.map((v) => `- ${v.name}: ${of(v)}`) : [of(null)]),
+    d.conditions?.length ? `Only if / بشرط: ${d.conditions.join("; ")}` : "",
+    d.url ?? "",
+  ];
+}
+
+const LABEL: Record<PolicyTopic, string> = {
+  shipping: "Delivery / التوصيل والشحن", payment: "Payment / الدفع", return: "Return / إرجاع المنتج", exchange: "Exchange / استبدال المنتج", refund: "Refund / استرداد الفلوس", offer: "Offer, discount / عرض وخصم",
+};
+function policyText(d: PolicyData, until: string | null | undefined): string[] {
+  const days = d.days && `${d.days.min !== undefined && d.days.min !== d.days.max ? `${d.days.min}-` : ""}${d.days.max} days / أيام`;
+  return [
+    d.topic ? LABEL[d.topic] : "",
+    d.appliesTo ? `Only for / خاص بـ: ${d.appliesTo}` : "",
+    d.areas?.length ? `Areas / المناطق: ${d.areas.join(", ")}` : "",
+    days ? `${d.topic === "shipping" ? "Takes / المدة" : "Within / خلال"}: ${days}` : "",
+    d.fee ? `Fee / المصاريف: ${d.fee.amount === 0 ? "free / مجاني" : money(d.fee.amount, d.fee)}${d.freeOver !== undefined ? `, free / مجاني from ${money(d.freeOver, d.fee)}` : ""}` : "",
+    d.methods?.length ? `Ways to pay / طرق الدفع: ${d.methods.join(", ")}` : "",
+    d.code ? `Code / الكود: ${d.code}` : "",
+    d.conditions?.length ? `Only if / بشرط: ${d.conditions.join("; ")}` : "",
+    d.exceptions?.length ? `Not for / ماعدا: ${d.exceptions.join("; ")}` : "",
+    d.topic === "offer" && until ? `Until / لحد: ${until.slice(0, 10)}` : "",
+  ];
 }
 
 /** The item in words, structured part included. */
-export function textOf(k: Pick<KnowledgeRow, "kind" | "title" | "body" | "data">): string {
-  const d = k.data as { amount?: number; currency?: string; per?: string; url?: string; available?: boolean };
-  const facts = [
-    k.kind === "pricing" ? `${d.amount} ${d.currency}${d.per ? ` / ${d.per}` : ""}` : "",
-    d.available === false ? "not available now" : "",
-    d.url ?? "",
-  ].filter(Boolean);
+export function textOf(k: Pick<KnowledgeRow, "kind" | "title" | "body" | "data"> & { valid_until?: string | null }): string {
+  const product = productOf(k);
+  const policy = policyOf(k);
+  if (product?.structured) return [k.body, ...productText(product)].filter(Boolean).join("\n");
+  if (policy) return [k.body, ...policyText(policy, k.valid_until)].filter(Boolean).join("\n");
+  const d = k.data as { amount?: number; currency?: string; per?: string };
+  const facts = [...(k.kind === "pricing" ? [money(d.amount ?? 0, d)] : []), ...(product ? productText(product) : [])].filter(Boolean);
   return [facts.join(", "), k.body].filter(Boolean).join("\n");
+}
+
+/** What it is looked up by: what the owner wrote, not the words around it that every product has. */
+function searchText(k: Pick<KnowledgeRow, "kind" | "title" | "body" | "data">): string {
+  const p = productOf(k);
+  if (p?.structured) return [k.body, ...(p.aliases ?? []), ...(p.variants?.map((v) => v.name) ?? []), ...(p.conditions ?? [])].join("\n");
+  const d = policyOf(k);
+  if (d) return [k.body, d.topic ? LABEL[d.topic] : "", d.appliesTo, ...(d.areas ?? []), ...(d.methods ?? []), ...(d.conditions ?? []), ...(d.exceptions ?? []), d.code].filter(Boolean).join("\n");
+  if (k.kind === "question") return [k.body, ...((k.data as { also?: string[] }).also ?? [])].join("\n");
+  return textOf(k);
 }
 
 /** The words an item is found by. */
 export const termsOf = (title: string, body: string) => [...keywords(`${title}\n${body}`)].slice(0, 400);
+/** The same for an item with all its parts: its other names and references too. */
+export function termsOfItem(k: Pick<KnowledgeRow, "kind" | "title" | "body" | "data">): string[] {
+  const p = productOf(k);
+  const codes = p ? [p.sku, ...(p.variants?.map((v) => v.sku) ?? [])].filter((x) => x !== undefined).map(codeOf).filter(Boolean) : [];
+  return [...new Set([...codes, ...termsOf(k.title, searchText(k))])];
+}
 
 const PART = 700;
 

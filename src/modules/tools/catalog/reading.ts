@@ -4,7 +4,7 @@ import { REPLY_KINDS } from "@/lib/ai/requests";
 import { recentMessages, updateConversation } from "@/lib/db";
 import { DETAILS } from "@/modules/conversations/intents";
 import { platformOf } from "@/modules/integrations";
-import { asksOfWhat, conflictIn, gapsIn } from "@/modules/knowledge/evidence";
+import { asksOfWhat, conditionLines, conditionsIn, conflictIn, gapsIn } from "@/modules/knowledge/evidence";
 import { searchKnowledge } from "@/modules/knowledge/retrieve";
 import { customerMemory } from "@/modules/memory/customer";
 import { listNotes } from "@/modules/memory/notes";
@@ -87,6 +87,7 @@ export const searchBrandKnowledge = defineTool({
       z.object({
         id: z.string(), part: z.number().nullable(), kind: z.string(), title: z.string(), text: z.string(), version: z.number().nullable(), updatedAt: z.string().nullable(),
         source: z.object({ type: z.enum(["settings", "owner", "import", "document"]), ref: z.string().nullable() }),
+        data: z.record(z.string(), z.unknown()).optional(), body: z.string().optional(), confirmedAt: z.string().nullish(),
       }),
     ),
   }),
@@ -140,9 +141,10 @@ export const generateReplyDraft = defineTool({
       avoid: scope.rules?.restricted.map((t) => t.title) ?? [],
       notes: scope.recalled.notes.map((n) => n.text),
       earlier: scope.recalled.customer?.earlier ?? [],
-      unclearProduct: Boolean(cls.intent) && asksOfWhat([cls.intent!, ...(cls.secondaryIntents ?? [])], recalled.knowledge, asked),
+      unclear: cls.intent ? asksOfWhat([cls.intent, ...(cls.secondaryIntents ?? [])], recalled.knowledge, asked) : null,
       unknown: cls.intent ? gapsIn([cls.intent, ...(cls.secondaryIntents ?? [])], recalled.knowledge, asked) : [],
-      conflicting: Boolean(conflictIn(recalled.knowledge)),
+      conditions: cls.intent ? conditionsIn([cls.intent, ...(cls.secondaryIntents ?? [])], recalled.knowledge).flatMap((c) => conditionLines(c)) : [],
+      conflicting: Boolean(conflictIn(recalled.knowledge, asked)),
     }, signal);
     const sources: DraftSource[] = [
       ...scope.recalled.knowledge.map(({ id, kind, title, version }) => ({ type: "knowledge" as const, id, kind, title, version })),

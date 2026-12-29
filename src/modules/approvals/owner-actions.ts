@@ -1,9 +1,11 @@
 import { processConversation } from "@/lib/agent";
+import { brandOf } from "@/lib/brand";
 import { findConversation, findOwnChannel, getDraft, getWorkspace, lastInboundMessage, logAction, pendingDraft, updateConversation } from "@/lib/db";
 import { dropDraft, dropPendingDraft } from "@/lib/drafts";
 import { captureForPerson, versioned } from "@/lib/message-work";
 import { resolveUnknown, SendConflictError, UnknownSendError, type Resolution } from "@/lib/outbound";
 import { REASON } from "@/modules/conversations/rules";
+import { changedSources } from "@/modules/knowledge/retrieve";
 import { AppError, ConflictError, NotFoundError, PageNotLiveError } from "@/shared/errors";
 import { log } from "@/shared/log";
 import type { ChannelRow, ConversationRow, Role, WorkspaceRow } from "@/shared/types";
@@ -53,6 +55,13 @@ export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, t
   let draft = draftId ? await getDraft(draftId) : null;
   if (draft && (draft.conversation_id !== conv.id || draft.status !== "pending")) throw new ConflictError("المسودة دي اتعاملت خلاص", "draft_already_handled");
 
+  const now = (await getWorkspace(ws.id)) ?? ws; // the policy as it is, not as it was when the page was opened
+  // Sent as the assistant wrote it, from something that has changed since. Whoever edits it, or writes their own, has read it and stands behind it.
+  if (draft && body === draft.text.trim()) {
+    const changed = await changedSources(ws.id, brandOf(now), draft.sources);
+    if (changed.length) throw new SendConflictError(`المعلومة اللي الرد اتكتب منها اتغيرت: ${changed[0]}. راجع الرد وعدّله قبل ما تبعته.`, "draft_outdated", { name: changed[0] });
+  }
+
   let target = await lastInboundMessage(conv.id);
   let work;
   if (versioned(conv)) {
@@ -62,7 +71,6 @@ export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, t
     if (draft && (draft.context_rev ?? null) === null) draft = null;
     else if (draft && String(draft.context_rev) !== work.context) throw new SendConflictError("المسودة دي اتغيرت أو اتقفلت. حدّث الصفحة وشوف آخر نسخة.", "draft_changed");
   }
-  const now = (await getWorkspace(ws.id)) ?? ws; // the policy as it is, not as it was when the page was opened
   const place = { ws: now, channel, conv, msg: target, work };
   const person = { id: actor, role };
   const asked = draft ? await openRequestOf(draft, person) : null;

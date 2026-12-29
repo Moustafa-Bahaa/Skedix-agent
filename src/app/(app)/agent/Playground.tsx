@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocale, useText } from "@/i18n/client";
 import { common } from "@/i18n/text/common";
 import { playground } from "@/i18n/text/playground";
@@ -18,6 +18,7 @@ import { Tag } from "@/ui/Tag";
 import { useAct } from "@/ui/useAct";
 import s from "./playground.module.css";
 import Result from "./PlaygroundResult";
+import { takeOver } from "./trial";
 
 type Side = "ar" | "en";
 export interface Ready {
@@ -52,6 +53,13 @@ export default function Playground({ scenarios, profiles }: { scenarios: Ready[]
   const [result, setResult] = useState<{ of: string; made: Simulation } | null>(null);
   const results = useRef<HTMLDivElement>(null);
   const f = t.form;
+  // A question somebody brought from the Knowledge Tester, with what was found for it. It waits to be run like any other.
+  useEffect(() => {
+    const trial = takeOver();
+    if (!trial) return;
+    setScenario("own");
+    setInput((i) => ({ ...i, ...trial, behaviour: "normal" }));
+  }, []);
 
   const change = (patch: Partial<SimulationInput>) => setInput((i) => ({ ...i, ...patch }));
   const edit = <T,>(list: T[], n: number, patch: Partial<T>) => list.map((x, i) => (i === n ? { ...x, ...patch } : x));
@@ -242,7 +250,7 @@ export default function Playground({ scenarios, profiles }: { scenarios: Ready[]
 }
 
 /** A price has an amount and a currency; nothing else may have them. */
-const kindOf = (kind: FactKind): Partial<SimFact> => (kind === "pricing" ? { kind, currency: "EGP" } : { kind, amount: undefined, currency: undefined });
+const kindOf = (kind: FactKind): Partial<SimFact> => (kind === "pricing" ? { kind, currency: "EGP", data: undefined } : { kind, amount: undefined, currency: undefined, data: undefined });
 
 /** A part of the form that most trials leave as it is. */
 function Fold({ title, count, mark, hint, children }: { title: string; count?: number; mark?: string; hint: string; children: React.ReactNode }) {

@@ -19,6 +19,7 @@ const KEY = "k".repeat(40);
 Object.assign(process.env, {
   SUPABASE_URL: DB_URL, SUPABASE_SERVICE_ROLE_KEY: "service", TOKEN_ENCRYPTION_KEY: KEY, META_APP_SECRET: "secret",
   META_WEBHOOK_VERIFY_TOKEN: "verify", CRON_SECRET: "cron", TELEGRAM_BOT_TOKEN: "t", TELEGRAM_BOT_USERNAME: "bot",
+  PROCESSING_MODE: "full", // tests of observe mode switch it themselves (tests/observe-mode.test.ts)
   // The evaluation (evals/) asks a real model with a real key. Nothing else here ever leaves the process.
   ...(process.env.EVAL_LIVE ? {} : { GEMINI_API_KEY: "x", AI_PROVIDER: "gemini" }),
 });

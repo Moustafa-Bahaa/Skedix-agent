@@ -129,6 +129,8 @@ const child = spawn(process.execPath, [next, "dev", "-p", String(APP_PORT), "-H"
     SIGNUPS_OPEN: "true", CRON_SECRET: secrets.cron, TELEGRAM_BOT_TOKEN: "", TELEGRAM_BOT_USERNAME: "", TELEGRAM_WEBHOOK_SECRET: "",
     AI_PROVIDER: provider,
     ...(ai === "fake" ? { GEMINI_API_KEY: "local" } : {}),
+    // The pretend model may work. A real one only if .env.local says so.
+    PROCESSING_MODE: own.PROCESSING_MODE ?? (ai === "fake" ? "full" : "observe"),
   },
 });
 

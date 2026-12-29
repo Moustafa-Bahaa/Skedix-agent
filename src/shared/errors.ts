@@ -20,6 +20,8 @@ export const ERROR_CODES = [
   // connections
   "channel_elsewhere", "page_moved", "page_busy", "channel_not_connected", "platform_permission", "platform_busy", "platform_failed", "reply_check_failed", "connect_expired", "connect_cancelled", "connect_no_code", "connect_no_pages", "connect_partial",
   "telegram_not_ready", "not_configured",
+  // switched off (observe mode)
+  "ai_disabled", "automation_disabled",
   // ours
   "internal",
 ] as const;

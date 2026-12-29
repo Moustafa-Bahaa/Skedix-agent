@@ -23,6 +23,8 @@ export const REASON = {
   autoReply: "auto: reply sent",
   answeredOnPlatform: "answered on the platform",
   deletedOnPlatform: "comment deleted on the platform",
+  /** Came in while observe mode was on: it stays with the owner, also after the mode changes. */
+  observed: "observe: waiting for a person",
   interrupted: "processing was interrupted several times",
   /** The last reply may or may not have been posted (see lib/outbound.ts). */
   sendUnknown: "send: outcome unknown",
@@ -66,7 +68,7 @@ export const settledByOwner = (c: Pick<ConversationRow, "status" | "decision_rea
   c.status === "replied" || CLOSED_BY_OWNER.includes(c.decision_reason ?? "");
 
 /** Reasons that say what the owner, the queue or the platform did. Only the code behind each may write them. */
-const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted, REASON.replyRejected];
+const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.observed, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted, REASON.replyRejected];
 export const isReservedReason = (reason: string) => RESERVED.includes(reason) || reason.startsWith(REASON.working);
 
 /** Meta lets a page answer a private message normally only within 24 hours of the person's last message. */

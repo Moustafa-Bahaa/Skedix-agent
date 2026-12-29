@@ -4,6 +4,7 @@ import { draftCaptions } from "@/lib/ai/caption";
 import { apiError, requireApi } from "@/lib/auth";
 import { brandOf } from "@/lib/brand";
 import { saveCaptionDraft } from "@/lib/db";
+import { requireAi } from "@/lib/processing-mode";
 import { limitRate } from "@/lib/rate-limit";
 import { traced } from "@/lib/route";
 
@@ -22,6 +23,7 @@ export const POST = traced("captions", async (req: NextRequest) => {
     const { ws } = await requireApi();
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Bad request", code: "invalid_request" }, { status: 400 });
+    requireAi();
     await limitRate("captions", ws.id);
     const { data, model } = await draftCaptions(brandOf(ws), parsed.data);
     const saved = await saveCaptionDraft(ws, parsed.data, data, model);

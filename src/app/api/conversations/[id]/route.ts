@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, requireApi } from "@/lib/auth";
+import { requireAi } from "@/lib/processing-mode";
 import { limitRate } from "@/lib/rate-limit";
 import { traced } from "@/lib/route";
 import { assist } from "@/modules/copilot/assist";
@@ -30,7 +31,10 @@ export const POST = traced("conversation", async (req: NextRequest, ctx: { param
     const parsed = Body.safeParse(await req.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Bad request", code: "invalid_request" }, { status: 400 });
     const b = parsed.data;
-    if (b.action === "assist" || b.action === "redraft") await limitRate(b.action, ws.id);
+    if (b.action === "assist" || b.action === "redraft") {
+      requireAi();
+      await limitRate(b.action, ws.id);
+    }
     if (b.action === "reply") {
       const r = await sendOwnerReply(ws, id, b.text, b.draftId, user.id, role);
       return NextResponse.json(r, { status: "pending" in r ? 202 : 200 }); // 202: nothing was sent, an admin decides

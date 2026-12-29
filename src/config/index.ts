@@ -9,6 +9,9 @@ import { z } from "zod";
  * Each part of the app reads only its own section below; the full list stays private here.
  */
 const EnvSchema = z.object({
+  // Only the exact word "full" lets the AI and automatic replies work. Missing, empty or anything else: "observe".
+  PROCESSING_MODE: z.string().default("").transform((v) => (v === "full" ? ("full" as const) : ("observe" as const))),
+
   // AI provider: "gemini" (free tier, for testing) or "claude"
   AI_PROVIDER: z.enum(["gemini", "claude"]).default("gemini"),
 
@@ -62,6 +65,7 @@ const EnvSchema = z.object({
   REPORT_CRON: z.string().default("0 10 * * 6"), // Saturday 10:00
   REPORT_TIMEZONE: z.string().default("Africa/Cairo"),
 }).superRefine((e, ctx) => {
+  if (e.PROCESSING_MODE !== "full") return; // no provider is asked, so none needs a key
   // Only the key of the provider in use is required.
   if (e.AI_PROVIDER === "gemini" && !e.GEMINI_API_KEY) {
     ctx.addIssue({ code: "custom", path: ["GEMINI_API_KEY"], message: "required when AI_PROVIDER=gemini" });
@@ -90,6 +94,9 @@ export function databaseConfig() {
   const e = env();
   return { url: e.SUPABASE_URL, serviceRoleKey: e.SUPABASE_SERVICE_ROLE_KEY };
 }
+
+/** See lib/processing-mode.ts. */
+export const processingMode = () => env().PROCESSING_MODE;
 
 export function llmConfig() {
   const e = env();

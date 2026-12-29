@@ -8,8 +8,9 @@ const ar = {
   sections: { status: "نظرة عامة", instructions: "التعليمات", tools: "القدرات", permissions: "الصلاحيات والاستقلالية", activity: "سجل الشغل", health: "الأداء" },
   sectionsLabel: "أقسام مركز المساعد",
 
-  state: { off: "واقف: مفيش حساب مربوط", semi: "شغال، وبيرد على السهل لوحده", suggest: "شغال، وبيقترح بس" },
-  stateHint: { off: "اربط صفحة عشان يبدأ يقرا الكومنتات والرسايل.", semi: "المدح والأسئلة المتكررة، وبالكلام اللي كتبته إنت بالحرف. الباقي بيستنى موافقتك.", suggest: "بيقرا كل رسالة ويجهز الرد، ومفيش حاجة بتتبعت غير لما توافق." },
+  observing: "وضع المراقبة مفعّل. يستقبل Skedix الرسائل والكومنتات، لكن معالجة الذكاء الاصطناعي والردود التلقائية متوقفة.",
+  state: { observe: "متوقف مؤقتًا", off: "واقف: مفيش حساب مربوط", semi: "شغال، وبيرد على السهل لوحده", suggest: "شغال، وبيقترح بس" },
+  stateHint: { observe: "الرسايل والكومنتات بتوصل صندوق الوارد، والرد عليها منك إنت.", off: "اربط صفحة عشان يبدأ يقرا الكومنتات والرسايل.", semi: "المدح والأسئلة المتكررة، وبالكلام اللي كتبته إنت بالحرف. الباقي بيستنى موافقتك.", suggest: "بيقرا كل رسالة ويجهز الرد، ومفيش حاجة بتتبعت غير لما توافق." },
   changeLevel: "غيّر المستوى",
   connect: "اربط صفحة",
   waiting: (n: number) => plural("ar", n, { one: "رد واحد مستني موافقتك", two: "ردين مستنيين موافقتك", few: "# ردود مستنية موافقتك", other: "# رد مستني موافقتك" }),
@@ -181,8 +182,9 @@ export const agent = text<typeof ar>(ar, {
   sections: { status: "Overview", instructions: "Instructions", tools: "Capabilities", permissions: "Permissions & autonomy", activity: "Activity", health: "Performance" },
   sectionsLabel: "Agent center sections",
 
-  state: { off: "Stopped: no account connected", semi: "Working, and answers the easy ones itself", suggest: "Working, and only suggests" },
-  stateHint: { off: "Connect a page so it can start reading comments and messages.", semi: "Praise and common questions, in the exact words you wrote. The rest waits for your approval.", suggest: "It reads every message and prepares a reply, and nothing is sent until you approve." },
+  observing: "Observe mode is active. Skedix continues receiving messages and comments, while AI processing and automatic replies are disabled.",
+  state: { observe: "Paused for now", off: "Stopped: no account connected", semi: "Working, and answers the easy ones itself", suggest: "Working, and only suggests" },
+  stateHint: { observe: "Messages and comments reach the inbox, and you answer them yourself.", off: "Connect a page so it can start reading comments and messages.", semi: "Praise and common questions, in the exact words you wrote. The rest waits for your approval.", suggest: "It reads every message and prepares a reply, and nothing is sent until you approve." },
   changeLevel: "Change the level",
   connect: "Connect a page",
   waiting: (n) => plural("en", n, { one: "1 reply is waiting for your approval", other: "# replies are waiting for your approval" }),

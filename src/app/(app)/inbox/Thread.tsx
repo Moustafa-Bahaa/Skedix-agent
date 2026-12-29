@@ -105,6 +105,7 @@ export default function Thread(p: ThreadProps) {
     : conv.stuck ? t.note.stuck
     : reason.startsWith("held: quick reply has a restricted link") ? t.note.restrictedLink
     : conv.status === "needs_owner" && reason === REASON.interrupted ? t.note.interrupted
+    : conv.status === "needs_owner" && reason === REASON.observed ? t.note.observed
     : conv.status === "needs_owner" && !draft && (conv.category === "job_request" || conv.category === "complaint") ? t.note.byPerson(c.category[conv.category])
     : asking ? t.note.needsApproval
     : null;

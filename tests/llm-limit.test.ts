@@ -4,7 +4,7 @@ import { classifyFailure } from "../src/modules/events/failures";
 
 const write = vi.fn();
 vi.mock("../src/lib/llm/gemini", () => ({ geminiProvider: { write: (a: unknown) => write(a), fast: (a: unknown) => write(a) } }));
-vi.mock("../src/config", () => ({ llmConfig: () => ({ provider: "gemini", gemini: { writerModel: "w", fastModel: "f" } }) }));
+vi.mock("../src/config", () => ({ processingMode: () => "full", llmConfig: () => ({ provider: "gemini", gemini: { writerModel: "w", fastModel: "f" } }) }));
 
 import { CALL_LIMIT_MS, fastStructured, writeStructured } from "../src/lib/llm";
 

@@ -1,6 +1,7 @@
-import { findOwnChannel, getDraft, getWorkspace, repliedSince, updateConversation, updateDraft } from "@/lib/db";
+import { findOwnChannel, getDraft, getWorkspace, lastInboundMessage, repliedSince, updateConversation, updateDraft } from "@/lib/db";
 import { hideOnce } from "@/lib/moderation";
 import { draftKey, sendOnce, textKey, type SendOutcome } from "@/lib/outbound";
+import { observing } from "@/lib/processing-mode";
 import { REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { AppError, isGone, PageNotLiveError } from "@/shared/errors";
@@ -9,6 +10,12 @@ import type { ApprovalRow, ChannelRow, ConversationRow, DraftRow, MessageRow, Wo
 import { maySend, type Person } from "./authority";
 
 /** Carrying out what a person decided, whether they pressed the button in the inbox or approved a request. */
+
+/**
+ * Whether the person wrote again after what the draft answers. Normally the agent then writes a new
+ * draft in place of the old one. In observe mode nobody does, so the old one must not go out as an answer.
+ */
+export const outrun = (draft: DraftRow, latest: { id: string } | null) => observing() && draft.message_id !== (latest?.id ?? null);
 
 export const needsApproval = () => new AppError(403, "الإجراء ده محتاج موافقة صاحب المساحة أو أدمن", "approval_role_required");
 
@@ -41,7 +48,7 @@ export async function sendDecidedReply({ ws, channel, conv, target }: To, text: 
     return await sendOnce({
       ws, channel, conv, target, kind: "owner_reply", text, draftId: draft?.id, ...by,
       key: draft ? draftKey(draft.id) : textKey(conv.id, target?.id ?? null, text),
-      stillWanted: async () => (!draft || (await getDraft(draft.id)).status === "pending") && !(await repliedSince(conv.id, since)),
+      stillWanted: async () => (!draft || ((await getDraft(draft.id)).status === "pending" && !outrun(draft, await lastInboundMessage(conv.id)))) && !(await repliedSince(conv.id, since)),
     });
   } catch (err) {
     if (conv.kind === "comment" && isGone(err)) {

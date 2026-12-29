@@ -2,6 +2,7 @@ import { scheduleConfig } from "@/config";
 import { writeWeeklyReport } from "@/lib/ai/report";
 import { brandOf } from "@/lib/brand";
 import { conversationStatsSince, listChannels, listReports, saveReport } from "@/lib/db";
+import { observing, requireAi } from "@/lib/processing-mode";
 import { isReportDue } from "@/lib/schedule";
 import { getRecentPosts } from "@/modules/integrations";
 import type { WorkspaceRow } from "@/shared/types";
@@ -13,6 +14,7 @@ const DAY_MS = 86400_000;
  * passed within the last 2 days and no report was written since. Safe to call more than once.
  */
 export async function runWeeklyReportIfDue(ws: WorkspaceRow, now = new Date()) {
+  if (observing()) return { written: false as const, paused: "observe mode" };
   const c = scheduleConfig();
   const [latest] = await listReports(ws.id, 1);
   const due = isReportDue({
@@ -27,6 +29,7 @@ export async function runWeeklyReportIfDue(ws: WorkspaceRow, now = new Date()) {
 }
 
 export async function generateWeeklyReport(ws: WorkspaceRow) {
+  requireAi();
   const end = new Date();
   const start = new Date(end.getTime() - 7 * DAY_MS);
   const posts = await getRecentPosts(await listChannels(ws.id), 7);

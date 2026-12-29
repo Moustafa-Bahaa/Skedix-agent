@@ -8,6 +8,7 @@ import { findExecution, listExecutions } from "@/lib/agent-log";
 import { requirePage } from "@/lib/auth";
 import { brandOf } from "@/lib/brand";
 import { findConversationsById, listChannels } from "@/lib/db";
+import { observing } from "@/lib/processing-mode";
 import { toolCallsOf } from "@/lib/tool-log";
 import { readAgentStats } from "@/modules/analytics/agent";
 import { readHealth } from "@/modules/analytics/health";
@@ -50,6 +51,7 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
     <Page>
       <PageHead title={t.title} hint={t.hint} />
       <Tabs label={t.sectionsLabel} on={on} items={SECTIONS.map((id) => ({ id, label: t.sections[id], href: id === "status" ? "/agent" : `/agent?s=${id}` }))} />
+      {observing() && <Notice tone="warning">{t.observing}</Notice>}
       {on === "status" && <Status />}
       {on === "permissions" && <Autonomy level={autonomyOf(ws)} settings={policyOf(ws) ?? PolicySettings.parse({})} canEdit={canEdit} />}
       {on === "activity" && <Activity />}
@@ -61,14 +63,14 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
 
   async function Status() {
     const [stats, channels, pending] = await Promise.all([readAgentStats(ws.id, 7), listChannels(ws.id), pendingApprovals(ws)]);
-    const state = !channels.some((c) => c.status === "active") ? "off" : autonomyOf(ws) === "semi_autonomous" ? "semi" : "suggest";
+    const state = !channels.some((c) => c.status === "active") ? "off" : observing() ? "observe" : autonomyOf(ws) === "semi_autonomous" ? "semi" : "suggest";
     const replies = stats.repliesOut.auto + stats.repliesOut.people;
     return (
       <>
         {!policyOf(ws) && <Notice tone="error">{t.unreadable}</Notice>}
         <Card>
           <div className={s.state}>
-            <span className={cx(s.face, state === "off" && s.off)}>
+            <span className={cx(s.face, (state === "off" || state === "observe") && s.off)}>
               <Icon name="bot" size={28} />
             </span>
             <div className={s.stateText}>

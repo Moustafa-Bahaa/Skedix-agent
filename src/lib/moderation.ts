@@ -6,6 +6,7 @@ import type { ChannelRow, CommentActionRow, ConversationRow, WorkspaceRow } from
 import { getConversation, lastCommentAction, listCommentActions, logAction, moveCommentAction, settleConversation, startCommentAction } from "./db";
 import { dropPendingDraft } from "./drafts";
 import { insist, SEND_LEASE_MS } from "./outbound";
+import { requirePerson } from "./processing-mode";
 
 /**
  * The only way a comment gets hidden. As with replies (outbound.ts), the record comes first:
@@ -43,6 +44,7 @@ export interface HideRequest {
 
 /** Hides a comment, once. Asked again when it is hidden already, it changes nothing. Throws unless the comment is known to be hidden. */
 export async function hideOnce({ ws, channel, conv, commentId, actor }: HideRequest): Promise<void> {
+  requirePerson(Boolean(actor));
   const recorded = <T>(work: Promise<T>) =>
     work.catch((err) => {
       if (err instanceof PageNotLiveError) throw err;

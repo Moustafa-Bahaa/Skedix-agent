@@ -7,6 +7,7 @@ import type { SendOutcome } from "@/lib/outbound";
 import { observing } from "@/lib/processing-mode";
 import type { Classification } from "@/modules/conversations/classification";
 import { canReplyPrivately, REASON, settledByOwner } from "@/modules/conversations/rules";
+import { changedSources } from "@/modules/knowledge/retrieve";
 import { dropQuietly, enqueueQuietly } from "@/modules/jobs/queue";
 import { mayDecide } from "@/modules/policy/settings";
 import { tools } from "@/modules/tools/catalog";
@@ -121,8 +122,11 @@ async function outdated(a: ApprovalRow, place: Place | null): Promise<string | n
   if (!place) return "the conversation or its channel is gone";
   if (place.channel.status !== "active") return "the channel is not connected";
   if (a.message_id !== (place.msg?.id ?? null)) return "the person wrote again since";
-  if (a.draft_id && (await getDraft(a.draft_id)).status !== "pending") return "the draft was replaced or dropped";
+  const draft = a.draft_id ? await getDraft(a.draft_id) : null;
+  if (draft && draft.status !== "pending") return "the draft was replaced or dropped";
   if (a.draft_id && settledByOwner(place.conv)) return "the conversation was answered or closed since";
+  // What is approved is the assistant's words. Someone who changed them since stands behind their own.
+  if (draft && (a.input as { text?: unknown }).text === draft.text && (await changedSources(place.ws.id, brandOf(place.ws), draft.sources)).length) return "the information it was written from changed since";
   return null;
 }
 

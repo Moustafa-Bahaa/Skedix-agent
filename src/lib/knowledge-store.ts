@@ -7,7 +7,7 @@ const items = () => db().from("knowledge_items");
 const documents = () => db().from("knowledge_documents");
 
 /** Items and document parts that share a word with `terms`, newest first. Expired ones are left out. */
-export async function findKnowledge(workspaceId: string, terms: string[], limit = 100): Promise<KnowledgeRow[]> {
+export async function findKnowledge(workspaceId: string, terms: string[], limit = 300): Promise<KnowledgeRow[]> {
   return check(
     await items()
       .select("*")
@@ -21,6 +21,11 @@ export async function findKnowledge(workspaceId: string, terms: string[], limit 
 
 export async function listKnowledgeRows(workspaceId: string, kinds: KnowledgeRow["kind"][], limit: number): Promise<KnowledgeRow[]> {
   return check(await items().select("*").eq("workspace_id", workspaceId).in("kind", kinds).order("updated_at", { ascending: false }).limit(limit)) as KnowledgeRow[];
+}
+
+/** Items by their ids. Parts of a document aren't among them: a document is looked up as a whole, below. */
+export async function findKnowledgeByIds(workspaceId: string, ids: string[]): Promise<KnowledgeRow[]> {
+  return ids.length ? (check(await items().select("*").eq("workspace_id", workspaceId).in("id", ids).is("document_id", null)) as KnowledgeRow[]) : [];
 }
 
 export async function countKnowledge(workspaceId: string, kinds: KnowledgeRow["kind"][]): Promise<number> {
@@ -56,6 +61,16 @@ export async function listDocumentRows(workspaceId: string, limit: number): Prom
       .order("updated_at", { ascending: false })
       .limit(limit),
   ) as Omit<DocumentRow, "content">[];
+}
+
+/** Which version of each document there is now, and whether it may be used. */
+export async function findDocumentHeads(workspaceId: string, ids: string[]): Promise<Pick<DocumentRow, "id" | "version" | "valid_from" | "valid_until">[]> {
+  return ids.length ? (check(await documents().select("id,version,valid_from,valid_until").eq("workspace_id", workspaceId).in("id", ids)) as Pick<DocumentRow, "id" | "version" | "valid_from" | "valid_until">[]) : [];
+}
+
+/** The first part of every document: enough to tell whether a text is there already. */
+export async function listFirstParts(workspaceId: string, limit: number): Promise<Pick<KnowledgeRow, "document_id" | "body">[]> {
+  return check(await items().select("document_id,body").eq("workspace_id", workspaceId).eq("kind", "document").eq("position", 0).limit(limit)) as Pick<KnowledgeRow, "document_id" | "body">[];
 }
 
 export async function countDocuments(workspaceId: string): Promise<number> {

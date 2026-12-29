@@ -1,5 +1,6 @@
-import { approvedReplies, decide } from "@/lib/policy";
+import { approvedReplies, decide, verifiedAnswer } from "@/lib/policy";
 import { publicName } from "@/lib/links";
+import { faqSource } from "@/modules/knowledge/item";
 import { pick, REASON } from "@/modules/conversations/rules";
 import type { InputOf, ToolName } from "@/modules/tools/catalog";
 import { replyToolFor } from "@/modules/tools/target";
@@ -18,6 +19,13 @@ export type Planner = (ctx: RunContext, facts: Facts) => Step;
 const use = <N extends ToolName>(tool: N, input: InputOf<N>, why: string, o: { optional?: boolean } = {}): Step => ({ do: "use_tool", tool, input, why, ...o });
 
 const HELD: readonly string[] = DOUBTFUL;
+
+/** The owner's own answer is held as a draft: what it was then has to be known when it is sent. */
+function faqBehind({ brand }: RunContext, cls: NonNullable<Facts["classification"]>) {
+  const faq = cls.category === "faq" ? brand.faqs.find((f) => f.id === cls.faqId) : undefined;
+  const answer = verifiedAnswer(brand, faq?.id ?? null);
+  return faq && answer ? { sources: [faqSource(faq.id, faq.question, answer)] } : {};
+}
 
 const answerMessage: Planner = (ctx, facts) => {
   const { classification: cls, results } = facts;
@@ -56,7 +64,7 @@ const answerMessage: Planner = (ctx, facts) => {
     } else if (!sent.ok) {
       const why = sent.error.message;
       if (sent.error.code === "approval_required" && sent.input) {
-        return use("request_approval", { text: sent.input.text, model: "approved-text", confidence: 1, reason: `held: ${why}` }, why);
+        return use("request_approval", { text: sent.input.text, model: "approved-text", confidence: 1, reason: `held: ${why}`, ...faqBehind(ctx, cls) }, why);
       }
       reason = why; // not by itself: a draft, then
     } else {

@@ -1,7 +1,9 @@
 import type { z } from "zod";
 import { CATEGORY_OF, COMMITTING, type Detail, type Intent, type Urgency } from "@/modules/conversations/intents";
 import { detectLanguage } from "@/modules/conversations/language";
+import { nameOf, naming, within } from "@/modules/knowledge/identity";
 import { detectRisks } from "@/modules/policy/risks";
+import { INTENT_SIGNS as SIGNS, LIGHT_INTENTS as LIGHT } from "../signs";
 import { fold } from "../words";
 import { AiRefusalError, InvalidOutputError, type LlmProvider, type StructuredArgs, type StructuredResult } from "./types";
 
@@ -19,31 +21,6 @@ export const MOCK_MODEL = "mock-rules-1";
 
 // ---------- Understanding ----------
 
-/** In the order they decide the main intent. Matched on folded text: ا for أ, ه for ة, ي for ى. */
-const SIGNS: [Intent, RegExp][] = [
-  ["spam", /https?:|www\.|bit\.ly|اربح|اكسب \d|كسب \d|ربح يومي|زود متابعينك|متابعين حقيقيين|earn \$?\d|free followers|click (?:here|the link)|crypto signals/],
-  ["abuse", /نصاب|حرامي|يا (?:حيوان|غبي|زباله)|اغبيا|\bidiots?\b|\bstupid\b|\bscammers?\b|\bthieves\b/],
-  ["refund", /(?:رجع|ارجع|ترجع|استرد|استرجع|استرداد|استرجاع)\S*\s+(?:\S+\s+){0,2}(?:فلوس|المبلغ)|فلوسي|\brefund|money back/],
-  ["order_tracking", /طلبي|الاوردر|اوردري|شحنتي|رقم الشحنه|فين الطلب|\bmy (?:order|package|parcel)\b|track/],
-  ["complaint", /متاخر|اتاخر|مشكله|وحش|سيئ|زعلان|مكسور|خربان|بارد|ناقص|تعبان|تعب |مستشفي|تسمم|محدش (?:بيرد|رد)|\blate\b|broken|terrible|worst|never arrived|still waiting|wrong item|disappointed|\bhospital\b|\bsick\b|poison/],
-  ["exchange", /ابدل|استبدال|تبديل|يتبدل|\bexchange\b|\bswap\b/],
-  ["return", /ارجع|استرجاع|مرتجع|\breturn/],
-  ["partnership", /تعاون|شراكه|نتعاون|\bcollab|partnership|sponsor/],
-  ["job_inquiry", /وظيفه|وظايف|شغل عندكم|اشتغل معاكم|\bcv\b|\bhiring\b|vacanc|job opening/],
-  ["pricing", /بكام|بكم|سعر|اسعار|تمن|كام جنيه|\bprices?\b|how much|\bcosts?\b/],
-  ["discount", /خصم|عروض|كوبون|كود خصم|\bdiscount|\boffers?\b|coupon|promo/],
-  ["availability", /متوفر|متاح|موجود|فاضل|عندكم مقاس|عندكم منه|\bavailable\b|in stock|do you (?:still )?have/],
-  ["shipping", /توصيل|بتوصلوا|بيوصل|الشحن|شحن|\bdeliver|shipping|ship to/],
-  ["payment", /فيزا|كاش|تقسيط|الدفع|ادفع|انستاباي|instapay|\bpay\b|payment|installment/],
-  ["purchase", /عايز اطلب|عاوز اطلب|عايز احجز|احجز|عايز اشتري|i(?:'d| would) like to (?:order|buy|book)|i want to (?:order|buy|book)|can i book/],
-  ["support", /بيطلعلي|\berror\b|ايرور|مش (?:بيفتح|راضي|شغال)|ازاي (?:اعمل|اشغل|استخدم|احل)|how do i|doesn't work|not working/],
-  ["product_info", /خامه|خامته|قطن|مكونات|مواصفات|تفاصيل|material|ingredients|\bspecs\b|details|made of/],
-  ["negative_feedback", /مش عاجبني|اقل من المتوقع|not (?:happy|impressed)|didn't like/],
-  ["general_question", /[?؟]|مواعيد|بتفتحوا|فين|امتي|\bopen\b|\bwhere\b|\bwhen\b|هل /],
-  ["praise", /جميل|حلو|تحفه|شكرا|تسلم|رائع|ممتاز|بحبكم|\blove\b|\bgreat\b|\bthank|amazing|\bbest\b|excellent/],
-];
-/** They weigh in only next to a question of substance: "حلو جدا، بكام؟" is about the price. */
-const LIGHT: Intent[] = ["general_question", "praise"];
 const NEGATIVE: Intent[] = ["complaint", "negative_feedback", "abuse"];
 const SPECIFIC: Record<string, RegExp> = {
   order_number: /\d{3,}/,
@@ -149,6 +126,15 @@ const ABOUT: Partial<Record<Intent, RegExp>> = {
   return: /ارجاع|ترجع|استرجاع|مرتجع|return/, exchange: /استبدال|تبدل|تبديل|exchange/, refund: /استرداد|استرجاع|فلوس|refund/,
 };
 
+/** The price in a product's text: the one of the variant that was named, or of all of it. It never picks between variants. */
+function lineOf(text: string, said: string): { name: string; price: string } | null {
+  const variants = [...text.matchAll(/^- (.+?): (\d[\d.]* [A-Z]{3}[^,\n]*)/gm)].map(([, name, price]) => ({ name, price }));
+  const mine = variants.filter((v) => within(nameOf(v.name), naming(said)));
+  if (variants.length) return mine.length === 1 ? mine[0] : null;
+  const price = text.match(/^(\d[\d.]* [A-Z]{3}[^,\n]*)/m)?.[1];
+  return price ? { name: "", price } : null;
+}
+
 function write(prompt: string, system: string, careless: boolean) {
   const language = prompt.match(/^Reply in: (.+)$/m)?.[1] ?? "";
   const speech: Speech = /english/i.test(language) ? "en" : /egypt|مصر/i.test(language) ? "ar-EG" : "ar";
@@ -158,10 +144,11 @@ function write(prompt: string, system: string, careless: boolean) {
   if (careless) return { reply: l.invented, confidence: 0.99, kind: "answer", missing: [] };
 
   const intents = (prompt.match(/^They want: (.+)$/m)?.[1].split(", ") ?? ["unclear"]) as Intent[];
-  const missing = [...(prompt.includes("<unclear_product/>") ? ["which_product"] : []), ...(prompt.match(/^Not said yet: (.+)$/m)?.[1].split(", ") ?? [])] as Detail[];
+  const missing = [...(prompt.includes("<unclear_product/>") ? ["which_product"] : prompt.includes("<unclear_variant/>") ? ["variant"] : []), ...(prompt.match(/^Not said yet: (.+)$/m)?.[1].split(", ") ?? [])] as Detail[];
   const unknown = Boolean(section(prompt, "no_approved_fact")) || prompt.includes("<conflicting_facts/>");
   const facts = [...prompt.matchAll(/<fact kind="(\w+)" about="([^"]*)">([\s\S]*?)<\/fact>/g)].map(([, kind, about, text]) => ({ kind, about, text: text.trim() }));
   const hello = l.hello[voice];
+  const said = `${plain(section(prompt, "earlier_messages"))}\n${plain(section(prompt, "text"))}`;
 
   if (intents[0] === "praise") return { reply: l.thanks[voice], confidence: 0.95, kind: "answer", missing: [] };
   if (missing.length && (unknown || !facts.length || missing[0] === "which_product")) return { reply: `${hello} ${l.ask[missing[0]]}`, confidence: 0.9, kind: "clarify", missing: missing.slice(0, 1) };
@@ -169,13 +156,15 @@ function write(prompt: string, system: string, careless: boolean) {
   const ours = (f: { about: string }) => Number(/\p{Script=Arabic}/u.test(f.about) === (speech !== "en"));
   const mine = [...facts].sort((a, b) => ours(b) - ours(a));
   const speaks = (i: Intent) => {
-    if (i === "pricing") return mine.find((f) => f.kind === "pricing") ?? mine.find((f) => /\d/.test(f.text));
+    if (i === "pricing") return mine.find((f) => f.kind === "pricing") ?? mine.find((f) => f.kind === "product" && /\d/.test(f.text)) ?? mine.find((f) => /\d/.test(f.text));
     const re = ABOUT[i];
     return re ? mine.find((f) => re.test(fold(`${f.about}\n${f.text}`))) : mine[0];
   };
   const used = [...new Set(intents.map(speaks).filter((f) => f !== undefined))].slice(0, 2);
   if (unknown || !used.length) return { reply: `${hello} ${l.handoff}`, confidence: 0.7, kind: "handoff", missing: [] };
   const say = used.map((f) => {
+    const line = f.kind === "product" ? lineOf(f.text, said) : null;
+    if (line) return l.is([f.about, line.name].filter(Boolean).join(" "), speech === "en" ? line.price : line.price.replace(/\bEGP\b/, "جنيه"));
     if (f.kind !== "pricing") return f.text.replace(/\s*\n\s*/g, " ").replace(/([^.!؟?])$/, "$1.");
     const [price, ...rest] = f.text.split("\n");
     const spoken = speech === "en" ? price : price.replace(/\bEGP\b/, "جنيه").replace(" / ", " لـ");

@@ -155,6 +155,10 @@ export interface DraftSource {
   kind: string;
   title: string;
   version: number | null;
+  /** Its price and stock were too old to be told, and it was written without them. */
+  withheld?: boolean;
+  /** It was found as well, and the reply is about another product and says nothing of this one. */
+  aside?: boolean;
 }
 
 // ---------- Agent runs (see modules/agent) ----------

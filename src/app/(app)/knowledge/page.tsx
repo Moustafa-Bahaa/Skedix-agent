@@ -3,7 +3,7 @@ import { getText } from "@/i18n/server";
 import { knowledge } from "@/i18n/text/knowledge";
 import { requirePage } from "@/lib/auth";
 import { RULE_KINDS } from "@/modules/knowledge/item";
-import { listDocuments, listKnowledge } from "@/modules/knowledge/manage";
+import { knowledgeHealth, listDocuments, listKnowledge } from "@/modules/knowledge/manage";
 import { listNotes } from "@/modules/memory/notes";
 import { Card } from "@/ui/Card";
 import { Icon } from "@/ui/Icon";
@@ -14,15 +14,17 @@ import { Tabs } from "@/ui/Tabs";
 import Documents from "./Documents";
 import Facts from "./Facts";
 import Notes from "./Notes";
+import Overview from "./Overview";
+import Tester from "./Tester";
 
 export const generateMetadata = async (): Promise<Metadata> => ({ title: `${(await getText(knowledge)).title} · Skedix Agent` });
 export const dynamic = "force-dynamic";
 
-const SECTIONS = ["facts", "rules", "documents", "notes"] as const;
+const SECTIONS = ["overview", "facts", "rules", "documents", "notes", "tester"] as const;
 
-export default async function KnowledgePage({ searchParams }: { searchParams: Promise<{ s?: string }> }) {
-  const [{ ws, role }, sp, t] = await Promise.all([requirePage(), searchParams, getText(knowledge)]);
-  const on = SECTIONS.find((x) => x === sp.s) ?? "facts";
+export default async function KnowledgePage({ searchParams }: { searchParams: Promise<{ s?: string; item?: string; add?: string }> }) {
+  const [{ ws, role, user }, sp, t] = await Promise.all([requirePage(), searchParams, getText(knowledge)]);
+  const on = SECTIONS.find((x) => x === sp.s) ?? "overview";
   const canEdit = role !== "member";
   const isRule = (kind: string) => (RULE_KINDS as readonly string[]).includes(kind);
   const arrow = <Icon name="chevron-right" size={17} />;
@@ -30,16 +32,23 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
   return (
     <Page>
       <PageHead title={t.title} hint={t.hint} />
-      <Tabs label={t.sectionsLabel} on={on} items={SECTIONS.map((id) => ({ id, label: t.sections[id], href: id === "facts" ? "/knowledge" : `/knowledge?s=${id}` }))} />
+      <Tabs label={t.sectionsLabel} on={on} items={SECTIONS.map((id) => ({ id, label: t.sections[id], href: id === "overview" ? "/knowledge" : `/knowledge?s=${id}` }))} />
       {!canEdit && <Notice>{t.readOnly}</Notice>}
+      {on === "overview" && <Overview canEdit={canEdit} health={await knowledgeHealth(ws)} />}
       {(on === "facts" || on === "rules") && (
         <>
           <p style={{ color: "var(--color-text-muted)" }}>{t.about[on]}</p>
-          <Facts key={on} rules={on === "rules"} canEdit={canEdit} items={(await listKnowledge(ws)).filter((k) => isRule(k.kind) === (on === "rules"))} />
+          <Facts key={`${on}-${sp.item ?? sp.add ?? ""}`} item={sp.item} add={sp.add} rules={on === "rules"} canEdit={canEdit} items={(await listKnowledge(ws)).filter((k) => isRule(k.kind) === (on === "rules"))} />
         </>
       )}
-      {on === "documents" && <Documents canEdit={canEdit} documents={await listDocuments(ws)} />}
+      {on === "documents" && <Documents item={sp.item} canEdit={canEdit} documents={await listDocuments(ws)} />}
       {on === "notes" && <Notes canEdit={canEdit} notes={await listNotes(ws)} />}
+      {on === "tester" && (
+        <>
+          <p style={{ color: "var(--color-text-muted)" }}>{t.about.tester}</p>
+          {canEdit ? <Tester scope={`${user.id}:${ws.id}`} /> : <Notice>{t.tester.member}</Notice>}
+        </>
+      )}
       {on === "facts" && (
         <Card flush title={t.elsewhere}>
           <Items>

@@ -40,7 +40,7 @@ const arNames: Names = {
   urgency: { low: "مش مستعجل", normal: "عادي", high: "مستعجل" },
   flag: { prompt_injection: "محاولة خداع المساعد", private_data: "بيانات خاصة", payment_data: "بيانات دفع", refund_demand: "طلب فلوس ترجع", legal_threat: "تهديد قانوني", safety: "صحة أو سلامة", threat: "تهديد" },
   detail: { which_product: "أنهي منتج", variant: "المقاس أو اللون", quantity: "الكمية", order_number: "رقم الطلب", location: "المنطقة", date: "الميعاد", problem_details: "تفاصيل المشكلة", request_details: "محتاج إيه بالظبط" },
-  gap: { price: "السعر", stock: "التوفر", delivery: "معلومات التوصيل", order_status: "حالة الطلب", return_policy: "سياسة الإرجاع والاستبدال", refund_policy: "سياسة استرجاع الفلوس", payment_methods: "طرق الدفع", offers: "العروض الحالية", answer: "إجابة السؤال" },
+  gap: { price: "السعر", stock: "التوفر", delivery: "معلومات التوصيل", delivery_fee: "مصاريف التوصيل", delivery_time: "مدة التوصيل", delivery_area: "إذا كان التوصيل بيوصل للمكان ده", order_status: "حالة الطلب", return_policy: "سياسة الإرجاع والاستبدال", refund_policy: "سياسة استرجاع الفلوس", payment_methods: "طرق الدفع", offers: "العروض الحالية", answer: "إجابة السؤال" },
   action: { draft_reply: "يكتب مسودة رد", ask_clarification: "يسأل عن تفصيلة", request_approval: "يطلب موافقتك", escalate: "يحوّلها ليك", ignore: "يتجاهلها", recommend_moderation: "يقترح إخفاء الكومنت" },
   means: {
     draft_reply: "المسودة جاهزة، وهتستنى إنك تبعتها.", ask_clarification: "المسودة سؤال للعميل، وهتستنى إنك تبعتها.", request_approval: "فيها حاجة لازم تتأكد منها قبل ما الرد يخرج.",
@@ -65,7 +65,7 @@ const enNames: Names = {
   urgency: { low: "Low", normal: "Normal", high: "High" },
   flag: { prompt_injection: "Tries to trick the assistant", private_data: "Private data", payment_data: "Payment details", refund_demand: "Wants money back", legal_threat: "Legal threat", safety: "Health or safety", threat: "Threat" },
   detail: { which_product: "Which product", variant: "Size or colour", quantity: "Quantity", order_number: "Order number", location: "Area", date: "Date", problem_details: "Details of the problem", request_details: "What exactly they need" },
-  gap: { price: "The price", stock: "Whether it is in stock", delivery: "Delivery information", order_status: "The state of the order", return_policy: "Return and exchange policy", refund_policy: "Refund policy", payment_methods: "Payment methods", offers: "Current offers", answer: "The answer to the question" },
+  gap: { price: "The price", stock: "Whether it is in stock", delivery: "Delivery information", delivery_fee: "The delivery fee", delivery_time: "How long delivery takes", delivery_area: "Whether you deliver to that place", order_status: "The state of the order", return_policy: "Return and exchange policy", refund_policy: "Refund policy", payment_methods: "Payment methods", offers: "Current offers", answer: "The answer to the question" },
   action: { draft_reply: "Draft a reply", ask_clarification: "Ask for a detail", request_approval: "Ask for your approval", escalate: "Hand it to you", ignore: "Ignore it", recommend_moderation: "Suggest hiding the comment" },
   means: {
     draft_reply: "The draft is ready, and waits for you to send it.", ask_clarification: "The draft is a question to the customer, and waits for you to send it.", request_approval: "Something in it needs your check before any reply goes out.",

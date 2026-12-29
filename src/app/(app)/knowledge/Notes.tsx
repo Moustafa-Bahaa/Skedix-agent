@@ -13,7 +13,7 @@ import { Fields, Item, Items } from "@/ui/Items";
 import { Notice } from "@/ui/Notice";
 import { Empty } from "@/ui/State";
 import { useAct } from "@/ui/useAct";
-import { toIso } from "./Facts";
+import { toIso } from "./form";
 import s from "./knowledge.module.css";
 
 export default function Notes({ notes, canEdit }: { notes: MemoryRow[]; canEdit: boolean }) {

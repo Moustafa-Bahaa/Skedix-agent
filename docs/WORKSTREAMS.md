@@ -6,8 +6,9 @@
 |---|---|---|---|
 | استقرار النسخة الحالية، والأمان، والاختبارات | Claude | `fix-high-isolation-approvals` ← PR #18 (Draft) | شغال |
 | تكامل المرحلة 0: وضع المراقبة + الرسايل بنسخ + الاسترجاع | Claude | `integration/phase-0-observe-recovery` (محلي) | جاهز للمراجعة. بيشمل PR #20 لـ#28، فمتدمجش الاتنين |
-| المرحلة 1: المساعد الذكي وساحة التجربة | Claude | `feat/phase-1-intelligent-agent` ← PR #31 | خلصت: اندمجت ونزلت على الإنتاج 29 ديسمبر |
-| كومنتات بوست خرج من آخر 8 بوستات | Claude | `fix/comment-sync-post-window` ← PR مسودة | مستني المراجعة. لمس `lib/sync.ts` و`lib/meta/comments.ts` و`shared/types.ts`، من غير migration |
+| المرحلة 1: المساعد الذكي وساحة التجربة | Claude | `feat/phase-1-intelligent-agent` ← PR #31 | اندمجت واتنشرت واتجربت على الإنتاج (29 ديسمبر). الـ AI وساحة التجربة ونسخ الرسايل والاسترجاع مقفولين |
+| كومنتات بوست خرج من آخر 8 بوستات | Claude، جلسة منفصلة | `fix/comment-sync-post-window` ← PR #32 | خلصت: اندمجت واتنشرت واتأكدنا منها على الإنتاج (29 ديسمبر). لمست `lib/sync.ts` و`lib/meta/comments.ts` و`shared/types.ts`، من غير migration |
+| المرحلة 2: محرك معرفة البيزنس | Claude | `feat/phase-2-business-knowledge` ← PR مسودة | مستنية المراجعة المستقلة. لمست `modules/approvals/decisions.ts` و`owner-actions.ts` و`modules/policy/explain.ts` و`shared/errors.ts` و`shared/types.ts` (`DraftSource`)، من غير migration، ومن غير لمس المزامنة |
 | TikTok Integration | ChatGPT | `feat/tiktok-review-callback` | لسه مترفعش وقت كتابة ده |
 | المراجعة المستقلة لـ PR #18 | ChatGPT | مراجعة على الـ PR | راجع `ab8e410` |
 | القرارات، والموافقات، والمفاتيح، وإعدادات الخدمات | صاحب المشروع (Moustafa) | | |

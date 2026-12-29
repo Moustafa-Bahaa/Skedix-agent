@@ -2,7 +2,7 @@ import { approvedText, decide, review, violatesBrand, type PolicyContext } from 
 import type { ReplyKind } from "@/lib/ai/requests";
 import type { Classification } from "@/modules/conversations/classification";
 import type { Detail } from "@/modules/conversations/intents";
-import { asksOfWhat, conflictIn, gapsIn, misplacedPrice, type Gap } from "@/modules/knowledge/evidence";
+import { asksOfWhat, conditionsIn, conflictIn, gapsIn, misplacedPrice, misstatedStock, type Gap } from "@/modules/knowledge/evidence";
 import { restrictedTopic } from "@/modules/knowledge/item";
 import type { Snippet } from "@/modules/knowledge/rank";
 import { assessRisk, type PolicyDecision, type Risk } from "@/modules/policy/engine";
@@ -84,7 +84,7 @@ export function doubtAbout(ctx: RunContext, cls: Classification, draft: Draft, f
 }
 
 /** What makes a finished draft one to look at twice, beside the reason it waits at all. */
-export const DOUBTFUL = ["ungrounded", "other_price", "conflicting_facts", "no_fact"];
+export const DOUBTFUL = ["ungrounded", "other_price", "wrong_stock", "conflicting_facts", "no_fact"];
 
 /** Rules about the workspace's settings, not about this message: the draft is fine, it just waits as every draft does. */
 const STANDING = ["suggest_only", "category"];
@@ -116,19 +116,22 @@ export function decisionFor(ctx: RunContext, { classification: cls, results }: F
   const intents = cls.intent ? [cls.intent, ...(cls.secondaryIntents ?? [])] : [];
   const asked = { text: ctx.msg.text, about: aboutOf(ctx.conv, ctx.history) };
   const fromOwner = found ? gapsIn(intents, facts, asked) : [];
-  const ofWhat = Boolean(found) && asksOfWhat(intents, facts, asked);
+  const ofWhat = found ? asksOfWhat(intents, facts, asked) : null;
   const own = (rule: string, reason: string): PolicyDecision => ({ effect: "require_approval", rule, reason });
   // What only shows once there are facts and a draft. First, because it is about the very words a person is asked to approve.
   const later: PolicyDecision[] = [
     ...(doubt ? [own("ungrounded", doubt)] : []),
-    ...(conflictIn(facts) ? [own("conflicting_facts", "the approved facts disagree with each other")] : []),
+    ...(conflictIn(facts, asked) ? [own("conflicting_facts", "the approved facts disagree with each other")] : []),
     ...(draft && misplacedPrice(draft.text, facts, asked) ? [own("other_price", "gives a price that may be another product's")] : []),
+    ...(draft && misstatedStock(draft.text, facts, asked) ? [own("wrong_stock", "says something about stock that your information doesn't")] : []),
     // A model that doesn't say what kind of reply it wrote is taken to have answered.
     ...(draft && (draft.kind ?? "answer") === "answer" && fromOwner.length ? [own("no_fact", "answers without an approved fact behind it")] : []),
+    // What the owner's policy asks of a person was never checked for this one: the words may be right, and the promise still not.
+    ...(draft && (draft.kind ?? "answer") === "answer" && conditionsIn(intents, facts).length ? [own("conditions", "the policy has conditions that nobody checked for this person")] : []),
     ...(draft?.kind === "handoff" ? [{ ...own("handoff", "needs a fact or a decision only the owner has"), effect: "escalate" as const }] : []),
   ];
 
-  const asksPerson = [...new Set<Detail>([...(ofWhat ? (["which_product"] as const) : []), ...(draft ? (draft.missing ?? []) : (cls.missing ?? []))])];
+  const asksPerson = [...new Set<Detail>([...(ofWhat ? [ofWhat] : []), ...(draft ? (draft.missing ?? []) : (cls.missing ?? []))])];
   let permitted: AgentAction;
   let by: PolicyDecision;
   if (plan.action === "ignore") [permitted, by] = ["ignore", own("spam", plan.reason)];
@@ -155,7 +158,7 @@ export function decisionFor(ctx: RunContext, { classification: cls, results }: F
     rules: [by, ...later, ...heard].filter((d, i, all) => all.findIndex((x) => x.rule === d.rule) === i).map(({ rule, reason }) => ({ rule, reason })),
     risk, approval: { required, by: required ? (view.settings ?? STRICT).approvers[risk.level] : null },
     sources: (draft?.sources ?? []).filter((s) => s.type === "knowledge").map(({ id, kind, title }) => ({ id, kind, title })),
-    // Until we know which product, nothing says that its price is missing.
-    missing: { fromPerson: asksPerson, fromOwner: asksPerson.includes("which_product") ? [] : fromOwner },
+    // Until we know which product, or which variant, nothing says that its price is missing.
+    missing: { fromPerson: asksPerson, fromOwner: ofWhat || asksPerson.includes("which_product") ? [] : fromOwner },
   };
 }

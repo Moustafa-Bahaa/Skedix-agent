@@ -7,8 +7,8 @@ import { PLANNERS } from "@/modules/agent/planners";
 import { advance, finish, LIMITS, newState, overLimit, overModelLimit, repeats, type Ending, type Step, type StepRecord } from "@/modules/agent/state";
 import { reconcile, type Classification } from "@/modules/conversations/classification";
 import { detectLanguage, replyLanguage } from "@/modules/conversations/language";
-import { asksOfWhat, conflictIn, gapsIn } from "@/modules/knowledge/evidence";
-import { termsOf } from "@/modules/knowledge/item";
+import { asksOfWhat, conditionLines, conditionsIn, conflictIn, gapsIn } from "@/modules/knowledge/evidence";
+import { termsOfItem } from "@/modules/knowledge/item";
 import { rankKnowledge, rulesFrom, searchWords } from "@/modules/knowledge/rank";
 import { historyWindow } from "@/modules/memory/window";
 import { aboutOf, modelInput } from "@/modules/tools/target";
@@ -70,8 +70,8 @@ function madeUp(i: SimulationInput) {
   });
   const knowledge = i.knowledge.map((f, n): KnowledgeRow => ({
     id: `sim-fact-${n + 1}`, workspace_id: ID.ws, kind: f.kind, title: f.title, body: f.body,
-    data: f.kind === "pricing" ? { amount: f.amount, currency: f.currency } : f.kind === "restricted_topic" ? { words: f.body.split(/[،,\n]/).map((w) => w.trim()).filter(Boolean).concat(f.title) } : {},
-    terms: termsOf(f.title, f.body), source_type: "owner", source_ref: null, document_id: null, position: null, valid_from: null, valid_until: null, confirmed_at: now, version: 1, created_by: null, updated_by: null, created_at: now, updated_at: now,
+    data: f.kind === "pricing" ? { amount: f.amount, currency: f.currency } : f.kind === "restricted_topic" ? { words: f.body.split(/[،,\n]/).map((w) => w.trim()).filter(Boolean).concat(f.title) } : (f.data ?? {}),
+    terms: termsOfItem({ kind: f.kind, title: f.title, body: f.body, data: f.data ?? {} }), source_type: "owner", source_ref: null, document_id: null, position: null, valid_from: null, valid_until: null, confirmed_at: now, version: 1, created_by: null, updated_by: null, created_at: now, updated_at: now,
   }));
   return { ws, channel, conv, msg: message(ID.msg, i.message, false), earlier: i.history.map((t, n) => message(`sim-earlier-${n + 1}`, t.text, t.from === "page", t.deleted)), knowledge };
 }
@@ -125,9 +125,10 @@ export async function simulate(input: SimulationInput, provider: LlmProvider): P
       const found = matches();
       const { how, args } = draftRequest(brand, modelInput(ctx), cls, {
         examples: [], knowledge: found, guidelines: [], avoid: ctx.rules?.restricted.map((t) => t.title) ?? [], notes: [], earlier: [],
-        unclearProduct: Boolean(cls.intent) && asksOfWhat([cls.intent!, ...(cls.secondaryIntents ?? [])], found, { text: msg.text, about: aboutOf(conv, history) }),
+        unclear: cls.intent ? asksOfWhat([cls.intent, ...(cls.secondaryIntents ?? [])], found, { text: msg.text, about: aboutOf(conv, history) }) : null,
         unknown: cls.intent ? gapsIn([cls.intent, ...(cls.secondaryIntents ?? [])], found, { text: msg.text, about: aboutOf(conv, history) }) : [],
-        conflicting: Boolean(conflictIn(found)),
+        conditions: cls.intent ? conditionsIn([cls.intent, ...(cls.secondaryIntents ?? [])], found).flatMap((c) => conditionLines(c)) : [],
+        conflicting: Boolean(conflictIn(found, { text: msg.text, about: aboutOf(conv, history) })),
       });
       const r = await asking("draft", () => provider[how](args));
       return done("generate_reply_draft", {

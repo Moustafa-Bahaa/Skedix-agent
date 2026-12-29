@@ -18,7 +18,7 @@ export const fold = (t: string) =>
     .replace(/ى/g, "ي");
 
 /** Words in order, folded, without "ال" and the letters that stick to it ("وال", "بال", "لل"). */
-const tokens = (t: string) => (fold(stretchFree(t)).match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.replace(/^(?:[وفبك]?ال|لل)(?=..)/, ""));
+export const tokens = (t: string) => (fold(stretchFree(t)).match(/[\p{L}\p{N}]+/gu) ?? []).map((w) => w.replace(/^(?:[وفبك]?ال|لل)(?=..)/, ""));
 
 /** Words so common that sharing one means nothing. */
 const COMMON = new Set(

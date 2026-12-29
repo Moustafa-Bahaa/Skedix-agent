@@ -5,9 +5,9 @@ import { describeComment, describeMaterial, type CommentInput, type DraftMateria
 import { baseSystem } from "./prompts";
 
 export const AssistSchema = z.object({
-  summary: z.string().describe("What happened in this conversation, in one or two short Egyptian Arabic sentences"),
-  wants: z.string().describe("What the person wants right now, in one short Egyptian Arabic sentence"),
-  replies: z.array(z.object({ label: z.string().describe("How this reply differs, 2-4 Arabic words"), text: z.string().describe("The reply, ready to post") })).max(3),
+  summary: z.string().describe("What happened in this conversation, in one or two short sentences, in the brand's language"),
+  wants: z.string().describe("What the person wants right now, in one short sentence, in the brand's language"),
+  replies: z.array(z.object({ label: z.string().describe("How this reply differs, 2-4 words"), text: z.string().describe("The reply, ready to post") })).max(3),
 });
 export type Assist = z.infer<typeof AssistSchema>;
 

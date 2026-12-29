@@ -1,0 +1,50 @@
+.board { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: var(--space-5); align-items: start; }
+.side { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.results { scroll-margin-block-start: calc(var(--topbar-height) + var(--space-4)); }
+.pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: var(--space-3); align-items: start; }
+.go { display: flex; align-items: center; gap: var(--space-3); }
+.go small, .quiet { font-size: var(--text-xs); color: var(--color-text-muted); }
+
+.fold { min-width: 0; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-surface); box-shadow: var(--shadow-xs); }
+.fold > summary { display: flex; align-items: center; gap: var(--space-2-5); min-height: var(--control-height); padding: var(--space-3) var(--space-5); list-style: none; cursor: pointer; border-radius: var(--radius-lg); }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary:hover { background: var(--color-surface-sunk); }
+.fold > summary > svg { margin-inline-start: auto; color: var(--color-text-muted); transition: transform var(--duration) var(--ease); }
+.fold[open] > summary > svg { transform: rotate(180deg); }
+.fold > div { display: flex; flex-direction: column; gap: var(--space-3); padding: 0 var(--space-5) var(--space-5); }
+.row { display: flex; align-items: flex-start; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-sunk); }
+.row > div { flex: 1; display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
+.add { align-self: flex-start; }
+
+.flow { display: flex; align-items: stretch; gap: var(--space-3); }
+.flow > svg { align-self: center; flex: none; color: var(--color-text-muted); }
+.flow > div { flex: 1 1 0; display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: var(--space-3) var(--space-4); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface-sunk); }
+.flow .allowed { border-color: var(--color-primary-line); background: var(--color-primary-soft); }
+.flow small { font-size: var(--text-xs); color: var(--color-text-muted); }
+.flow span { display: flex; align-items: center; gap: var(--space-2); }
+.flow span svg { flex: none; color: var(--color-primary); }
+.overruled { display: flex; align-items: center; gap: var(--space-2); font-size: var(--text-sm); color: var(--color-text-secondary); }
+.overruled svg { flex: none; color: var(--color-primary); }
+
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: var(--space-4); margin: 0; }
+.facts > div { min-width: 0; }
+.facts dd > span { white-space: normal; }
+.facts > .wide { grid-column: 1 / -1; }
+.facts dt { margin-block-end: var(--space-1); font-size: var(--text-xs); color: var(--color-text-muted); }
+.facts dd { display: flex; align-items: center; gap: var(--space-1-5); flex-wrap: wrap; margin: 0; overflow-wrap: anywhere; }
+.facts dd small { font-size: var(--text-xs); color: var(--color-text-muted); }
+.meter { width: 72px; height: var(--space-2); }
+
+.reply { margin: 0; padding: var(--space-4); border-radius: var(--radius-lg); background: var(--color-primary-soft); white-space: pre-wrap; overflow-wrap: anywhere; line-height: var(--leading-relaxed); }
+.doubted { background: var(--color-error-soft); }
+.tags { display: flex; gap: var(--space-1-5); flex-wrap: wrap; }
+
+.more summary { cursor: pointer; font-size: var(--text-sm); color: var(--color-primary); }
+.more ul { margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); font-size: var(--text-sm); color: var(--color-text-secondary); }
+.steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--text-sm); }
+.steps li { display: flex; align-items: center; gap: var(--space-2); }
+.steps svg { flex: none; color: var(--color-text-muted); }
+.steps small { margin-inline-start: auto; font-size: var(--text-xs); color: var(--color-text-muted); }
+
+@media (max-width: 1000px) { .board { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .flow { flex-direction: column; } .flow > svg { display: none; } }

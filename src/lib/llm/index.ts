@@ -6,16 +6,18 @@ import { recordLlmCall } from "../llm-log";
 import { requireAi } from "../processing-mode";
 import { claudeProvider } from "./claude";
 import { geminiProvider } from "./gemini";
+import { openaiProvider } from "./openai";
 import { AiRefusalError, type LlmProvider, type ProviderName, type StructuredArgs, type StructuredResult } from "./types";
 
 export { AiRefusalError, type StructuredResult, type Usage } from "./types";
 
 /**
  * One switch for the AI provider: AI_PROVIDER=gemini (default, free tier for testing)
- * or AI_PROVIDER=claude. Callers never import a provider directly. A new provider is a
+ * AI_PROVIDER=claude or AI_PROVIDER=openai. The one that is set is the only one asked: when it
+ * fails, nobody else gets the message. Callers never import a provider directly. A new provider is a
  * file with an LlmProvider, a line here, and its section in config.
  */
-const providers: Record<ProviderName, LlmProvider> = { claude: claudeProvider, gemini: geminiProvider };
+const providers: Record<ProviderName, LlmProvider> = { claude: claudeProvider, gemini: geminiProvider, openai: openaiProvider };
 
 const provider = () => providers[llmConfig().provider];
 

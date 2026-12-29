@@ -1,4 +1,3 @@
-import type { CommentInput } from "@/lib/ai/comments";
 import type { BrandProfile } from "@/lib/brand";
 import { readFrom, type MessageWork } from "@/lib/message-work";
 import type { Classification } from "@/modules/conversations/classification";
@@ -6,7 +5,7 @@ import type { WorkspaceRules } from "@/modules/knowledge/item";
 import type { Snippet } from "@/modules/knowledge/retrieve";
 import type { Turn } from "@/modules/memory/conversation";
 import type { CustomerMemory } from "@/modules/memory/customer";
-import type { ChannelRow, ConversationRow, MessageRow, Platform, WorkspaceRow } from "@/shared/types";
+import type { ChannelRow, ConversationRow, MessageRow, WorkspaceRow } from "@/shared/types";
 
 /**
  * What a tool call is about. Our own code fills it with rows it loaded; a tool takes its
@@ -44,18 +43,4 @@ export const belongsTogether = ({ ws, channel, conv, msg, work }: Pick<ToolScope
   channel.workspace_id === ws.id && conv.workspace_id === ws.id && msg.workspace_id === ws.id && conv.channel_id === channel.id && msg.conversation_id === conv.id &&
   (!work || readFrom(work, { ws, channel, conv, msg }));
 
-const COMMENT_REPLY = { facebook: "reply_to_facebook_comment", instagram: "reply_to_instagram_comment" } as const satisfies Record<Platform, string>;
-
-/** The one tool that answers in this place. */
-export const replyToolFor = (channel: Pick<ChannelRow, "platform">, conv: Pick<ConversationRow, "kind">) =>
-  conv.kind === "message" ? ("reply_to_private_message" as const) : COMMENT_REPLY[channel.platform];
-
-/** The message as the model sees it. */
-export const modelInput = ({ channel, conv, msg, history }: ToolScope): CommentInput => ({
-  platform: channel.platform,
-  kind: conv.kind,
-  text: msg.text,
-  authorName: msg.author_name ?? conv.contact_name,
-  postText: conv.post_text,
-  history,
-});
+export { aboutOf, modelInput, replyToolFor } from "./target";

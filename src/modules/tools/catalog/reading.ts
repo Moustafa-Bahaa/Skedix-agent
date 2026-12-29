@@ -1,13 +1,16 @@
 import { z } from "zod";
 import { draftReply } from "@/lib/ai/comments";
+import { REPLY_KINDS } from "@/lib/ai/requests";
 import { recentMessages, updateConversation } from "@/lib/db";
+import { DETAILS } from "@/modules/conversations/intents";
 import { platformOf } from "@/modules/integrations";
+import { asksOfWhat, conflictIn, gapsIn } from "@/modules/knowledge/evidence";
 import { searchKnowledge } from "@/modules/knowledge/retrieve";
 import { customerMemory } from "@/modules/memory/customer";
 import { listNotes } from "@/modules/memory/notes";
 import { AppError } from "@/shared/errors";
 import type { DraftSource } from "@/shared/types";
-import { modelInput } from "../scope";
+import { aboutOf, modelInput } from "../scope";
 import { defineTool } from "../tool";
 
 /** Tools that look something up or prepare something. Nobody outside sees anything of it. */
@@ -90,8 +93,8 @@ export const searchBrandKnowledge = defineTool({
   permissions: ["knowledge:read"],
   risk: "low",
   approval: "never",
-  async run({ ws, brand, conv }, { query }) {
-    const matches = await searchKnowledge(ws.id, brand, query, { about: conv.post_text });
+  async run({ ws, brand, conv, history }, { query }) {
+    const matches = await searchKnowledge(ws.id, brand, query, { about: aboutOf(conv, history) });
     return { output: { matches }, detail: matches.length ? `found ${matches.map((m) => `${m.kind}:${m.id.slice(0, 8)}`).join(", ")}` : "nothing found" };
   },
 });
@@ -118,7 +121,7 @@ export const generateReplyDraft = defineTool({
   name: "generate_reply_draft",
   description: "Writes a reply the way the owner writes, from the knowledge and memory looked up so far, and says what it was written from. Only words: nothing is saved or sent.",
   input: Nothing,
-  output: z.object({ text: z.string(), model: z.string(), confidence: z.number(), sources: z.array(SourceSchema) }),
+  output: z.object({ text: z.string(), model: z.string(), confidence: z.number(), sources: z.array(SourceSchema), kind: z.enum(REPLY_KINDS).optional(), missing: z.array(z.enum(DETAILS)).optional() }),
   permissions: ["reply:draft"],
   risk: "low",
   approval: "never",
@@ -128,6 +131,8 @@ export const generateReplyDraft = defineTool({
     // Historical edits remain in the inbox, not in another conversation's model context.
     // Use explicit brand instructions and approved knowledge until curated style examples exist.
     const guidelines = scope.rules?.guidelines.slice(0, 30) ?? [];
+    const { classification: cls, recalled } = scope;
+    const asked = { text: scope.msg.text, about: aboutOf(scope.conv, scope.history) };
     const r = await draftReply(scope.brand, modelInput(scope), scope.classification, {
       examples: [],
       knowledge: scope.recalled.knowledge,
@@ -135,6 +140,9 @@ export const generateReplyDraft = defineTool({
       avoid: scope.rules?.restricted.map((t) => t.title) ?? [],
       notes: scope.recalled.notes.map((n) => n.text),
       earlier: scope.recalled.customer?.earlier ?? [],
+      unclearProduct: Boolean(cls.intent) && asksOfWhat([cls.intent!, ...(cls.secondaryIntents ?? [])], recalled.knowledge, asked),
+      unknown: cls.intent ? gapsIn([cls.intent, ...(cls.secondaryIntents ?? [])], recalled.knowledge, asked) : [],
+      conflicting: Boolean(conflictIn(recalled.knowledge)),
     }, signal);
     const sources: DraftSource[] = [
       ...scope.recalled.knowledge.map(({ id, kind, title, version }) => ({ type: "knowledge" as const, id, kind, title, version })),
@@ -142,7 +150,7 @@ export const generateReplyDraft = defineTool({
       ...scope.recalled.notes.map((n) => ({ type: "memory" as const, id: n.id, kind: "note", title: "note", version: null })),
     ];
     return {
-      output: { text: r.data.reply, model: r.model, confidence: r.data.confidence, sources },
+      output: { text: r.data.reply, model: r.model, confidence: r.data.confidence, sources, ...(r.data.kind ? { kind: r.data.kind } : {}), ...(r.data.missing?.length ? { missing: r.data.missing } : {}) },
       detail: `${r.data.reply.length} characters, 0 examples, ${sources.length} sources`,
       model: r.model,
       usage: r.usage,

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { getChannel, minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
@@ -21,6 +21,8 @@ const dm = (messageId: string, fromPage: boolean, text = "جامد"): IncomingMe
   type: "message", platform: "facebook", accountId: "ACC", contactId: "P1", messageId, text, fromPage, createdAt: new Date().toISOString(),
 });
 const conv = async () => (await world.rows("conversations"))[0];
+/** Until the agent has read the message and waits for the model. A fixed pause is too short for a real database that has just been opened. */
+const thinking = () => vi.waitFor(() => { if (!world.modelCalls) throw new Error("the model was not asked yet"); }, { timeout: 5000, interval: 10 });
 /** Holds every model call until `go` is called. */
 function hold() {
   let go = () => {};
@@ -40,7 +42,7 @@ describe("the owner acts while the agent is still working", () => {
       const { ws } = await world.setup({ auto });
       const go = hold();
       const run = handleEvent(comment("C1"));
-      await pause(80);
+      await thinking();
       await sendOwnerReply(ws, String((await conv()).id), "ردي أنا");
       go();
       await run;
@@ -54,7 +56,7 @@ describe("the owner acts while the agent is still working", () => {
     const { ws } = await world.setup();
     const go = hold();
     const run = handleEvent(comment("C1"));
-    await pause(80);
+    await thinking();
     world.sendDelay = 300;
     const mine = sendOwnerReply(ws, String((await conv()).id), "ردي أنا");
     await pause(60);
@@ -199,10 +201,29 @@ describe("more comments than one sync can read", () => {
     return { ws, sync: async (d = soon()) => syncChannel(ws, await getChannel(ch.id), d), ch: () => getChannel(ch.id) };
   };
   const ids = async () => new Set(((await world.allRows("messages")) as { external_id: string }[]).map((m) => m.external_id));
+  /**
+   * Syncs until one of them stores nothing new. How many that takes depends on the machine: a run that is out of time
+   * leaves comments for the next ones, and up to 60 of them are taken 15 at a time. A comment that the cursor has
+   * passed is never read again, so a loss still shows: the count stops short.
+   */
+  const settle = async (round: () => Promise<unknown>) => {
+    for (let before = -1, now = (await ids()).size; now > before; now = (await ids()).size) {
+      before = now;
+      await round();
+    }
+  };
+  /** Each once, in all three places, and nobody outside was asked or told anything. */
+  const intact = async (n: number) => {
+    for (const [table, key] of [["messages", "external_id"], ["conversations", "thread_key"], ["inbound_events", "external_id"]]) {
+      const all = (await world.allRows(table)).map((x) => x[key]);
+      expect([all.length, new Set(all).size], table).toEqual([n, n]);
+    }
+    expect([world.sent, world.hidden, world.modelCalls]).toEqual([[], [], 0]);
+  };
 
   it("stores every one of 2,100 comments and moves on", async () => {
     const { sync, ch } = await load(2100);
-    for (let i = 0; i < 6; i++) await sync();
+    await settle(sync);
     expect((await ids()).size).toBe(2100);
     expect((await ch()).sync_gaps).toEqual([]);
     expect(Date.parse((await ch()).synced_at!)).toBeGreaterThan(Date.now() - 1000_000);
@@ -211,7 +232,7 @@ describe("more comments than one sync can read", () => {
   it("keeps its place when an old page can't be stored, and finishes later", async () => {
     const { sync, ch } = await load(2100);
     world.dbFault = (r) => JSON.stringify(r.body).includes('"K60"');
-    for (let i = 0; i < 4; i++) await sync();
+    await settle(sync);
     expect((await ids()).size).toBe(2099);
     expect((await ch()).sync_gaps).toHaveLength(1);
     world.dbFault = null;
@@ -238,8 +259,42 @@ describe("more comments than one sync can read", () => {
 
   it("overlapping syncs lose nothing", async () => {
     const { sync, ch } = await load(2100);
-    for (let i = 0; i < 4; i++) await Promise.all([sync(), sync()]);
-    expect((await ids()).size).toBe(2100);
+    await settle(() => Promise.all([sync(), sync()]));
+    await intact(2100);
     expect((await ch()).sync_gaps).toEqual([]);
+    expect(Date.parse((await ch()).synced_at!)).toBe(Date.parse(world.comments.at(-1)!.at) - 1000);
   }, 120_000);
+
+  it.each(["one at a time", "overlapping"])("a run that is out of time leaves the rest behind the saved cursor, and later ones finish it: %s", async (how) => {
+    const { sync, ch } = await load(200);
+    const round = how === "overlapping" ? () => Promise.all([sync(), sync()]) : () => sync();
+    // The clock passes the time for storing (55% of the 25 seconds) when 128 of the 185 are on record.
+    onTestFinished(() => void vi.restoreAllMocks());
+    const [real, fetch, taken] = [Date.now, world.fetch.bind(world), new Set<string>()];
+    let late = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => real.call(Date) + late);
+    world.fetch = async (input, init) => {
+      const res = await fetch(input, init);
+      if (String(input instanceof Request ? input.url : input).includes("/inbound_events") && init?.method === "POST") for (const m of String(init.body).matchAll(/"external_id":"(K\d+)"/g)) taken.add(m[1]);
+      if (taken.size >= 128) late = 14_000;
+      return res;
+    };
+    await round();
+    const left: number[] = [];
+    for (let n = 0; n < 10; n++) {
+      const stored = await ids();
+      const missing = world.comments.filter((c) => !stored.has(c.id));
+      left.push(missing.length);
+      if (!missing.length) break;
+      // Every one still missing is ahead of what the database remembers: the next run reads it, whoever starts it.
+      const { synced_at } = await ch();
+      for (const c of missing) expect(Date.parse(c.at), c.id).toBeGreaterThan(Date.parse(synced_at!));
+      await round();
+    }
+    expect(left[0]).toBeGreaterThan(15);
+    expect(left[0]).toBeLessThanOrEqual(60);
+    expect(left).toEqual(Array.from({ length: Math.ceil(left[0] / 15) + 1 }, (_, i) => Math.max(0, left[0] - 15 * i)));
+    await intact(200);
+    expect(await ch()).toMatchObject({ sync_gaps: [] });
+  });
 });

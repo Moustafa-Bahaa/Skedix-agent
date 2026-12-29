@@ -1,17 +1,21 @@
 import type { z } from "zod";
 import { AppError } from "@/shared/errors";
 
-export type ProviderName = "claude" | "gemini";
+export type ProviderName = "claude" | "gemini" | "openai";
 
 /** Raised when the model declines or the provider blocks the request. */
 export class AiRefusalError extends AppError {
   constructor(
-    public provider: ProviderName,
+    /** "mock": the stand-in of the playground, which is never a provider of the app. */
+    public provider: ProviderName | "mock",
     public category: string | null | undefined,
   ) {
     super(502, `${provider} declined the request (category: ${category ?? "unknown"})`);
   }
 }
+
+/** The model answered, but not with what it was asked for. Trying again may help; using the answer never does. */
+export class InvalidOutputError extends Error {}
 
 export interface Usage {
   input_tokens: number;

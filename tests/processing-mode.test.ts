@@ -35,8 +35,8 @@ describe("PROCESSING_MODE", () => {
   });
 
   it("a key that is there changes nothing, whichever provider is set", async () => {
-    for (const AI_PROVIDER of ["gemini", "claude"]) {
-      const { llm } = await start({ PROCESSING_MODE: undefined, AI_PROVIDER, GEMINI_API_KEY: "x", ANTHROPIC_API_KEY: "x" });
+    for (const AI_PROVIDER of ["gemini", "claude", "openai"]) {
+      const { llm } = await start({ PROCESSING_MODE: undefined, AI_PROVIDER, GEMINI_API_KEY: "x", ANTHROPIC_API_KEY: "x", OPENAI_API_KEY: "x" });
       await expect(llm.fastStructured(args)).rejects.toMatchObject({ errorCode: "ai_disabled" });
     }
     expect(asked).toBe(0);
@@ -47,7 +47,7 @@ describe("PROCESSING_MODE", () => {
     expect(config.processingMode()).toBe("full");
     await llm.fastStructured(args);
     expect(asked).toBe(1);
-    for (const [AI_PROVIDER, key] of [["gemini", "GEMINI_API_KEY"], ["claude", "ANTHROPIC_API_KEY"]]) {
+    for (const [AI_PROVIDER, key] of [["gemini", "GEMINI_API_KEY"], ["claude", "ANTHROPIC_API_KEY"], ["openai", "OPENAI_API_KEY"], ["openai", "OPENAI_WRITER_MODEL"]]) {
       const { config: broken } = await start({ PROCESSING_MODE: "full", AI_PROVIDER, [key]: "" });
       expect(() => broken.processingMode()).toThrow(key);
     }

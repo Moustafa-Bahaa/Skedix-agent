@@ -151,7 +151,7 @@ export default function Facts({ items, rules, canEdit, item, add }: { items: Ent
                       {k.source_ref && <span className={s.source}>{t.meta.source("")}<bdi>{k.source_ref}</bdi></span>}
                       {k.version > 1 && <span>{t.meta.version(f.num(k.version))}</span>}
                       {k.valid_until && k.state !== "archived" && <span>{t.meta.until(f.shortDay(k.valid_until))}</span>}
-                      {k.valid_from && k.state === "scheduled" && <span>{t.meta.from(f.shortDay(k.valid_from))}</span>}
+                      {k.dates.from && (k.state === "scheduled" || k.state === "draft") && <span>{t.meta.from(f.shortDay(k.dates.from))}</span>}
                     </span>
                   </>
                 }

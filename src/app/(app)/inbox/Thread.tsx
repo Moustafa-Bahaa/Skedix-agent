@@ -36,6 +36,8 @@ export interface ThreadProps {
     canSend: boolean;
     /** The person deleted every message there was to answer. */
     nothingLeft: boolean;
+    /** Messages of this chat are known to be missing here. */
+    missing: boolean;
     assignedTo: string | null;
     /** The run that was preparing a reply was cut off. */
     stuck: boolean;
@@ -44,7 +46,7 @@ export interface ThreadProps {
     /** False: the page was disconnected, so nothing can be sent. */
     connected: boolean;
   };
-  messages: { id: string; out: boolean; text: string; at: string; by: string; author: string | null; /** Whoever wrote it deleted it on the platform. */ deleted: boolean; files: { type: "image" | "video" | "audio" | "file"; url: string }[] }[];
+  messages: { id: string; out: boolean; text: string; at: string; by: string; author: string | null; /** Whoever wrote it deleted it on the platform. */ deleted: boolean; /** No webhook brought it: it was read back later. */ recovered: boolean; files: { type: "image" | "video" | "audio" | "file"; url: string }[] }[];
   /** `failed`: the last attempt to send it was refused, so nothing was posted. */
   draft: { id: string; text: string; confidence: number | null; failed: boolean; byPerson: boolean } | null;
   /** Whether an admin must approve what this person sends: their own words, and the draft as it is. */
@@ -59,7 +61,8 @@ export interface ThreadProps {
   busy: string | null;
   err: string | null;
   sent: boolean;
-  notFound: boolean;
+  /** What looking for a reply with an unknown outcome brought. */
+  looked: "seen" | "not_found" | null;
   openCopilot: () => void;
   /** Asks first: everyone stops seeing the comment. */
   askHide: () => void;
@@ -68,9 +71,12 @@ export interface ThreadProps {
 /** What a message without words is stored as (lib/meta/adapters/shared.ts). */
 const ATTACHMENT = "(صورة أو ملف مرفق)";
 
+/** And one that recovery found without readable words (lib/meta/message-recovery.ts). */
+const NO_TEXT = "(رسالة من غير نص ظاهر: صورة أو ملف أو مشاركة)";
+
 /** The middle of the inbox: what was said, and the answer. */
 export default function Thread(p: ThreadProps) {
-  const { backHref, me, team, conv, messages, draft, unknownSend, asks, text, setText, reply, run, busy, err, sent, notFound, openCopilot, askHide } = p;
+  const { backHref, me, team, conv, messages, draft, unknownSend, asks, text, setText, reply, run, busy, err, sent, looked, openCopilot, askHide } = p;
   const t = useText(inbox);
   const c = useText(common);
   const f = useFormat();
@@ -108,6 +114,8 @@ export default function Thread(p: ThreadProps) {
     : conv.stuck ? t.note.stuck
     : reason === REASON.messageDeleted && !draft ? t.note.messageDeleted
     : reason === REASON.draftTooOld && !draft ? t.note.draftTooOld
+    : reason === REASON.messageRecovered && conv.status === "needs_owner" && !draft ? t.note.messageRecovered
+    : reason === REASON.olderMessage && !draft ? t.note.olderMessage
     : reason.startsWith("held: quick reply has a restricted link") ? t.note.restrictedLink
     : conv.status === "needs_owner" && reason === REASON.interrupted ? t.note.interrupted
     : conv.status === "needs_owner" && !draft && (conv.category === "job_request" || conv.category === "complaint") ? t.note.byPerson(c.category[conv.category])
@@ -192,7 +200,7 @@ export default function Thread(p: ThreadProps) {
           <div key={m.id} className={s.message}>
             {(i === 0 || f.day(m.at) !== f.day(messages[i - 1].at)) && <span className={s.date}>{f.day(m.at)}</span>}
             <div className={cx(s.bubble, m.out && s.out)}>
-              {m.deleted ? <span className={s.gone}>{t.messageGone}</span> : !(m.files.length && m.text === ATTACHMENT) && <span dir="auto">{m.text === ATTACHMENT ? t.attachment : m.text}</span>}
+              {m.deleted ? <span className={s.gone}>{t.messageGone}</span> : !(m.files.length && m.text === ATTACHMENT) && <span dir="auto">{m.text === ATTACHMENT ? t.attachment : m.text === NO_TEXT ? t.noText : m.text}</span>}
               {m.files.map((x, n) => (
                 <a key={n} href={x.url} target="_blank" rel="noopener noreferrer">
                   {/* eslint-disable-next-line @next/next/no-img-element -- Meta's own link, which stops working after a while */}
@@ -202,6 +210,7 @@ export default function Thread(p: ThreadProps) {
               <span className={s.meta}>
                 {f.clock(m.at)}
                 {m.out && <> · {m.by === "agent" ? t.by.agent : m.author ? t.by.platform(platform) : t.by.owner}</>}
+                {m.recovered && !m.deleted && <> · {t.recovered}</>}
               </span>
             </div>
           </div>
@@ -209,13 +218,14 @@ export default function Thread(p: ThreadProps) {
       </div>
 
       <div className={s.composer}>
+        {conv.missing && <Notice>{t.note.missing(platform)}</Notice>}
         {story && <Notice>{story}</Notice>}
         {!conv.moved && <>
         {unknownSend && (
           <Notice tone="error">
             <p>{t.unknown.what(platform, f.clock(unknownSend.at))}</p>
             {unknownSend.text && <blockquote className={s.quote} dir="auto">{unknownSend.text.slice(0, 200)}</blockquote>}
-            {notFound && <p>{t.unknown.notFound(platform)}</p>}
+            {looked && <p>{looked === "seen" ? t.unknown.seen(platform) : t.unknown.notFound(platform)}</p>}
             <div className={s.actions}>
               <Button size="sm" icon="search" busy={busy === "check"} disabled={busy !== null} onClick={() => void run("check", { action: "settle", how: "check" })}>
                 {busy === "check" ? t.unknown.looking : t.unknown.look}
@@ -254,7 +264,7 @@ export default function Thread(p: ThreadProps) {
           <Button tone="primary" icon="send" busy={busy === "send"} disabled={blocked || !text.trim()} onClick={() => void run("send", { action: "reply", text, draftId: draft?.id })}>
             {busy === "send" ? t.sending : asking ? t.askApproval : draft && !edited ? t.approveSend : t.send}
           </Button>
-          {conv.canSend && !unknownSend && (conv.status !== "needs_owner" || reason === REASON.messageDeleted || reason === REASON.draftTooOld) && (
+          {conv.canSend && !unknownSend && (conv.status !== "needs_owner" || ([REASON.messageDeleted, REASON.draftTooOld, REASON.messageRecovered, REASON.olderMessage] as string[]).includes(reason)) && (
             <Button icon="sparkles" busy={busy === "redraft"} disabled={busy !== null || !conv.connected} onClick={act("redraft")}>
               {busy === "redraft" ? t.redrafting : draft ? t.redraft : t.copilot.act.redraft}
             </Button>

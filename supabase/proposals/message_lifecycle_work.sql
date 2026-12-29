@@ -356,10 +356,78 @@ begin
 end;
 $$;
 
+-- ---------- Messages that come late ----------
+
+-- Set: this message was read back from the platform (message_recovery.sql), and no webhook has brought it yet.
+alter table public.messages add column if not exists recovered_at timestamptz;
+
+-- What was prepared before the chat changed is no longer good for it. A reply that is on its way keeps its draft.
+create or replace function public.set_aside_message_drafts(p_conversation uuid, p_note text) returns void language plpgsql set search_path = public as $$
+begin
+  perform set_config('skedix.message_rpc','on',true);
+  update public.approval_requests set status='cancelled',note=p_note
+    where conversation_id=p_conversation and status in ('pending','approved') and execution_started_at is null;
+  update public.drafts d set status='rejected',decided_at=now() where d.conversation_id=p_conversation and d.status='pending'
+    and not exists(select 1 from public.outbound_actions o where o.draft_id=d.id and o.status in ('sending','unknown'));
+end;
+$$;
+
+-- A customer's message, as the platform just delivered it. {"outcome", "message"}:
+--   stored   the last word in the chat: work on it
+--   late     older than what is there already: kept, but nothing is opened again and nobody works on it by itself
+--   adopted  recovery had stored it first, and the chat is still as recovery left it: work on it. True once, for one caller
+--   known    here already, or adopted where a person or something newer has the chat: nothing to do
+create or replace function public.record_versioned_inbound_message(
+  p_workspace uuid, p_channel uuid, p_conversation uuid, p_external_id text, p_text text, p_author text, p_created_at timestamptz, p_reason text default null
+) returns jsonb language plpgsql set search_path = public set lock_timeout = '5s' as $$
+declare c channels; v conversations; m messages; latest timestamptz; late boolean;
+begin
+  select * into c from public.channels where id=p_channel and workspace_id=p_workspace for no key update;
+  if not found then raise exception 'invalid message channel' using errcode='SK004'; end if;
+  select * into v from public.conversations where id=p_conversation and channel_id=p_channel and workspace_id=p_workspace and kind='message' for no key update;
+  if not found then raise exception 'invalid message ownership' using errcode='SK004'; end if;
+  select max(created_at) into latest from public.messages where conversation_id=v.id and deleted_at is null;
+  insert into public.messages(conversation_id,workspace_id,direction,sent_by,external_id,text,author_name,created_at)
+    values(v.id,p_workspace,'in','contact',p_external_id,p_text,p_author,p_created_at)
+    on conflict (conversation_id,external_id) where external_id is not null do nothing returning * into m;
+  if m.id is not null then
+    -- At the same moment as the last one the order is unknown: that is no reason to open a finished chat either.
+    late := latest is not null and (p_created_at<latest or (p_created_at=latest and v.status in ('replied','auto_replied','done','ignored')));
+    if not late then
+      update public.conversations set status='new',error=null,decision_reason=p_reason,last_message_text=p_text,
+        last_message_at=greatest(last_message_at,p_created_at),last_inbound_at=greatest(last_inbound_at,p_created_at) where id=v.id;
+      return jsonb_build_object('outcome','stored','message',to_jsonb(m));
+    end if;
+    perform public.set_aside_message_drafts(v.id,'an older message arrived');
+    update public.conversations set last_inbound_at=greatest(last_inbound_at,p_created_at),
+      status=case when status='pending_approval' then 'needs_owner' else status end,
+      decision_reason=case when status='pending_approval' then 'an older message arrived; review conversation' else decision_reason end where id=v.id;
+    return jsonb_build_object('outcome','late','message',to_jsonb(m));
+  end if;
+
+  update public.messages set recovered_at=null,text=p_text,author_name=coalesce(p_author,author_name)
+    where conversation_id=v.id and external_id=p_external_id and direction='in' and deleted_at is null and recovered_at is not null
+      and abs(extract(epoch from created_at-p_created_at))<2 returning * into m; -- the platform's list has whole seconds
+  if m.id is null then return '{"outcome":"known"}'::jsonb; end if;
+  -- Is there still something to do, and is it still ours to do? The agent asks again for itself before each step.
+  if c.status='active' and c.moved_at is null and v.status='needs_owner' and v.decision_reason='message recovered; review conversation'
+    and p_created_at>now()-interval '24 hours' and p_created_at<=now()+interval '1 day'
+    and not exists(select 1 from public.messages n where n.conversation_id=v.id and n.id<>m.id and n.deleted_at is null and n.created_at>=m.created_at)
+    and not exists(select 1 from public.pending_message_deletions where channel_id=c.id and workspace_id=p_workspace and contact_id=v.thread_key)
+    and not exists(select 1 from public.drafts where conversation_id=v.id and status='pending')
+    and not exists(select 1 from public.outbound_actions where conversation_id=v.id and status in ('sending','unknown')) then
+    update public.conversations set status='new',error=null,decision_reason=p_reason,last_message_text=p_text where id=v.id;
+    return jsonb_build_object('outcome','adopted','message',to_jsonb(m));
+  end if;
+  return '{"outcome":"known"}'::jsonb;
+end;
+$$;
+
 do $$
 declare f text;
 begin
   foreach f in array array[
+    'set_aside_message_drafts(uuid,text)','record_versioned_inbound_message(uuid,uuid,uuid,text,text,text,timestamptz,text)',
     'message_work_state(uuid,uuid,uuid,uuid,bigint,bigint,boolean)','message_context_current(uuid,uuid,uuid,uuid,bigint,bigint,boolean)',
     'read_message_work_context(uuid,uuid,uuid,uuid,bigint,integer,boolean)','save_versioned_message_draft(uuid,uuid,uuid,uuid,bigint,bigint,text,text,real,jsonb,boolean)',
     'patch_versioned_message_conversation(uuid,uuid,uuid,uuid,bigint,bigint,jsonb,boolean)','save_versioned_message_approval(uuid,uuid,uuid,uuid,bigint,bigint,uuid,jsonb,boolean)','message_approval_covers(uuid,uuid,uuid,uuid,bigint,uuid,text)',

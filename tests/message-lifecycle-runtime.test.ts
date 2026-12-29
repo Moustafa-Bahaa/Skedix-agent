@@ -402,17 +402,19 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       expect((await rows<ActionRow>("outbound_actions")).map((a) => [a.status, a.attempts, a.text])).toEqual([["sent", 2, "معدّل"]]);
     });
 
-    it("an old message that arrives after the answer doesn't start the agent; the queue leaves a draft for the owner", async () => {
+    it("an old message that arrives after the answer opens nothing: no agent, now or later, and it shows as unread", async () => {
       await start({ auto: true });
       await handleEvent(event("ANSWER", 5, { fromPage: true, text: "رد من التليفون" }));
       await handleEvent(event("LATE", 10, { text: "قديمة" }));
       expect([world.modelCalls, world.sent.length]).toEqual([0, 0]);
       await syncChannel(ws, await live(), Date.now() + 20_000);
-      expect([world.sent.length, (await conv()).status]).toEqual([0, "pending_approval"]);
+      expect([world.modelCalls, world.sent.length, (await rows("drafts")).length]).toEqual([0, 0, 0]);
+      expect(await conv()).toMatchObject({ status: "replied", unread: true, last_message_text: "رد من التليفون" });
+      expect((await rows<EventRow>("inbound_events")).find((e) => e.external_id === "LATE")).toMatchObject({ status: "processed", result: "arrived late" });
       // And an old answer of ours doesn't close a chat that waits.
+      await handleEvent(event("NEW", 1, { text: "جديدة" }));
       await handleEvent(event("OLDER_ANSWER", 20, { fromPage: true, text: "أقدم" }));
-      expect((await conv()).status).toBe("pending_approval");
-      expect((await rows<DraftRow>("drafts")).filter((x) => x.status === "pending")).toHaveLength(1);
+      expect((await conv()).status).not.toBe("replied");
     });
   });
 
@@ -427,12 +429,17 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       return d;
     };
 
-    it("stay blocked, until the platform shows the reply", async () => {
+    it("stay blocked, also when the same words turn up: only a person says that it was this one", async () => {
       const d = await lost();
       expect(await conv()).toMatchObject({ status: "needs_owner", decision_reason: "send: outcome unknown" });
       await expect(sendOwnerReply(ws, (await conv()).id, "غيره", undefined, ME.id, "owner")).rejects.toMatchObject({ errorCode: "send_in_progress" });
       await handleEvent(event(world.sent[0].id, 0, { fromPage: true, text: d.text }));
-      expect((await rows<ActionRow>("outbound_actions"))[0]).toMatchObject({ status: "sent", external_id: world.sent[0].id });
+      await recoverSends(ws, await live());
+      expect((await rows<ActionRow>("outbound_actions"))[0]).toMatchObject({ status: "unknown", external_id: null });
+      expect(await resolveUnknown(ws, await live(), await conv(), "check", ME.id)).toEqual({ settled: false, seen: true });
+      await expect(sendOwnerReply(ws, (await conv()).id, "غيره", undefined, ME.id, "owner")).rejects.toMatchObject({ errorCode: "send_in_progress" });
+      expect(await resolveUnknown(ws, await live(), await conv(), "was_sent", ME.id)).toEqual({ settled: true });
+      expect((await rows<ActionRow>("outbound_actions"))[0]).toMatchObject({ status: "sent", external_id: world.sent[0].id, resolved_by: ME.id });
       expect([(await conv()).status, (await rows<DraftRow>("drafts"))[0].status, (await rows<ApprovalRow>("approval_requests"))[0].status]).toEqual(["replied", "sent", "executed"]);
       expect((await rows<MessageRow>("messages")).filter((m) => m.direction === "out")).toHaveLength(1);
     });
@@ -479,12 +486,12 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
     it("SK004 while storing: looked up again, tried once more, then a limited number of times", async () => {
       await start();
       let n = 0;
-      world.dbFault = (r) => /record_inbound_message/.test(r.path) && n++ < 1 && "SK004";
+      world.dbFault = (r) => /record_(versioned_)?inbound_message/.test(r.path) && n++ < 1 && "SK004";
       await handleEvent(event("M"));
       expect((await rows<EventRow>("inbound_events"))[0].status).toBe("processed");
       await newWorld();
       await start();
-      world.dbFault = (r) => /record_inbound_message/.test(r.path) && "SK004";
+      world.dbFault = (r) => /record_(versioned_)?inbound_message/.test(r.path) && "SK004";
       await expect(receive(event("M"), "webhook")).rejects.toThrow();
       expect((await rows<EventRow>("inbound_events"))[0]).toMatchObject({ status: "failed", retryable: true });
       expect((await rows("jobs")).length).toBe(1);
@@ -496,16 +503,16 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       expect((await rows<EventRow>("inbound_events"))[0]).toMatchObject({ status: "failed", retryable: false, attempts: 6 });
     });
 
-    it("the outcome can't be written: the reply counts as sent, and the next sync finds it on the platform", async () => {
+    it("the outcome can't be written: the reply counts as sent, and the next sync asks a person", async () => {
       await start();
       await handleEvent(event("M", 2, { text: "سؤال" }));
       const [d] = await rows<DraftRow>("drafts");
-      world.dbFault = (r) => /record_versioned/.test(r.path);
+      world.dbFault = (r) => /record_versioned_message_outcome/.test(r.path);
       expect(await sendOwnerReply(ws, (await conv()).id, d.text, d.id, ME.id, "owner")).toMatchObject({ ok: true });
       world.dbFault = null;
       vi.useFakeTimers({ now: Date.now() + 7 * 60_000, toFake: ["Date"] });
       await recoverSends(ws, await live()).finally(() => vi.useRealTimers());
-      expect([(await rows<ActionRow>("outbound_actions"))[0].status, world.sent.length]).toEqual(["sent", 1]);
+      expect([(await rows<ActionRow>("outbound_actions"))[0].status, world.sent.length]).toEqual(["unknown", 1]);
     });
   });
 
@@ -613,10 +620,16 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       try { return await fn(); } finally { vi.useRealTimers(); }
     };
     const one = async () => { const all = await rows<ActionRow>("outbound_actions"); expect(all.length).toBe(1); return all[0]; };
+    /** The next sync asks a person, who says that it arrived. */
+    const confirmed = async () => {
+      await later7(async () => recoverSends(ws, await live()));
+      expect([(await one()).status, (await conv()).status]).toEqual(["unknown", "needs_owner"]);
+      expect(await resolveUnknown(ws, await live(), await conv(), "was_sent", ME.id)).toEqual({ settled: true });
+    };
     const done = async (as: "replied" | "auto_replied") => {
-      expect(await one()).toMatchObject({ status: "sent", external_id: world.sent[0].id });
+      expect((await one()).status).toBe("sent");
       expect((await one()).finalized_at).toBeTruthy();
-      expect((await rows<MessageRow>("messages")).filter((m) => m.direction === "out").map((m) => m.external_id)).toEqual([world.sent[0].id]);
+      expect((await rows<MessageRow>("messages")).filter((m) => m.direction === "out")).toHaveLength(1);
       expect((await rows<DraftRow>("drafts")).map((d) => d.status)).toEqual(["sent"]);
       expect((await conv()).status).toBe(as);
       expect(world.sent).toHaveLength(1);
@@ -639,7 +652,7 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       await recoverSends(ws, await live());
       expect([world.sent.length, (await one()).status]).toEqual([1, "sending"]);
 
-      await later7(async () => recoverSends(ws, await live()));
+      await confirmed();
       await done("auto_replied");
       await later7(async () => recoverSends(ws, await live()));
       await done("auto_replied");
@@ -656,7 +669,7 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       await approve(ws, a.id, a.fingerprint, ME).catch(() => {});
       await resumeApproval(ws, a.id).catch(() => {});
       expect(world.sent).toHaveLength(1);
-      await later7(async () => recoverSends(ws, await live()));
+      await confirmed();
       await done("replied");
       expect((await rows<ApprovalRow>("approval_requests"))[0].status).toBe("executed");
     });
@@ -671,7 +684,7 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       await approve(ws, a.id, a.fingerprint, ME).catch(() => {});
       await resumeApproval(ws, a.id).catch(() => {});
       expect(world.sent).toHaveLength(1);
-      await later7(async () => recoverSends(ws, await live()));
+      await confirmed();
       await done("replied");
       expect((await rows<ApprovalRow>("approval_requests"))[0].status).toBe("executed");
     });
@@ -680,20 +693,21 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       await start({ auto: true });
       vi.stubGlobal("fetch", async (i: string | URL | Request, init?: RequestInit) => {
         const r = await world.fetch(i, init);
-        return /record_versioned/.test(String(i instanceof Request ? i.url : i)) ? Response.json({ message: "lost", code: "XX000" }, { status: 503 }) : r;
+        return /record_versioned_message_outcome/.test(String(i instanceof Request ? i.url : i)) ? Response.json({ message: "lost", code: "XX000" }, { status: 503 }) : r;
       });
       await handleEvent(event("M"));
       await done("auto_replied");
     });
 
-    it("the echo arrives first, and the platform can't be read: it is settled from the echo, and shown once", async () => {
+    it("the echo arrives first, and the platform can't be read: a person confirms it, and it is shown once under its own id", async () => {
       await start({ auto: true });
       const back = failsAfterSend();
       await handleEvent(event("M")).catch(() => {});
       back();
       await handleEvent(event(world.sent[0].id, 0, { fromPage: true, text: world.sent[0].text }));
       world.readable = false;
-      await later7(async () => recoverSends(ws, await live()));
+      await confirmed();
+      expect((await one()).external_id).toBe(world.sent[0].id);
       await done("auto_replied");
     });
 
@@ -735,8 +749,10 @@ describe.skipIf(!LIFECYCLE)("private messages with versions", () => {
       expect(await workState(w.work)).toBe("changed");
       expect(await reserveReply(w.work, { kind: "owner_reply", key: "k", text: "x", actor: ME.id, approvedBy: ME.id })).toBeNull();
       await expect(saveDraft(w.work, { text: "x", model: "m", confidence: 1 })).rejects.toMatchObject({ errorCode: "conversation_changed" });
-      await expect(sendOwnerReply(ws, c.id, d.text, d.id, ME.id, "owner")).rejects.toMatchObject({ errorCode: "draft_changed" });
-      expect(await approve(ws, a.id, a.fingerprint, ME)).toMatchObject({ status: "cancelled", note: "the conversation changed since" });
+      await expect(sendOwnerReply(ws, c.id, d.text, d.id, ME.id, "owner")).rejects.toMatchObject({ errorCode: "draft_already_handled" });
+      expect(await conv()).toMatchObject({ status: "needs_owner", decision_reason: "an older message arrived; review conversation" });
+      expect(await approve(ws, a.id, a.fingerprint, ME).catch((e) => e.errorCode ?? e.message)).not.toMatchObject({ status: "executed" });
+      expect((await rows<ApprovalRow>("approval_requests"))[0]).toMatchObject({ status: "cancelled", note: "an older message arrived" });
       expect(world.sent).toHaveLength(0);
     });
 

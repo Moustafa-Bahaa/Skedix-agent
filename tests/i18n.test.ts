@@ -45,7 +45,7 @@ describe("languages", () => {
   it("no screen has words of its own: they are all in i18n/text", () => {
     /** The legal pages have both languages in them by law; the rest is data, not words for the reader. */
     const known = ["app/legal.tsx", "app/(site)/privacy/page.tsx", "app/(site)/terms/page.tsx", "app/(site)/data-deletion/page.tsx", "app/manifest.ts"];
-    const data = /ATTACHMENT = "|لينك\\nlink|name: "العربية"|\[،,|، "|join\("، "\)/;
+    const data = /ATTACHMENT = "|NO_TEXT = "|لينك\\nlink|name: "العربية"|\[،,|، "|join\("، "\)/;
     const src = path.join(process.cwd(), "src");
     const files = (readdirSync(src, { recursive: true }) as string[]).filter((f) => /^(app|ui)\/.*\.tsx?$/.test(f) && !f.startsWith("app/api/") && !known.includes(f));
     expect(files.length).toBeGreaterThan(60);

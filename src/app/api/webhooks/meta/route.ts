@@ -69,6 +69,7 @@ export const POST = traced("webhook", async (req: NextRequest) => {
         case "no workspace": intake.noWorkspace++; break;
         case "duplicate": intake.duplicate++; break;
         case "deleted": intake.deleted++; break;
+        case "late": intake.stored++; break; // in the inbox, with nothing to do
         case "invalid": intake.invalidIntake++; break;
         default: intake.stored++; ready.push(result); break;
       }

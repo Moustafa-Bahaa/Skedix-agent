@@ -93,6 +93,8 @@ const ar = {
   openFile: { image: "افتح الصورة", video: "افتح الفيديو", audio: "افتح التسجيل", file: "افتح الملف" },
   attachment: "صورة أو ملف مرفق",
   messageGone: "الرسالة دي اتمسحت",
+  recovered: "لقيناها بعدين",
+  noText: "صورة أو ملف أو مشاركة، افتحها على المنصة",
   by: { agent: "رد المساعد لوحده", platform: (p: string) => `من ${p}`, owner: "ردك" },
   noMessages: "مفيش رسايل متسجلة في المحادثة دي.",
 
@@ -131,6 +133,9 @@ const ar = {
     error: "حصلت مشكلة وإحنا بنجهز الرد. هنجرب تاني بكرة، أو اطلب مسودة دلوقتي.",
     window: (p: string) => `عدى أكتر من 24 ساعة على آخر رسالة من الشخص، وميتا مش بتسمح بالرد من هنا. رد عليه من ${p} نفسه.`,
     messageDeleted: "العميل مسح رسالة، فالمسودة اللي كانت مكتوبة اتشالت. راجع المحادثة قبل ما ترد.",
+    messageRecovered: "الرسالة دي ماوصلتش وقتها، ولقيناها بعد كده على المنصة. محدش رد عليها، فراجعها ورد بنفسك أو اطلب مسودة.",
+    olderMessage: "وصلت رسالة أقدم بعد ما المسودة اتكتبت، فاتشالت. راجع المحادثة قبل ما ترد.",
+    missing: (p: string) => `فيه رسايل في المحادثة دي مقدرناش نجيبها. افتحها على ${p} عشان تشوفها كاملة.`,
     nothingLeft: "العميل مسح رسايله، فمفيش رسالة نرد عليها.",
     draftTooOld: "المسودة اللي كانت هنا قديمة واتقفلت. اطلب مسودة جديدة أو رد بنفسك.",
     lastFailed: (p: string) => `آخر محاولة إرسال فشلت، والرد ماوصلش. كلامك لسه موجود: عدّله أو ابعته تاني. لو اتكررت، رد من ${p} نفسه.`,
@@ -138,6 +143,7 @@ const ar = {
   unknown: {
     what: (p: string, at: string) => `الاتصال بميتا اتقطع وإحنا بنبعت الرد ده (${at})، ومش عارفين وصل ولا لأ. افتح ${p} وشوف، وقولنا. مش هنبعت حاجة تانية هنا قبلها.`,
     notFound: (p: string) => `دوّرنا على ${p} وملقيناش الرد، بس ده مش دليل أكيد. بص بنفسك قبل ما تختار «ماوصلش».`,
+    seen: (p: string) => `لقينا على ${p} رسالة بنفس الكلام. ممكن تكون هي وممكن حد كتبها من الموبايل، فأكّد إنت.`,
     look: "دوّر عليه",
     looking: "بيدور...",
     arrived: "الرد وصل",
@@ -272,6 +278,8 @@ export const inbox = text<typeof ar>(ar, {
   openFile: { image: "Open the image", video: "Open the video", audio: "Open the recording", file: "Open the file" },
   attachment: "An image or a file",
   messageGone: "This message was deleted",
+  recovered: "found later",
+  noText: "A photo, file or share: open it on the platform",
   by: { agent: "Sent by the assistant on its own", platform: (p) => `From ${p}`, owner: "Your reply" },
   noMessages: "No messages on record in this conversation.",
 
@@ -310,6 +318,9 @@ export const inbox = text<typeof ar>(ar, {
     error: "Something went wrong while preparing the reply. We'll try again tomorrow, or ask for a draft now.",
     window: (p) => `More than 24 hours have passed since the person's last message, and Meta doesn't allow a reply from here. Answer on ${p} itself.`,
     messageDeleted: "The person deleted a message, so the draft written for it was removed. Check the conversation before you reply.",
+    messageRecovered: "This message didn't reach us in time; we found it on the platform later. Nobody has answered it: check it, then reply or ask for a draft.",
+    olderMessage: "An older message arrived after the draft was written, so the draft was removed. Check the conversation before you reply.",
+    missing: (p) => `Some messages of this chat could not be fetched. Open it on ${p} to see all of it.`,
     nothingLeft: "The person deleted their messages, so there is nothing left to reply to.",
     draftTooOld: "The draft that was here was too old and was closed. Ask for a new one, or reply yourself.",
     lastFailed: (p) => `The last attempt to send failed, and the reply didn't arrive. Your words are still here: edit them or send again. If it keeps happening, answer on ${p} itself.`,
@@ -317,6 +328,7 @@ export const inbox = text<typeof ar>(ar, {
   unknown: {
     what: (p, at) => `The connection to Meta was cut off while sending this reply (${at}), so we don't know if it arrived. Open ${p}, look, and tell us. Nothing else is sent here before that.`,
     notFound: (p) => `We looked on ${p} and didn't find the reply, but that isn't proof. Look yourself before you choose “It didn't”.`,
+    seen: (p) => `There is a message with the same words on ${p}. It may be this reply, or someone wrote it from the phone: please confirm.`,
     look: "Look for it",
     looking: "Looking...",
     arrived: "It arrived",

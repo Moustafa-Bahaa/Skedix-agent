@@ -98,6 +98,19 @@ export async function captureForPerson(channel: ChannelRow, conv: Pick<Conversat
   return c;
 }
 
+/**
+ * Stores what a customer wrote, as a webhook just brought it. "stored" and "adopted" (recovery had it first) are to be
+ * worked on. "late" is older than what is there already: it is kept, and opens nothing. Null: there is nothing to do.
+ */
+export async function recordMessage(conv: ConversationRow, m: { external_id: string; text: string; author_name: string | null; created_at: string }, reason: string | null): Promise<{ msg: MessageRow; late: boolean } | null> {
+  const r = check(
+    await db().rpc("record_versioned_inbound_message", {
+      p_workspace: conv.workspace_id, p_channel: conv.channel_id, p_conversation: conv.id, p_external_id: m.external_id, p_text: storable(m.text), p_author: m.author_name && storable(m.author_name), p_created_at: m.created_at, p_reason: reason,
+    }),
+  ) as { outcome: "stored" | "late" | "adopted" | "known"; message?: MessageRow };
+  return r.message ? { msg: r.message, late: r.outcome === "late" } : null;
+}
+
 export const workState = async (w: MessageWork) => check(await db().rpc("message_work_state", at(w))) as WorkState;
 
 /** Before another call to the model, and before its answer is used. */

@@ -1,3 +1,4 @@
+import { messageLifecycleConfig } from "@/config";
 import { REASON } from "@/modules/conversations/rules";
 import { enqueue, handleEvent, receive, resumeEvents, seenComments } from "@/modules/events/engine";
 import { classifyFailure, type Failure } from "@/modules/events/failures";
@@ -10,6 +11,7 @@ import { listAllWorkspaces, logAction, listChannels, listOpenComments, saveSync,
 import { restingChannels } from "./job-store";
 import { recoverHides } from "./moderation";
 import { markAnsweredOnPlatform, recoverSends } from "./outbound";
+import { excludedPeople } from "./recovery-store";
 
 /**
  * Comment sync: reads new comments from the Graph API and runs each one through
@@ -209,7 +211,10 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
 async function takeOverMessages(ws: WorkspaceRow, ch: ChannelRow) {
   if (!ch.messages_from) return;
   try {
-    for (const ev of await platformOf(ch).unansweredMessages(ch, ch.messages_from)) await receive(ev, "sync", { place: { ws, channel: ch }, queue: REASON.backlog });
+    const found = await platformOf(ch).unansweredMessages(ch, ch.messages_from);
+    // Someone whose data was deleted on request is not brought back with the page.
+    const out = messageLifecycleConfig().on ? await excludedPeople(ch, [...new Set(found.map((ev) => ev.contactId))]) : new Set<string>();
+    for (const ev of found.filter((e) => !out.has(e.contactId))) await receive(ev, "sync", { place: { ws, channel: ch }, queue: REASON.backlog });
   } catch (err) {
     if (!(err instanceof PlatformError && (err.permission || err.refused))) throw err; // it may work next time
     // The page didn't allow reading its messages: asking again won't help, and the owner can see why.

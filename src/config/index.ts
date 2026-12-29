@@ -67,6 +67,10 @@ const EnvSchema = z.object({
   // Also erase the copy a workspace kept after the page left it. The owner of Skedix decides.
   MESSAGE_DELETION_PRIOR: z.string().default("").transform((v) => v.trim().toLowerCase() === "on"),
 
+  // Reading back private messages that no webhook brought. "compare" only counts, "store" keeps them; anything else is off.
+  // Needs MESSAGE_LIFECYCLE, its SQL, and a page that was switched on in the database (docs/MESSAGE_RECOVERY.md).
+  MESSAGE_RECOVERY: z.string().default("").transform((v) => { const m = v.trim().toLowerCase(); return m === "compare" || m === "store" ? m : "off"; }),
+
   REPORT_CRON: z.string().default("0 10 * * 6"), // Saturday 10:00
   REPORT_TIMEZONE: z.string().default("Africa/Cairo"),
 }).superRefine((e, ctx) => {
@@ -128,6 +132,12 @@ export function telegramConfig() {
 export function messageLifecycleConfig() {
   const e = env();
   return { on: e.MESSAGE_LIFECYCLE, deletionIntake: e.MESSAGE_LIFECYCLE && e.MESSAGE_DELETION_INTAKE, priorWorkspaces: e.MESSAGE_DELETION_PRIOR };
+}
+
+/** "off" whenever private messages have no versions: recovery counts on them. */
+export function messageRecoveryMode(): "off" | "compare" | "store" {
+  const e = env();
+  return e.MESSAGE_LIFECYCLE ? e.MESSAGE_RECOVERY : "off";
 }
 
 export function signupConfig() {

@@ -322,7 +322,7 @@ const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.repla
 async function confirmSent(ws: WorkspaceRow, channel: ChannelRow, a: ActionRow, externalId: string | null, resolvedBy: string | null = null) {
   if (a.context_rev != null) {
     if (!(await resolveReply(a, "sent", externalId, resolvedBy))) return false;
-    await audit(ws, "send_confirmed", a, resolvedBy, externalId ? "found on the platform" : "confirmed by a person");
+    await audit(ws, "send_confirmed", a, resolvedBy, "confirmed by a person");
     return true;
   }
   const moved = await moveAction(a.id, "unknown", { status: "sent", external_id: externalId, error: null, resolved_by: resolvedBy });
@@ -336,34 +336,45 @@ async function confirmSent(ws: WorkspaceRow, channel: ChannelRow, a: ActionRow, 
  * Looks for a reply with an unknown outcome on the platform. Finding it settles the
  * matter. Not finding it proves nothing (Meta may lag or cut the list), so the reply
  * stays blocked and the owner decides.
+ *
+ * Not for versioned private messages: the same words at about the same time can be somebody's own message from the
+ * phone. There the platform's list only helps the person who decides (lookalike).
  */
 export async function reconcile(ws: WorkspaceRow, channel: ChannelRow, a: ActionRow): Promise<boolean> {
-  if (!a.text.trim()) return false; // its words were erased: only a person can tell which reply it was
-  const from = Date.parse(a.started_at) - 2 * 60_000; // Meta's clock and ours may differ a little
-  const settledBy = async (seen: { id: string; text: string; createdAt: string }[]) => {
-    const matches = seen.filter((m) => same(m.text, a.text) && Date.parse(m.createdAt) >= from);
-    if (!matches.length) return false;
-    const used = await usedExternalIds(matches.map((m) => m.id));
-    const hit = matches.find((m) => !used.has(m.id));
-    return hit ? confirmSent(ws, channel, a, hit.id) : false;
-  };
-  // Its echo may have come while it was still thought to be on its way. The platform told us then.
-  if (a.context_rev != null) {
-    const echoes = (await recentMessages(a.conversation_id, 50)).flatMap((m) => (m.direction === "out" && m.external_id && !m.external_id.startsWith("manual:") ? [{ id: m.external_id, text: m.text, createdAt: m.created_at }] : []));
-    if (await settledBy(echoes)) return true;
-  }
+  if (!a.text.trim() || a.context_rev != null) return false;
   const conv = await getConversation(a.conversation_id);
-  return settledBy(
+  const seen =
     conv.kind === "message"
       ? await platformOf(channel).ownMessages(channel, conv.thread_key)
-      : [...(await platformOf(channel).ownReplies(channel, [...new Set([conv.thread_key, a.target_id])])).replies.values()].flat(),
+      : [...(await platformOf(channel).ownReplies(channel, [...new Set([conv.thread_key, a.target_id])])).replies.values()].flat();
+  const hit = (await unclaimed(a, seen))[0];
+  return hit ? confirmSent(ws, channel, a, hit) : false;
+}
+
+/** Ids of messages with the words of this reply, from about when it was sent, that belong to no other reply. */
+async function unclaimed(a: ActionRow, seen: { id: string; text: string; createdAt: string }[]): Promise<string[]> {
+  const from = Date.parse(a.started_at) - 2 * 60_000; // Meta's clock and ours may differ a little
+  const matches = seen.filter((m) => same(m.text, a.text) && Date.parse(m.createdAt) >= from);
+  if (!matches.length) return [];
+  const used = await usedExternalIds(matches.map((m) => m.id));
+  return matches.filter((m) => !used.has(m.id)).map((m) => m.id);
+}
+
+/** What looks like this reply among the messages of the chat (an echo brought them, or recovery), or else on the platform. Settles nothing. */
+async function lookalike(channel: ChannelRow, a: ActionRow, o: { ask: boolean }): Promise<string[]> {
+  if (!a.text.trim()) return []; // its words were erased: nobody can tell which reply it was
+  const stored = (await recentMessages(a.conversation_id, 50)).flatMap((m) =>
+    m.direction === "out" && m.external_id && !m.external_id.startsWith("manual:") ? [{ id: m.external_id, text: m.text, createdAt: m.created_at }] : [],
   );
+  const known = await unclaimed(a, stored);
+  if (known.length || !o.ask) return known;
+  return unclaimed(a, await platformOf(channel).ownMessages(channel, (await getConversation(a.conversation_id)).thread_key));
 }
 
 /** The account's own reply reached us another way (an echo, or the sync): it may be the one we were unsure of. */
 export async function settleFromPlatform(ws: WorkspaceRow, channel: ChannelRow, conversationId: string, replies: { id: string; text: string }[]) {
   const a = await openAction(conversationId);
-  if (a?.status !== "unknown" || !a.text.trim()) return false;
+  if (a?.status !== "unknown" || !a.text.trim() || a.context_rev != null) return false;
   const hit = replies.find((r) => same(r.text, a.text));
   return hit ? confirmSent(ws, channel, a, hit.id) : false;
 }
@@ -445,17 +456,23 @@ export async function recoverSends(ws: WorkspaceRow, channel: ChannelRow, deadli
 export type Resolution = "check" | "was_sent" | "not_sent";
 
 /** The owner settles an unknown outcome: look again, or say what they see on the platform. */
-export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, how: Resolution, actor: string | null) {
+export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, how: Resolution, actor: string | null): Promise<{ settled: boolean; seen?: boolean }> {
   const a = await openAction(conv.id);
   if (!a) return { settled: true };
   if (a.status !== "unknown") throw new SendConflictError("فيه رد بيتبعت دلوقتي، استنى دقايق وجرّب تاني", "send_in_progress");
-  if (how === "check") return { settled: await reconcile(ws, channel, a) };
-  if (how === "was_sent") return { settled: await confirmSent(ws, channel, a, null, actor) };
   if (a.context_rev != null) {
+    if (how === "check") return { settled: false, seen: (await lookalike(channel, a, { ask: true })).length > 0 };
+    if (how === "was_sent") {
+      // The person says that it arrived. If exactly one message can be it, that is the one: it isn't shown twice.
+      const like = await lookalike(channel, a, { ask: false });
+      return { settled: await confirmSent(ws, channel, a, like.length === 1 ? like[0] : null, actor) };
+    }
     const settled = await resolveReply(a, "failed", null, actor, REASON.notPosted);
     if (settled) await audit(ws, "send_not_posted", a, actor, null);
     return { settled };
   }
+  if (how === "check") return { settled: await reconcile(ws, channel, a) };
+  if (how === "was_sent") return { settled: await confirmSent(ws, channel, a, null, actor) };
   const moved = await moveAction(a.id, "unknown", { status: "failed", resolved_by: actor, error: "a person confirmed it was not posted" });
   if (moved) {
     await audit(ws, "send_not_posted", moved, actor, null);

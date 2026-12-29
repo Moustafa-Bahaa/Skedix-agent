@@ -245,6 +245,34 @@ describe("dependency boundaries", () => {
     expect(functions.filter((f) => !proposal("message_lifecycle_remove.sql").includes(`'${f}'`))).toEqual([]);
   });
 
+  it("reading private messages back can start nothing, and its database functions have one caller", () => {
+    const own = (f: string) => inside(f, "modules/recovery") || f === "lib/recovery-store.ts" || f === "lib/meta/message-recovery.ts";
+    // Everything it can reach by itself, through any number of files. platformOf is the adapter, whose sending only lib/outbound.ts may call.
+    const reach = new Set(files.filter(own));
+    for (const f of reach) for (const i of imports) if (i.from === f && !i.typeOnly && text.has(i.to) && !inside(i.to, "modules/integrations", "lib/meta")) reach.add(i.to);
+    expect([...reach].filter((f) => inside(f, "lib/agent.ts", "lib/outbound.ts", "lib/ai", "lib/llm", "lib/telegram.ts", "lib/drafts.ts", "modules/agent", "modules/approvals", "modules/notifications", "modules/tools", "modules/copilot", "modules/events/engine.ts", "modules/jobs/queue.ts"))).toEqual([]);
+    expect(files.filter((f) => own(f) && /insertJobs|enqueue|sendPrivateMessage|replyToComment/.test(text.get(f)!))).toEqual([]);
+    expect(files.filter((f) => /_recovery(_\w+)?"|recovered_thread|recovery_thread|message_recovery/.test(text.get(f)!.replace(/^\s*(\*|\/\*|\/\/).*$/gm, "")))).toEqual(["lib/recovery-store.ts"]);
+    expect(broken((i) => i.to === "modules/recovery/run.ts")).toEqual(["modules/jobs/handlers.ts -> modules/recovery/run.ts"]);
+    expect(broken((i) => i.to === "modules/recovery/scan.ts")).toEqual(["modules/recovery/run.ts -> modules/recovery/scan.ts"]);
+  });
+
+  it("the SQL for reading back is no migration, is closed, and starts nothing either", () => {
+    const dir = path.join(process.cwd(), "supabase");
+    const sql = readFileSync(path.join(dir, "proposals/message_recovery.sql"), "utf8");
+    const remove = readFileSync(path.join(dir, "proposals/message_recovery_remove.sql"), "utf8");
+    expect(readdirSync(path.join(dir, "migrations")).filter((f) => /recover/.test(f))).toEqual([]);
+    expect(sql).not.toMatch(/create policy|to anon|to authenticated|security definer/i);
+    expect(sql).not.toMatch(/insert into public\.(jobs|inbound_events|drafts|approval_requests|outbound_actions|agent_executions|action_log)|enqueue_jobs|status='new'/);
+    const tables = [...sql.matchAll(/create table if not exists public\.(\w+)/g)].map((m) => m[1]);
+    expect(tables).toEqual(["message_recovery", "message_recovery_gaps", "message_recovery_exclusions"]);
+    for (const t of tables) for (const x of [`alter table public.${t} enable row level security`, `revoke all on public.${t} from public, anon, authenticated, service_role`]) expect(sql).toContain(x);
+    const functions = [...new Set([...sql.matchAll(/create or replace function public\.(\w+)/g)].map((m) => m[1]))];
+    expect(functions.length).toBe(19);
+    const closed = sql.slice(sql.indexOf("do $$\ndeclare f regprocedure"));
+    expect(functions.filter((f) => !closed.includes(`'${f}'`) || !remove.includes(`'${f}'`))).toEqual([]);
+  });
+
   it("a comment is hidden in one place, which writes it down first", () => {
     expect(files.filter((f) => /\)\.hideComment\(/.test(text.get(f)!))).toEqual(["lib/moderation.ts"]);
     expect(files.filter((f) => /\bhideOnce\(/.test(text.get(f)!)).sort()).toEqual(["lib/moderation.ts", "modules/approvals/deliver.ts"]);

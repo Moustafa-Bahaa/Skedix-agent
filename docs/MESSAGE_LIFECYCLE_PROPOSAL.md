@@ -20,8 +20,12 @@ Comments are not affected either way.
    the scheduler, for as long as it takes. Until it is done, only that chat is held back.
 
 A request that is on its way to Meta can't be called back. Its outcome is recorded, without the words if the chat was erased.
-If the database fails right then, the reply keeps its place, so nothing else goes out. The next sync settles it from the echo
-or from the platform. If neither shows it, a person does. It is never sent again by itself.
+If the database fails right then, the reply keeps its place, so nothing else goes out, and it is never sent again by itself.
+Its outcome is unknown until a person says what happened. A message with the same words may be somebody's own, so it is only
+shown as a hint. If the person confirms, and exactly one message can be it, that message is taken as the reply.
+
+**A customer's message that comes late**, older than what is in the chat already, is stored and shown as unread. It opens nothing
+again and the agent doesn't work on it. If a draft was waiting, it is set aside and the chat goes to the owner.
 
 | Who | May answer |
 |---|---|
@@ -44,7 +48,7 @@ or from the platform. If neither shows it, a person does. It is never sent again
    this way (SK006). Older waiting drafts are closed, because nothing says what they were written on.
 4. Later, and separately: `MESSAGE_DELETION_INTAKE=on`.
 
-**Going back:** set the switches to off, deploy, and load `message_lifecycle_remove.sql`. With step 3 loaded and the switch
+**Going back:** set the switches to off, deploy, and load `message_lifecycle_remove.sql` (after `message_recovery_remove.sql`, if recovery was loaded). With step 3 loaded and the switch
 off, private messages are not answered at all. That is on purpose: it fails closed.
 
 ## Error codes
@@ -56,6 +60,7 @@ off, private messages are not answered at all. That is on purpose: it fails clos
 | SK006 | A private write that did not come through `message-work.ts` | Refuses; never tried again |
 | 40P01, 55P03 | Two transactions met, or a lock took more than 5 seconds | Tried again, a limited number of times |
 
+Private messages that no webhook brought are read back by a separate switch: `MESSAGE_RECOVERY.md`.
 ## Still open
 
 - Meta's real deletion notice has not been seen: its shape, who it names, and whether its ID is the stored one.

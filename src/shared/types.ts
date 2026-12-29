@@ -119,6 +119,8 @@ export interface MessageRow {
   processing_attempts?: number;
   /** The person deleted it on the platform: the row stays, without its words. */
   deleted_at?: string | null;
+  /** Read back from the platform, and no webhook has brought it since (modules/recovery). */
+  recovered_at?: string | null;
   created_at: string;
 }
 
@@ -508,4 +510,48 @@ export interface ReportRow {
   /** `posts`: the platforms' numbers when it was written. */
   data: { commentStats: Record<string, unknown>; postCount: number; posts?: PostMetrics[] };
   created_at: string;
+}
+
+// ---------- Reading private messages back (see modules/recovery) ----------
+
+/** One chat in the platform's list. Null: the platform didn't say, or not clearly. */
+export interface ListedChat {
+  id: string;
+  contactId: string | null;
+  /** When its last message was added, in seconds. */
+  updated: number | null;
+}
+export interface ChatPage {
+  chats: ListedChat[];
+  /** Where the next page starts. */
+  next: string | null;
+  /** No `next`, but the answer doesn't show that this was the last page. */
+  unclear: boolean;
+}
+export interface RecoveredMessage {
+  id: string;
+  direction: "in" | "out";
+  text: string;
+  at: string;
+}
+/** What the platform shows of one chat: about its last 20 messages. */
+export interface RecoveredChat {
+  contactId: string | null;
+  name: string | null;
+  /** The ones within the window, oldest first. */
+  messages: RecoveredMessage[];
+  /** Ids of everything it showed, whatever the time. */
+  shown: string[];
+  /** Of the window, but they could not be read as a message. */
+  unusable: number;
+  /** It also shows messages from after the window. */
+  newer: boolean;
+  visibleFrom: string | null;
+  /** The chat may hold more messages of the window than were shown. */
+  mayHideMore: boolean;
+}
+export interface ChatIds {
+  ids: { id: string; at: string }[];
+  next: string | null;
+  unclear: boolean;
 }

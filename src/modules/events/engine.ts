@@ -14,7 +14,7 @@ import {
   takeEvent,
 } from "@/lib/event-log";
 import { brandOf, matchesAutomation } from "@/lib/brand";
-import { isScopeFailure } from "@/lib/message-work";
+import { isScopeFailure, recordMessage, versioned } from "@/lib/message-work";
 import { REASON } from "@/modules/conversations/rules";
 import { enqueueQuietly } from "@/modules/jobs/queue";
 import { AppError, DatabaseError } from "@/shared/errors";
@@ -38,7 +38,7 @@ import { isDeletedMessageFailure, MAX_ATTEMPTS } from "./failures";
  */
 
 export type Received =
-  | { skipped: "unknown account" | "no workspace" | "invalid" | "duplicate" | "deleted" }
+  | { skipped: "unknown account" | "no workspace" | "invalid" | "duplicate" | "deleted" | "late" }
   | { skipped?: undefined; row: EventRow; ws: WorkspaceRow; channel: ChannelRow; conv: ConversationRow; msg: MessageRow; event: NormalizedEvent };
 
 interface Place {
@@ -95,6 +95,11 @@ async function intoInbox({ ws, channel }: Place, row: EventRow, event: Normalize
     });
     // A page that moved between workspaces still has its old threads: they stay with the old one.
     if (conv.workspace_id !== ws.id) throw new AppError(409, "the conversation belongs to the workspace this channel was in before");
+    const inbound = { external_id: event.externalId, text: event.content, author_name: event.type === "comment" ? event.sender.name : conv.contact_name, created_at: event.occurredAt };
+    if (event.direction === "in" && versioned(conv)) {
+      const r = await recordMessage(conv, inbound, queue ?? null);
+      return { conv, msg: r?.msg ?? null, late: r?.late ?? false };
+    }
     const msg =
       event.direction === "out"
         ? await insertMessage({
@@ -107,17 +112,14 @@ async function intoInbox({ ws, channel }: Place, row: EventRow, event: Normalize
             author_name: channel.name,
             created_at: event.occurredAt,
           })
-        : await recordInbound(
-            conv.id,
-            { external_id: event.externalId, text: event.content, author_name: event.type === "comment" ? event.sender.name : conv.contact_name, created_at: event.occurredAt },
-            queue ?? null,
-          );
-    return { conv, msg };
+        : await recordInbound(conv.id, inbound, queue ?? null);
+    return { conv, msg, late: false };
   };
   let conv: ConversationRow;
   let msg: MessageRow | null;
+  let late: boolean;
   try {
-    ({ conv, msg } = await store().catch(async (err) => {
+    ({ conv, msg, late } = await store().catch(async (err) => {
       if (!isScopeFailure(err)) throw err;
       // The page may be changing hands. If it is still this workspace's, once more; after that it waits like any other trouble with the database.
       const now = await findOwnChannel(ws.id, channel.id);
@@ -140,6 +142,11 @@ async function intoInbox({ ws, channel }: Place, row: EventRow, event: Normalize
     return { skipped: "duplicate" };
   }
   const link = { conversation_id: conv.id, message_id: msg.id };
+  if (late) {
+    // Older than what is in the chat already: kept, and nobody starts working on it by itself.
+    await finishEvent(row.id, "arrived late", link);
+    return { skipped: "late" };
+  }
   if (queue) await finishEvent(row.id, "queued", link);
   else await linkEvent(row.id, link).catch((err) => log.error(`[events] ${row.id} not linked:`, err));
   return { row, ws, channel, conv, msg, event };

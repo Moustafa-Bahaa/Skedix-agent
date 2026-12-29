@@ -1,226 +1,150 @@
-import type { ChannelRow, IncomingMessage } from "@/shared/types";
+import { obj } from "./adapters/shared";
+import type { ChannelRow, ChatIds, ChatPage, ListedChat, RecoveredChat, RecoveredMessage } from "@/shared/types";
 import { channelToken, graph, GraphNetworkError } from "./graph";
 
-/** Read-only foundation for recovery. Not wired to a route, job or event intake yet. */
-export const RECOVERY_THREADS_PER_PAGE = 10;
-export const RECOVERY_MESSAGES_PER_THREAD = 20;
+/**
+ * Reading private messages back from the Graph API, one request at a time. Only turns answers into plain facts;
+ * what to read, and what the facts prove, is decided in modules/recovery.
+ *
+ * What Meta's reference says, and what follows from it:
+ *  - the order of the chats is not described, so a page never tells what is on the next one
+ *  - the details of about the last 20 messages of a chat are given; older ones only as ids. Asking for one of those
+ *    answers that it was deleted. That is not a deletion, and nothing here reads it as one
+ *  - chats in the Requests folder that were quiet for 30 days are left out, and nothing says so
+ */
+
+/** Details Meta gives for one chat. */
+const SHOWN = 20;
 const DAY_MS = 86_400_000;
-const FIELDS = "id,messages.limit(20){id,message,created_time,from,to,is_unsupported}";
+/** What a message without readable words is stored as: a photo, a share, something newer than the API. */
+export const NO_TEXT = "(رسالة من غير نص ظاهر: صورة أو ملف أو مشاركة)";
 
-type RecoveryChannel = Pick<ChannelRow, "platform" | "external_id" | "page_id" | "access_token" | "name" | "status">;
-export interface RecoveryWindow {
-  since: string;
-  until: string;
-  after?: string | null;
-}
-export interface RecoveryPage {
-  /** This is a page of visible text messages, never a claim of complete inbox coverage. */
-  scope: "visible_page_only";
-  messages: IncomingMessage[];
-  nextAfter: string | null;
-  /** The outer edge says more data exists but no safe continuation was supplied. */
-  outerGap: boolean;
-  threadsRead: number;
-  /** Missing, truncated or paginated nested message edges. */
-  threadGaps: number;
-  invalidMessages: number;
-  unsupportedMessages: number;
-  duplicateMessages: number;
-}
+type RecoveryChannel = Pick<ChannelRow, "platform" | "external_id" | "page_id" | "access_token" | "name">;
 
-const object = (v: unknown): Record<string, unknown> =>
-  v !== null && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
-const safeString = (v: unknown, max: number): string | null =>
+const safe = (v: unknown, max: number): string | null =>
   typeof v === "string" && v.length > 0 && v.length <= max && v.trim() === v && !/[\u0000-\u001f\u007f]/.test(v) ? v : null;
-const id = (v: unknown) => safeString(v, 1000);
-const cursor = (v: unknown) => safeString(v, 4096);
+const idOf = (v: unknown) => safe(v, 1000);
+
 function time(v: unknown): number {
   if (typeof v !== "string") return NaN;
   const m = /^(\d{4})-(\d{2})-(\d{2})T([01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)$/.exec(v);
   if (!m) return NaN;
   const [year, month, day] = m.slice(1, 4).map(Number);
   if (year < 1000 || month < 1 || month > 12 || day < 1 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return NaN;
-  return Date.parse(v);
+  const at = Date.parse(v);
+  return at > Date.now() + DAY_MS ? NaN : at;
 }
 
-function bounds(ch: RecoveryChannel, w: RecoveryWindow) {
-  const since = time(w.since);
-  const until = time(w.until);
-  if (!Number.isFinite(since) || !Number.isFinite(until) || since >= until || until - since > DAY_MS || until > Date.now()) {
-    throw new Error("invalid recovery window");
-  }
-  if (ch.status !== "active" || !id(ch.external_id) || !id(ch.page_id) ||
-      (ch.platform !== "instagram" && ch.platform !== "facebook") ||
-      (ch.platform === "facebook" && ch.page_id !== ch.external_id)) throw new Error("invalid recovery channel");
-  if (w.after != null && !cursor(w.after)) throw new Error("invalid recovery cursor");
-  return { since, until };
+/** Never follows an address from the answer: only the marker is taken, as a parameter of our own request. */
+function paging(raw: unknown, count: number, limit: number, asked: string | null): { next: string | null; unclear: boolean } {
+  if (raw !== undefined && raw !== null && (typeof raw !== "object" || Array.isArray(raw))) return { next: null, unclear: true };
+  const p = obj(raw);
+  if (p.next === undefined || p.next === null) return { next: null, unclear: count >= limit };
+  const next = safe(obj(p.cursors).after, 4096);
+  return next && next !== asked ? { next, unclear: false } : { next: null, unclear: true };
 }
 
-/** Only the business account itself is an own party. On Instagram the linked Page ID is not a substitute. */
-function readMessage(ch: RecoveryChannel, raw: unknown, since: number, until: number): IncomingMessage | "outside" | "invalid" | "unsupported" {
-  const m = object(raw);
+const platformName = (ch: RecoveryChannel) => (ch.platform === "instagram" ? "instagram" : "messenger");
+const isOwn = (ch: RecoveryChannel, id: string) => id === ch.external_id || id === ch.page_id;
+
+/** The one person in the chat. Null when it isn't clear that there is exactly one. */
+function personIn(ch: RecoveryChannel, participants: unknown): { id: string; name: string | null } | null {
+  const data = obj(participants).data;
+  if (!Array.isArray(data)) return null;
+  const all = data.map((x) => ({ id: idOf(obj(x).id), name: safe(obj(x).name, 200) ?? safe(obj(x).username, 200) }));
+  if (all.some((x) => !x.id)) return null;
+  const others = all.filter((x) => !isOwn(ch, x.id!));
+  return others.length === 1 ? { id: others[0].id!, name: others[0].name } : null;
+}
+
+export async function chatPage(ch: RecoveryChannel, after: string | null, limit: number): Promise<ChatPage> {
+  const res = obj(
+    await graph<unknown>(`${encodeURIComponent(ch.page_id)}/conversations`, channelToken(ch), {
+      params: { platform: platformName(ch), limit: String(limit), fields: "id,updated_time,participants{id}", ...(after ? { after } : {}) },
+    }),
+  );
+  if (!Array.isArray(res.data) || res.data.length > limit) throw new GraphNetworkError("the list of chats can't be read");
+  const chats = res.data.map((raw): ListedChat => {
+    const t = obj(raw);
+    const id = idOf(t.id);
+    if (!id) throw new GraphNetworkError("a chat without an id");
+    const updated = time(t.updated_time);
+    return { id, contactId: personIn(ch, t.participants)?.id ?? null, updated: Number.isNaN(updated) ? null : Math.floor(updated / 1000) };
+  });
+  return { chats, ...paging(res.paging, chats.length, limit, after) };
+}
+
+/** Only the business account itself is an own party. On Instagram the linked Page's id is no substitute. */
+function readMessage(ch: RecoveryChannel, raw: unknown): (RecoveredMessage & { person: string }) | null {
+  const m = obj(raw);
   const at = time(m.created_time);
-  if (!Number.isFinite(at) || at > Date.now() + DAY_MS) return "invalid";
-  if (at < since || at > until) return "outside";
-  const mid = id(m.id);
-  const from = id(object(m.from).id);
-  const recipients = object(m.to).data;
-  const to = Array.isArray(recipients) && recipients.length === 1 ? id(object(recipients[0]).id) : null;
-  const fromOwn = from === ch.external_id;
-  const toOwn = to === ch.external_id;
-  if (!mid || !from || !to || fromOwn === toOwn ||
-      (ch.platform === "instagram" && ch.page_id !== ch.external_id && (from === ch.page_id || to === ch.page_id))) return "invalid";
-  if (m.is_unsupported !== undefined && typeof m.is_unsupported !== "boolean") return "invalid";
-  if (m.is_unsupported === true || typeof m.message !== "string" || !m.message.trim()) return "unsupported";
-  if (m.message.length > 20_000) return "invalid";
-  return { type: "message", platform: ch.platform, accountId: ch.external_id,
-    contactId: fromOwn ? to : from, messageId: mid, text: m.message, fromPage: fromOwn,
-    createdAt: new Date(at).toISOString(), raw: null };
+  const id = idOf(m.id);
+  const from = idOf(obj(m.from).id);
+  const recipients = obj(m.to).data;
+  const to = Array.isArray(recipients) && recipients.length === 1 ? idOf(obj(recipients[0]).id) : null;
+  if (Number.isNaN(at) || !id || !from || !to) return null;
+  const out = from === ch.external_id;
+  if (out === (to === ch.external_id) || isOwn(ch, out ? to : from)) return null;
+  if (m.is_unsupported !== undefined && typeof m.is_unsupported !== "boolean") return null;
+  if (m.message !== undefined && m.message !== null && typeof m.message !== "string") return null;
+  const words = typeof m.message === "string" ? m.message : "";
+  if (words.length > 20_000) return null;
+  return { id, direction: out ? "out" : "in", text: words.trim() ? words : NO_TEXT, at: new Date(at).toISOString(), person: out ? to : from };
 }
 
-/** Pure normalization. Never trusts a paging URL, a guessed party or an absent nested edge. */
-export function parseRecoveryPage(ch: RecoveryChannel, w: RecoveryWindow, payload: unknown): RecoveryPage {
-  const { since, until } = bounds(ch, w);
-  const page = object(payload);
-  if (!Array.isArray(page.data) || page.data.length > RECOVERY_THREADS_PER_PAGE) throw new GraphNetworkError("invalid recovery page");
-  const p = object(page.paging);
-  const malformedPaging = page.paging != null && (typeof page.paging !== "object" || Array.isArray(page.paging));
-  const hasNext = p.next != null;
-  const next = hasNext && typeof p.next === "string" && p.next.length ? cursor(object(p.cursors).after) : null;
-  const nextAfter = next && next !== w.after ? next : null;
-  const result: RecoveryPage = { scope: "visible_page_only", messages: [], nextAfter,
-    outerGap: malformedPaging || (hasNext && !nextAfter) || (!hasNext && page.data.length === RECOVERY_THREADS_PER_PAGE), threadsRead: page.data.length, threadGaps: 0,
-    invalidMessages: 0, unsupportedMessages: 0, duplicateMessages: 0 };
-  const known = new Map<string, IncomingMessage>();
-  const conflicts = new Set<string>();
-  for (const raw of page.data) {
-    const thread = object(raw);
-    const edge = object(thread.messages);
-    if (!id(thread.id) || !Array.isArray(edge.data)) { result.threadGaps++; continue; }
-    // At the detail limit there may be older messages even if no next cursor is supplied.
-    if (edge.data.length >= RECOVERY_MESSAGES_PER_THREAD || object(edge.paging).next != null ||
-        (edge.paging != null && (typeof edge.paging !== "object" || Array.isArray(edge.paging)))) result.threadGaps++;
-    for (const rawMessage of edge.data.slice(0, RECOVERY_MESSAGES_PER_THREAD)) {
-      const m = readMessage(ch, rawMessage, since, until);
-      if (m === "outside") continue;
-      if (m === "invalid") { result.invalidMessages++; continue; }
-      if (m === "unsupported") { result.unsupportedMessages++; continue; }
-      const prev = known.get(m.messageId);
-      if (prev || conflicts.has(m.messageId)) {
-        result.duplicateMessages++;
-        if (prev && (prev.contactId !== m.contactId || prev.fromPage !== m.fromPage || prev.createdAt !== m.createdAt || prev.text !== m.text)) {
-          known.delete(m.messageId);
-          conflicts.add(m.messageId);
-          result.invalidMessages++;
-        }
-        continue;
-      }
-      known.set(m.messageId, m);
+/** One chat, with what the platform shows of it. Whatever is not clear is counted, never guessed. */
+export async function readChat(ch: RecoveryChannel, chatId: string, window: { since: string; until: string }): Promise<RecoveredChat> {
+  const res = obj(
+    await graph<unknown>(encodeURIComponent(chatId), channelToken(ch), {
+      params: { fields: `id,participants{id,name,username},messages.limit(${SHOWN}){id,message,created_time,from,to,is_unsupported}` },
+    }),
+  );
+  const edge = obj(res.messages);
+  if (res.id !== chatId || (res.messages !== undefined && !Array.isArray(edge.data))) throw new GraphNetworkError("the chat can't be read");
+  const data = (edge.data ?? []) as unknown[];
+  const [since, until] = [Date.parse(window.since), Date.parse(window.until)];
+  const found = new Map<string, RecoveredMessage & { person: string }>();
+  const bad = new Set<string>();
+  let unusable = 0;
+  let newer = false;
+  let first = Infinity;
+  for (const raw of data) {
+    const m = readMessage(ch, raw);
+    const at = time(obj(raw).created_time);
+    if (!Number.isNaN(at)) first = Math.min(first, at);
+    if (!Number.isNaN(at) && at <= since) continue; // nothing of ours, whatever it is
+    if (!Number.isNaN(at) && at > until) { newer = true; continue; }
+    const before = m && found.get(m.id);
+    if (!m || bad.has(m.id) || (before && (before.at !== m.at || before.text !== m.text || before.direction !== m.direction))) {
+      unusable++;
+      if (m) { found.delete(m.id); bad.add(m.id); }
+      continue;
     }
+    found.set(m.id, m);
   }
-  result.messages = [...known.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId));
-  return result;
+  const listed = personIn(ch, res.participants);
+  const people = new Set([...found.values()].map((m) => m.person));
+  if (listed) people.add(listed.id);
+  const contactId = people.size === 1 ? [...people][0] : null;
+  if (people.size > 1) throw new GraphNetworkError("the chat has more than one person");
+  const more = data.length >= SHOWN || paging(edge.paging, 0, 1, null).next !== null || paging(edge.paging, 0, 1, null).unclear;
+  return {
+    contactId, name: listed?.name ?? null,
+    messages: [...found.values()].map(({ person: _, ...m }) => m).sort((a, b) => a.at.localeCompare(b.at) || a.id.localeCompare(b.id)),
+    shown: data.map((x) => idOf(obj(x).id)).filter((x) => x !== null),
+    unusable, newer,
+    visibleFrom: Number.isFinite(first) ? new Date(first).toISOString() : null,
+    // Older than the window is in sight: whatever was left out is older still, or was shown.
+    mayHideMore: more && !(first <= since),
+  };
 }
 
-/** Exactly one bounded Graph read, using only the channel token and a cursor parameter.
- * Caller must enforce authorization, rate budget, deadline and durable checkpointing before wiring it up.
- */
-export async function readMessageRecoveryPage(ch: RecoveryChannel, w: RecoveryWindow): Promise<RecoveryPage> {
-  bounds(ch, w);
-  const payload = await graph<unknown>(`${encodeURIComponent(ch.page_id)}/conversations`, channelToken(ch), { params: {
-    platform: ch.platform === "instagram" ? "instagram" : "messenger", limit: String(RECOVERY_THREADS_PER_PAGE),
-    fields: FIELDS, ...(w.after ? { after: w.after } : {}),
-  } });
-  return parseRecoveryPage(ch, w, payload);
-}
-
-/** An ephemeral scan, never a durable cursor or a promise of complete inbox history. */
-export interface RecoveryScan {
-  scope: "visible_scan_only";
-  window: Pick<RecoveryWindow, "since" | "until">;
-  stop: "end_of_visible_edge" | "page_budget" | "deadline" | "cursor_cycle" | "outer_gap";
-  pagesRead: number;
-  threadsRead: number;
-  threadGaps: number;
-  invalidMessages: number;
-  unsupportedMessages: number;
-  duplicateMessages: number;
-  conflictingMessages: number;
-  /** Candidates are withheld for any known gap, ambiguity or interrupted scan. */
-  candidates: IncomingMessage[];
-  eligibleForStaging: boolean;
-}
-
-const MAX_SCAN_PAGES = 5;
-const MAX_SCAN_MS = 120_000;
-// The existing Graph transport has a 20-second timeout. Reserve that time before each request.
-const READ_RESERVE_MS = 20_000;
-const PAGE_PAUSE_MS = 600;
-
-/** Inactive bounded reader. No writes, dispatch, retries, or durable progress.
- * A future caller must enforce workspace ownership, cross-run quotas and activation gates.
- * Provider failures propagate unchanged; nothing from an interrupted scan is returned for staging.
- */
-export async function readMessageRecoveryWindow(
-  ch: RecoveryChannel,
-  w: RecoveryWindow,
-  options: { maxPages?: number; budgetMs?: number } = {},
-): Promise<RecoveryScan> {
-  bounds(ch, w);
-  if (w.after != null) throw new Error("recovery scan must start without a cursor");
-  const maxPages = options.maxPages ?? 3;
-  const budgetMs = options.budgetMs ?? 75_000;
-  if (!Number.isInteger(maxPages) || maxPages < 1 || maxPages > MAX_SCAN_PAGES ||
-      !Number.isInteger(budgetMs) || budgetMs < READ_RESERVE_MS || budgetMs > MAX_SCAN_MS) {
-    throw new Error("invalid recovery scan budget");
-  }
-  const window = { since: w.since, until: w.until };
-  const deadline = Date.now() + budgetMs;
-  const scan: RecoveryScan = { scope: "visible_scan_only", window, stop: "page_budget", pagesRead: 0,
-    threadsRead: 0, threadGaps: 0, invalidMessages: 0, unsupportedMessages: 0,
-    duplicateMessages: 0, conflictingMessages: 0, candidates: [], eligibleForStaging: false };
-  const seenCursors = new Set<string>();
-  const known = new Map<string, IncomingMessage>();
-  const conflicts = new Set<string>();
-  let after: string | null = null;
-  while (scan.pagesRead < maxPages) {
-    if (deadline - Date.now() < READ_RESERVE_MS) { scan.stop = "deadline"; break; }
-    if (scan.pagesRead) {
-      // Sequential reads, spaced even when the provider returns immediately.
-      if (deadline - Date.now() < READ_RESERVE_MS + PAGE_PAUSE_MS) { scan.stop = "deadline"; break; }
-      await new Promise<void>((resolve) => setTimeout(resolve, PAGE_PAUSE_MS));
-      if (deadline - Date.now() < READ_RESERVE_MS) { scan.stop = "deadline"; break; }
-    }
-    const page = await readMessageRecoveryPage(ch, { ...window, after });
-    scan.pagesRead++;
-    scan.threadsRead += page.threadsRead;
-    scan.threadGaps += page.threadGaps;
-    scan.invalidMessages += page.invalidMessages;
-    scan.unsupportedMessages += page.unsupportedMessages;
-    scan.duplicateMessages += page.duplicateMessages;
-    for (const m of page.messages) {
-      const prev = known.get(m.messageId);
-      if (prev || conflicts.has(m.messageId)) {
-        scan.duplicateMessages++;
-        if (prev && (prev.contactId !== m.contactId || prev.fromPage !== m.fromPage ||
-            prev.createdAt !== m.createdAt || prev.text !== m.text)) {
-          known.delete(m.messageId);
-          conflicts.add(m.messageId);
-          scan.conflictingMessages++;
-        }
-      } else known.set(m.messageId, m);
-    }
-    if (Date.now() > deadline) { scan.stop = "deadline"; break; }
-    if (page.outerGap) { scan.stop = "outer_gap"; break; }
-    if (!page.nextAfter) { scan.stop = "end_of_visible_edge"; break; }
-    if (seenCursors.has(page.nextAfter)) { scan.stop = "cursor_cycle"; break; }
-    seenCursors.add(page.nextAfter);
-    after = page.nextAfter;
-  }
-  scan.eligibleForStaging = scan.stop === "end_of_visible_edge" && scan.threadGaps === 0 &&
-    scan.invalidMessages === 0 && scan.unsupportedMessages === 0 && scan.conflictingMessages === 0;
-  if (scan.eligibleForStaging) {
-    scan.candidates = [...known.values()].sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.messageId.localeCompare(b.messageId));
-  }
-  return scan;
+export async function chatIds(ch: RecoveryChannel, chatId: string, after: string | null, limit: number): Promise<ChatIds> {
+  const res = obj(
+    await graph<unknown>(`${encodeURIComponent(chatId)}/messages`, channelToken(ch), { params: { fields: "id,created_time", limit: String(limit), ...(after ? { after } : {}) } }),
+  );
+  if (!Array.isArray(res.data)) throw new GraphNetworkError("the ids of a chat can't be read");
+  const ids = res.data.map((x) => ({ id: idOf(obj(x).id), at: time(obj(x).created_time) }));
+  if (ids.some((x) => !x.id || Number.isNaN(x.at))) return { ids: [], next: null, unclear: true };
+  return { ids: ids.map((x) => ({ id: x.id!, at: new Date(x.at).toISOString() })), ...paging(res.paging, ids.length, limit, after) };
 }

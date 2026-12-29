@@ -3,6 +3,7 @@ import { encryptSecret } from "../../src/lib/crypto";
 import { connectChannel, releaseChannel } from "../../src/lib/db";
 import type { ChannelRow, MessageRow, Platform, WorkspaceRow } from "../../src/shared/types";
 import { FakePostgrest } from "./fake-postgrest";
+import type { Inbox } from "./inbox";
 
 /**
  * A test world: the database behind supabase-js, a pretend Meta, and a scripted model.
@@ -78,6 +79,8 @@ export class World {
   /** Meta's answer when it won't list the page's chats. */
   threadsFault: { code: number; message: string } | null = null;
   threads: { person: string; messages: { id: string; text: string; at: string; fromPage?: boolean }[] }[] = [];
+  /** Set: private chats are listed and read from here, page by page (modules/recovery). */
+  inbox: Inbox | null = null;
   telegram: string[] = [];
   /** What Telegram answers instead of taking the message. */
   telegramFault: { status: number; description: string } | null = null;
@@ -122,6 +125,7 @@ export class World {
     if (parts[1] === "subscribed_apps") return Response.json({ success: true });
     if (method === "POST" && !parts.length) return this.batch(new URLSearchParams(String(init?.body)));
     if (method === "POST") return this.metaSend(parts, init, url);
+    if (this.inbox && !url.searchParams.has("user_id") && this.inbox.has(parts)) return this.inbox.answer(parts, url.searchParams);
     const from = { id: "ACC", username: "page" };
     const under = (id: string, start: number) => {
       const crowd = Array.from({ length: this.crowd[id] ?? 0 }, (_, i) => ({ id: `${id}_x${i}`, text: "كلام", at: new Date(0).toISOString(), username: "ali", from: { id: "U2", username: "ali" } }));

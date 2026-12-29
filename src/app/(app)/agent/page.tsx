@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getFormat, getText } from "@/i18n/server";
+import { playgroundOpen } from "@/config";
+import { getFormat, getLocale, getText } from "@/i18n/server";
 import { agent } from "@/i18n/text/agent";
 import { endingLabel, endingTone, records } from "@/i18n/text/records";
 import { findExecution, listExecutions } from "@/lib/agent-log";
@@ -15,6 +16,8 @@ import { readHealth } from "@/modules/analytics/health";
 import { pendingApprovals } from "@/modules/approvals/view";
 import { workspaceRules } from "@/modules/knowledge/retrieve";
 import { autonomyOf, policyOf, PolicySettings } from "@/modules/policy/settings";
+import { SimulationInput } from "@/modules/simulation/input";
+import { BUSINESSES, inputOf, SCENARIOS } from "@/modules/simulation/scenarios";
 import { tools } from "@/modules/tools/catalog";
 import { isUuid } from "@/shared/text";
 import { LinkButton } from "@/ui/Button";
@@ -31,33 +34,37 @@ import s from "./agent.module.css";
 import Autonomy from "./Autonomy";
 import BrandForm from "./BrandForm";
 import Health from "./Health";
+import Playground from "./Playground";
 import Run, { took } from "./Run";
 
 export const generateMetadata = async (): Promise<Metadata> => ({ title: `${(await getText(agent)).title} · Skedix Agent` });
 export const dynamic = "force-dynamic";
 
 type SP = { s?: string; r?: string; v?: string };
-const SECTIONS = ["status", "instructions", "tools", "permissions", "activity", "health"] as const;
+const SECTIONS = ["status", "instructions", "tools", "permissions", "activity", "health", "playground"] as const;
 const TROUBLE = ["failed", "timed_out", "limit_reached", "interrupted", "uncertain"];
 
 export default async function AgentPage({ searchParams }: { searchParams: Promise<SP> }) {
   const [{ ws, role }, sp, t, r, f] = await Promise.all([requirePage(), searchParams, getText(agent), getText(records), getFormat()]);
   if (sp.s === "approvals") redirect("/approvals"); // where they were before they had a page
   const canEdit = role !== "member";
-  const on = SECTIONS.find((x) => x === sp.s) ?? "status";
+  // Its route asks the same two things: hiding the tab isn't what keeps it closed.
+  const sections = SECTIONS.filter((x) => x !== "playground" || (playgroundOpen() && canEdit));
+  const on = sections.find((x) => x === sp.s) ?? "status";
   const comma = f.list;
 
   return (
     <Page>
       <PageHead title={t.title} hint={t.hint} />
-      <Tabs label={t.sectionsLabel} on={on} items={SECTIONS.map((id) => ({ id, label: t.sections[id], href: id === "status" ? "/agent" : `/agent?s=${id}` }))} />
-      {observing() && <Notice tone="warning">{t.observing}</Notice>}
+      <Tabs label={t.sectionsLabel} on={on} items={sections.map((id) => ({ id, label: t.sections[id], href: id === "status" ? "/agent" : `/agent?s=${id}` }))} />
+      {observing() && on !== "playground" && <Notice tone="warning">{t.observing}</Notice>}
       {on === "status" && <Status />}
       {on === "permissions" && <Autonomy level={autonomyOf(ws)} settings={policyOf(ws) ?? PolicySettings.parse({})} canEdit={canEdit} />}
       {on === "activity" && <Activity />}
       {on === "health" && <Monitoring />}
       {on === "instructions" && <Instructions />}
       {on === "tools" && <Tools />}
+      {on === "playground" && <Trial />}
     </Page>
   );
 
@@ -108,6 +115,24 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
           )}
         </Card>
       </>
+    );
+  }
+
+  async function Trial() {
+    const l = await getLocale();
+    const both = (id: string) => {
+      const x = SCENARIOS.find((y) => y.id === id)!;
+      return { ar: SimulationInput.parse(inputOf(x, "ar")), en: SimulationInput.parse(inputOf(x, "en")) };
+    };
+    const profile = (b: (typeof BUSINESSES)[number], side: "ar" | "en") => {
+      const { business, knowledge } = SimulationInput.parse(inputOf({ ...SCENARIOS[0], business: b.id, extra: undefined }, side));
+      return { business, knowledge };
+    };
+    return (
+      <Playground
+        scenarios={SCENARIOS.map(({ id, group, business, title }) => ({ id, group, business, title: title[l], inputs: both(id) }))}
+        profiles={BUSINESSES.map((b) => ({ id: b.id, type: b.type[l], inputs: { ar: profile(b, "ar"), en: profile(b, "en") } }))}
+      />
     );
   }
 

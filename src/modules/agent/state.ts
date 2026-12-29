@@ -1,5 +1,6 @@
 import type { Classification } from "@/modules/conversations/classification";
 import type { ResultOf, ToolName } from "@/modules/tools/catalog";
+import type { DecisionRecord } from "./decision";
 
 /**
  * What one agent run is, where it stands, and how it may end. Pure: no database, no
@@ -50,7 +51,7 @@ export type Step =
   | { do: "think"; what: ThoughtName; why: string }
   /** `tool` is any name: the tool engine finds out whether there is such a tool. `optional`: a failure doesn't stop the run. */
   | { do: "use_tool"; tool: string; input: unknown; why: string; optional?: boolean }
-  | { do: "finish"; ending: Extract<Ending, "completed" | "awaiting_approval" | "escalated" | "yielded" | "uncertain">; outcome: string; why: string };
+  | { do: "finish"; ending: Extract<Ending, "completed" | "awaiting_approval" | "escalated" | "yielded" | "uncertain">; outcome: string; why: string; /** Kept with the run. */ decision?: DecisionRecord };
 
 /** One line of the trace. Never holds what people wrote, or the reply itself: those are in the inbox. */
 export interface StepRecord {
@@ -65,6 +66,8 @@ export interface StepRecord {
   detail?: string;
   model?: string;
   tokens?: number;
+  /** On the last step: what the model suggested, what the rules left of it, and by which rule. */
+  decision?: DecisionRecord;
 }
 
 /** The run's own memory: what it decided and what its tools gave back. Gone when it ends; agent_executions keeps the outline. */
@@ -104,6 +107,12 @@ export function advance(s: RunState, to: Stage) {
 /** Ends the run. The first ending stands. */
 export function finish(s: RunState, ending: Ending, outcome: string, reason: string) {
   s.end ??= { ending, outcome, reason };
+}
+
+/** Writes the decision down with the run, on its last step. */
+export function keepDecision(s: RunState, step: Extract<Step, { do: "finish" }>) {
+  const last = s.steps.at(-1);
+  if (last && step.decision) last.decision = step.decision;
 }
 
 /** Which limit the run is at, or null. */

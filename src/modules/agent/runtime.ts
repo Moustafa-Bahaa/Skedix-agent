@@ -12,7 +12,7 @@ import { inTrace, log, reason } from "@/shared/log";
 import { assertTogether, buildContext, scopeOf, type AgentTask, type RunContext } from "./context";
 import { permissionsFor } from "./permissions";
 import { PLANNERS } from "./planners";
-import { advance, finish, LIMITS, newState, overLimit, overModelLimit, repeats, type Limits, type RunState, type Step, type StepRecord } from "./state";
+import { advance, finish, keepDecision, LIMITS, newState, overLimit, overModelLimit, repeats, type Limits, type RunState, type Step, type StepRecord } from "./state";
 import { THOUGHTS } from "./thoughts";
 
 /**
@@ -106,7 +106,10 @@ async function loop(task: AgentTask, run: Run) {
     advance(state, "deciding");
     const step = plan(ctx, state.facts);
     // Work that is done ends as done, even if a stop came in at the last moment.
-    if (step.do === "finish") return finish(state, step.ending, step.outcome, step.why);
+    if (step.do === "finish") {
+      keepDecision(state, step);
+      return finish(state, step.ending, step.outcome, step.why);
+    }
     signal.throwIfAborted();
     if (state.cancelled) throw new Stop("cancelled", "stopped by a person");
     const asksModel = step.do === "think" || Boolean(registry.get(step.tool)?.usesModel);

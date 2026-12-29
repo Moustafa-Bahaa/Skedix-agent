@@ -166,7 +166,7 @@ export interface ExecutionRow {
   stage: string;
   outcome: string | null;
   reason: string | null;
-  steps: { n: number; do: "think" | "use_tool"; name: string; why: string; status: string; at: string; ms?: number; detail?: string; model?: string; tokens?: number }[];
+  steps: { n: number; do: "think" | "use_tool"; name: string; why: string; status: string; at: string; ms?: number; detail?: string; model?: string; tokens?: number; /** On the last one (modules/agent/decision.ts). */ decision?: Record<string, unknown> }[];
   model_calls: number;
   input_tokens: number;
   output_tokens: number;

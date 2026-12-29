@@ -5,7 +5,7 @@ type Optional = (typeof OPTIONAL_RULES)[number];
 const ar = {
   title: "مركز المساعد",
   hint: "بيعمل إيه، ومسموحله بإيه، وعمل إيه قبل كده.",
-  sections: { status: "نظرة عامة", instructions: "التعليمات", tools: "القدرات", permissions: "الصلاحيات والاستقلالية", activity: "سجل الشغل", health: "الأداء" },
+  sections: { status: "نظرة عامة", instructions: "التعليمات", tools: "القدرات", permissions: "الصلاحيات والاستقلالية", activity: "سجل الشغل", health: "الأداء", playground: "ساحة التجربة" },
   sectionsLabel: "أقسام مركز المساعد",
 
   observing: "وضع المراقبة مفعّل. يستقبل Skedix الرسائل والكومنتات، لكن معالجة الذكاء الاصطناعي والردود التلقائية متوقفة.",
@@ -179,7 +179,7 @@ const ar = {
 export const agent = text<typeof ar>(ar, {
   title: "Agent center",
   hint: "What it does, what it may do, and what it has done.",
-  sections: { status: "Overview", instructions: "Instructions", tools: "Capabilities", permissions: "Permissions & autonomy", activity: "Activity", health: "Performance" },
+  sections: { status: "Overview", instructions: "Instructions", tools: "Capabilities", permissions: "Permissions & autonomy", activity: "Activity", health: "Performance", playground: "Playground" },
   sectionsLabel: "Agent center sections",
 
   observing: "Observe mode is active. Skedix continues receiving messages and comments, while AI processing and automatic replies are disabled.",

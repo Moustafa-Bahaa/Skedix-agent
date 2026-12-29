@@ -12,8 +12,8 @@ const EnvSchema = z.object({
   // Only the exact word "full" lets the AI and automatic replies work. Missing, empty or anything else: "observe".
   PROCESSING_MODE: z.string().default("").transform((v) => (v === "full" ? ("full" as const) : ("observe" as const))),
 
-  // AI provider: "gemini" (free tier, for testing) or "claude"
-  AI_PROVIDER: z.enum(["gemini", "claude"]).default("gemini"),
+  // AI provider: "gemini" (free tier, for testing), "claude" or "openai"
+  AI_PROVIDER: z.enum(["gemini", "claude", "openai"]).default("gemini"),
 
   // Google Gemini API (key from Google AI Studio)
   GEMINI_API_KEY: z.string().default(""),
@@ -24,6 +24,14 @@ const EnvSchema = z.object({
   ANTHROPIC_API_KEY: z.string().default(""),
   CLAUDE_WRITER_MODEL: z.string().default("claude-sonnet-5-5"),
   CLAUDE_FAST_MODEL: z.string().default("claude-haiku-5-5"),
+
+  // OpenAI API. The models have no default: which ones is decided when it is switched on, after an evaluation.
+  OPENAI_API_KEY: z.string().default(""),
+  OPENAI_WRITER_MODEL: z.string().default(""),
+  OPENAI_FAST_MODEL: z.string().default(""),
+
+  // The agent playground: made-up messages and a stand-in for the model. "on" and nothing else opens it.
+  AGENT_PLAYGROUND: z.string().default("").transform((v) => v.trim().toLowerCase() === "on"),
 
   // Meta app (Skedix on developers.facebook.com)
   META_APP_ID: z.string().default(""),
@@ -85,6 +93,7 @@ const EnvSchema = z.object({
   if (e.AI_PROVIDER === "claude" && !e.ANTHROPIC_API_KEY) {
     ctx.addIssue({ code: "custom", path: ["ANTHROPIC_API_KEY"], message: "required when AI_PROVIDER=claude" });
   }
+  if (e.AI_PROVIDER === "openai") for (const key of ["OPENAI_API_KEY", "OPENAI_WRITER_MODEL", "OPENAI_FAST_MODEL"] as const) if (!e[key]) ctx.addIssue({ code: "custom", path: [key], message: "required when AI_PROVIDER=openai" });
 });
 
 type Env = z.infer<typeof EnvSchema>;
@@ -116,8 +125,12 @@ export function llmConfig() {
     provider: e.AI_PROVIDER,
     gemini: { apiKey: e.GEMINI_API_KEY, writerModel: e.GEMINI_WRITER_MODEL, fastModel: e.GEMINI_FAST_MODEL },
     claude: { apiKey: e.ANTHROPIC_API_KEY, writerModel: e.CLAUDE_WRITER_MODEL, fastModel: e.CLAUDE_FAST_MODEL },
+    openai: { apiKey: e.OPENAI_API_KEY, writerModel: e.OPENAI_WRITER_MODEL, fastModel: e.OPENAI_FAST_MODEL },
   };
 }
+
+/** Whether the playground is there at all, for its page and for its route (modules/simulation). */
+export const playgroundOpen = () => env().AGENT_PLAYGROUND;
 
 export function metaConfig() {
   const e = env();

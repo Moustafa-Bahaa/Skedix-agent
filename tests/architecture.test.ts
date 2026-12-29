@@ -62,8 +62,8 @@ describe("dependency boundaries", () => {
   });
 
   it("only the providers know the model SDKs, and nobody picks a provider by hand", () => {
-    expect(broken((i) => /^@(anthropic-ai|google)\//.test(i.to) && !inside(i.from, "lib/llm"))).toEqual([]);
-    expect(broken((i) => ["lib/llm/claude.ts", "lib/llm/gemini.ts"].includes(i.to) && !inside(i.from, "lib/llm"))).toEqual([]);
+    expect(broken((i) => /^(@(anthropic-ai|google)\/|openai$)/.test(i.to) && !inside(i.from, "lib/llm"))).toEqual([]);
+    expect(broken((i) => ["lib/llm/claude.ts", "lib/llm/gemini.ts", "lib/llm/openai.ts"].includes(i.to) && !inside(i.from, "lib/llm"))).toEqual([]);
   });
 
   it("only lib/db.ts opens the database with the service key", () => {
@@ -274,6 +274,27 @@ describe("dependency boundaries", () => {
     expect(broken((i) => i.to === "modules/recovery/scan.ts")).toEqual(["modules/recovery/run.ts -> modules/recovery/scan.ts"]);
   });
 
+  it("the playground can reach nothing real: no database, platform, provider, queue, approval or notification", () => {
+    const start = ["modules/simulation/input.ts", "modules/simulation/scenarios.ts", "modules/simulation/run.ts", "lib/llm/mock.ts"];
+    const reach = new Set(start);
+    for (const f of reach) for (const i of imports) if (i.from === f && !i.typeOnly && text.has(i.to)) reach.add(i.to);
+    expect(reach.size).toBeGreaterThan(20); // it does share the agent's own code
+    expect([...reach]).toEqual(expect.arrayContaining(["modules/agent/planners.ts", "modules/agent/decision.ts", "modules/policy/engine.ts", "lib/ai/requests.ts", "modules/knowledge/rank.ts"]));
+    expect([...reach].filter((f) => inside(f, "config", "lib/meta", "lib/supabase", "modules/integrations", "modules/jobs", "modules/approvals", "modules/notifications", "modules/tools/catalog", "modules/tools/engine.ts", "modules/agent/runtime.ts", "app") ||
+      ["db", "outbound", "moderation", "telegram", "agent", "agent-log", "tool-log", "llm-log", "event-log", "external", "drafts", "sync", "message-work", "crypto", "job-store", "approval-store", "knowledge-store", "memory-store", "recovery-store", "rate-limit"].some((n) => f === `lib/${n}.ts`) ||
+      (inside(f, "lib/llm") && !["lib/llm/mock.ts", "lib/llm/types.ts"].includes(f)))).toEqual([]);
+    expect([...reach].filter((f) => /\bfetch\(|from "node:(?:http|https|net|child_process)"/.test(text.get(f)!))).toEqual([]);
+  });
+
+  it("the stand-in for the model is only for the playground, and its route asks first whether it is open", () => {
+    expect(broken((i) => i.to === "lib/llm/mock.ts" && !i.typeOnly).sort()).toEqual(["app/api/playground/route.ts -> lib/llm/mock.ts", "modules/simulation/input.ts -> lib/llm/mock.ts"]);
+    expect(broken((i) => i.to === "modules/simulation/run.ts" && !i.typeOnly)).toEqual(["app/api/playground/route.ts -> modules/simulation/run.ts"]);
+    const route = text.get("app/api/playground/route.ts")!;
+    const at = ["requireApi({ admin: true })", "if (!playgroundOpen()) throw", "readBody(", "simulate("].map((x) => route.indexOf(x));
+    expect(at[0]).toBeGreaterThan(0);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+  });
+
   it("the SQL for reading back is no migration, is closed, and starts nothing either", () => {
     const dir = path.join(process.cwd(), "supabase");
     const sql = readFileSync(path.join(dir, "proposals/message_recovery.sql"), "utf8");
@@ -304,8 +325,8 @@ describe("dependency boundaries", () => {
   });
 
   it("the planner and the run state decide without touching anything", () => {
-    const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "modules/knowledge/item.ts", "modules/policy", "modules/tools/scope.ts", "lib/policy.ts", "lib/links.ts"];
-    expect(broken((i) => ["modules/agent/planners.ts", "modules/agent/state.ts"].includes(i.from) && !i.typeOnly && !inside(i.to, ...pure))).toEqual([]);
+    const pure = ["shared", "modules/conversations", "modules/agent/state.ts", "modules/knowledge/item.ts", "modules/knowledge/evidence.ts", "modules/policy", "modules/agent/decision.ts", "modules/tools/target.ts", "lib/policy.ts", "lib/links.ts"];
+    expect(broken((i) => ["modules/agent/planners.ts", "modules/agent/state.ts", "modules/agent/decision.ts"].includes(i.from) && !i.typeOnly && !inside(i.to, ...pure))).toEqual([]);
   });
 
   it("the event model and failure rules stay pure", () => {

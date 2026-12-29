@@ -3,6 +3,9 @@
 /** Outside text as it was written, except that its < and > can't be taken for a section's. People here do ask about "<div>". */
 const outside = (t: string) => t.replace(/&(?=(?:lt|gt|amp);)/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
+/** Longer than either platform lets anyone write. */
+const MAX_TEXT = 4000;
+
 export interface CommentInput {
   platform: "facebook" | "instagram";
   /** A public comment, or a private message to the page. */
@@ -30,7 +33,7 @@ export function describeComment(c: CommentInput) {
       ? `<earlier_messages>\n${history.map((h) => `<${h.fromPage ? "page" : "person"}>${outside(h.text.slice(0, 400))}</${h.fromPage ? "page" : "person"}>`).join("\n")}\n</earlier_messages>`
       : "",
     `<author>${outside((c.authorName ?? "unknown").slice(0, 200))}</author>`,
-    `<text>${outside(c.text)}</text>`,
+    `<text>${outside(c.text.slice(0, MAX_TEXT))}</text>`,
     `</${tag}>`,
   ]
     .filter(Boolean)
@@ -54,6 +57,10 @@ export interface DraftMaterial {
   knowledge: { kind: string; title: string; text: string }[];
   guidelines: { title: string; text: string }[];
   avoid: string[];
+  /** What was asked and no approved fact answers (modules/knowledge/evidence.ts). */
+  unknown?: string[];
+  /** The approved facts contradict each other. */
+  conflicting?: boolean;
   /** Long-term notes. */
   notes: string[];
   /** The same person's earlier conversations. */
@@ -68,6 +75,8 @@ export function describeMaterial(m: DraftMaterial): string[] {
     m.knowledge.length
       ? `<approved_facts>\nFacts the owner approved. State a fact about the business only if it is here or in the FAQs.\n${m.knowledge.map((k) => `<fact kind="${k.kind}" about="${inline(k.title, 200).replace(/"/g, "'")}">${k.text.replace(/[<>]/g, " ")}</fact>`).join("\n")}\n</approved_facts>`
       : "",
+    m.unknown?.length ? `<no_approved_fact>${m.unknown.join(", ")}</no_approved_fact>\nNobody told you these. Don't state them, estimate them or hint at them.` : "",
+    m.conflicting ? `<conflicting_facts/>\nThe approved facts give different prices for the same thing. Give none of them.` : "",
     m.guidelines.length ? `<how_to_answer>\n${m.guidelines.map((g) => `- ${inline(`${g.title} ${g.text}`, 600)}`).join("\n")}\n</how_to_answer>` : "",
     m.avoid.length ? `<never_discuss>${m.avoid.map((t) => inline(t, 200)).join(" | ")}</never_discuss>` : "",
     m.notes.length ? `<background>\nNotes for you. Let them guide the reply; don't quote them or present them as facts.\n${m.notes.map((n) => `- ${inline(n, 300)}`).join("\n")}\n</background>` : "",

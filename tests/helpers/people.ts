@@ -26,8 +26,8 @@ export async function person(ws: WorkspaceRow, role: "owner" | "admin" | "member
 export const workspace = async (slug: string) => (await world.insert("workspaces", { slug, name: slug, brand: {}, auto_reply_enabled: false })) as unknown as WorkspaceRow;
 
 /** Signs in and works in a workspace. The session is read when a request starts, so calls of different people may overlap after that. */
-function as<T>(p: Person, run: () => Promise<T>): Promise<T> {
-  Object.assign(session, { user: p.id, workspace: p.ws.id });
+export function as<T>(p: Person | null, run: () => Promise<T>): Promise<T> {
+  Object.assign(session, { user: p?.id ?? "", workspace: p?.ws.id ?? "" });
   return run();
 }
 const post = (body: object, method = "POST") => new NextRequest("http://x.test/api", { method, body: JSON.stringify(body) });

@@ -1,6 +1,7 @@
 import type { Classification } from "@/modules/conversations/classification";
 import { personalizeReply } from "@/modules/conversations/rules";
-import { evaluate, type ActionRequest } from "@/modules/policy/engine";
+import { evaluate, rulesThatApply, type ActionRequest, type PolicyDecision } from "@/modules/policy/engine";
+import { detectRisks } from "@/modules/policy/risks";
 import { PolicySettings, type ActionType, type Autonomy } from "@/modules/policy/settings";
 import type { Platform } from "@/shared/types";
 import { approvedAnswer, type BrandProfile } from "./brand";
@@ -82,6 +83,16 @@ export function unverifiedFact(reply: string, verified: string): string | null {
   return null;
 }
 
+/** A date, the state of an order, or money back: said to a customer, each is a promise somebody has to keep. */
+const PROMISES =
+  /(?:هيوصل|هتوصل|هنوصل|هيجيلك|هتستلم|هنسلم)\S*(?:\s+\S+){0,3}\s+(?:بكره|النهارده|الليله|خلال|بعد بكره)|(?:طلبك|الاوردر|شحنتك)\s+(?:\S+\s+)?(?:اتشحن|خرج|في الطريق|وصل|اتسلم)|هنرجع\S*\s+(?:\S+\s+)?(?:فلوس|المبلغ)|هنعوضك|سنعيد (?:لك )?(?:المبلغ|اموالك)|سيصل\S*(?:\s+\S+){0,3}\s+(?:غدا|اليوم|خلال)|\b(?:arrives?|delivered|get it|receive it|ship(?:s|ped)?)\b(?:\s+\S+){0,3}\s+(?:today|tomorrow|tonight|within)\b|\byour order (?:has (?:been )?|is |was )(?:already )?(?:shipped|dispatched|delivered|out for delivery|on (?:its|the) way)|\bwe(?:'ll| will) (?:refund|compensate|reimburse)\b/;
+
+/** A promise in a reply that is not, word for word, in what the owner approved. */
+export function unsupportedPromise(reply: string, verified: string): string | null {
+  const m = fold(reply).match(PROMISES);
+  return m && !fold(verified).includes(m[0]) ? m[0] : null;
+}
+
 /** The facts the policy engine needs, from what we know about a message. */
 export function actionRequest(cls: Classification | null, brand: BrandProfile, ctx: PolicyContext): ActionRequest {
   return {
@@ -99,8 +110,13 @@ export function actionRequest(cls: Classification | null, brand: BrandProfile, c
     replyConfidence: ctx.replyConfidence,
     actionsLastHour: ctx.autoRepliesLastHour,
     limits: brand.autoReply,
+    risks: detectRisks(ctx.text ?? ""),
   };
 }
+
+/** Every rule the message meets, not only the one that decides: for showing a person why. */
+export const review = (cls: Classification, brand: BrandProfile, ctx: PolicyContext): PolicyDecision[] =>
+  rulesThatApply(actionRequest(cls, brand, ctx), ctx.settings === undefined ? PolicySettings.parse({}) : ctx.settings);
 
 /**
  * What to do with a message: triage of spam first, then the policy engine
@@ -132,5 +148,7 @@ export function violatesBrand(text: string, brand: BrandProfile, verified = ""):
   if (/\+?\d[\d\s-]{7,}\d/.test(plainText(text))) return "contains a phone number";
   const fact = unverifiedFact(text, verified);
   if (fact) return `says "${fact}", which is not in an approved answer`;
+  const promise = unsupportedPromise(text, verified);
+  if (promise) return `promises "${promise}", which is not in an approved answer`;
   return null;
 }

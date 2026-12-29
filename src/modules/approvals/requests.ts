@@ -6,6 +6,7 @@ import { assertReadFrom, patchWork, saveApproval, StaleWorkError, versioned, typ
 import { asksForBusinessFact } from "@/lib/policy";
 import type { Classification } from "@/modules/conversations/classification";
 import { assessRisk, type Risk } from "@/modules/policy/engine";
+import { detectRisks } from "@/modules/policy/risks";
 import { policyOf } from "@/modules/policy/settings";
 import { replyToolFor } from "@/modules/tools/scope";
 import type { Permission } from "@/modules/tools/tool";
@@ -82,7 +83,7 @@ export async function requestAction(at: Place, p: Proposal): Promise<ApprovalRow
 export function replyRisk({ ws, conv, msg }: Place, text: string, o: { classification?: Classification | null; confidence?: number; doubt?: string | null; restrictedTopic?: string | null } = {}): Risk {
   return assessRisk({
     action: "reply", kind: conv.kind, classification: o.classification ?? (conv.classification as Classification | null), asksBusinessFact: asksForBusinessFact(`${msg?.text ?? ""}\n${text}`),
-    restrictedTopic: o.restrictedTopic ?? null, replyConfidence: o.confidence, minConfidence: brandOf(ws).autoReply.minConfidence, doubt: o.doubt ?? null,
+    restrictedTopic: o.restrictedTopic ?? null, replyConfidence: o.confidence, minConfidence: brandOf(ws).autoReply.minConfidence, doubt: o.doubt ?? null, risks: detectRisks(msg?.text ?? ""),
   });
 }
 

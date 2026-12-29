@@ -33,6 +33,7 @@ import {
 } from "./db";
 import { dropPendingDraft, insertDraft } from "./drafts";
 import { failMessageEvent, settleMessageEvent } from "./event-log";
+import { captureWork, settleEcho, versioned, type Captured, type WorkState } from "./message-work";
 import { publicName, restrictedLink } from "./links";
 import { observing, requireAi, requirePerson } from "./processing-mode";
 import { autoKey, blockedByEarlierSend, markAnsweredOnPlatform, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
@@ -160,12 +161,13 @@ export async function processBacklog(
     else ai++;
     // A failure is already recorded on the conversation; it must not hold up the rest of the queue.
     try {
-      const r = await processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg);
+      const r = await processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg, { reviewed: true });
       if (r.status !== "in_progress") await settleMessageEvent(msg.id, r.status);
     } catch (err) {
       await failMessageEvent(msg.id, err);
       await retryLater(ws, conv.id, msg.id, err);
-      log.error(`[backlog] conversation ${conv.id} failed:`, err);
+      const f = classifyFailure(err);
+      log.error("[backlog] conversation failed", undefined, { conversation: conv.id, error_kind: f.kind, retryable: f.retryable });
     }
   }
   return { quick, ai, closed, ...(parked ? { parked } : {}) };
@@ -184,6 +186,10 @@ async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: Conver
   if (ev.direction === "out") {
     // A reply we weren't sure about may be this very one.
     if (await settleFromPlatform(ws, channel, conv.id, [{ id: ev.externalId, text: ev.content }])) return { status: "echo" as const };
+    if (versioned(conv)) {
+      await settleEcho(channel, conv.id, msg.id);
+      return { status: "echo" as const };
+    }
     // The owner answered from Facebook or Instagram directly: nothing left to do here.
     await dropPendingDraft(conv.id);
     await updateConversation(conv.id, { last_message_at: ev.occurredAt, last_message_text: ev.content, status: "replied" });
@@ -205,30 +211,44 @@ async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: Conver
  * If the owner answers or closes the conversation meanwhile, the run gives way.
  * `draftOnly`: the owner asked for a draft, so nothing is sent and no fixed rule applies.
  * In observe mode the agent is never started: see leaveToOwner.
+ * `reviewed`: whatever comes of it waits for a person, so a chat that was answered already is fine.
  */
 export async function processConversation(
   ws: WorkspaceRow,
   channel: ChannelRow,
   conv: ConversationRow,
   msg: MessageRow,
-  o: { draftOnly?: boolean } = {},
+  o: { draftOnly?: boolean; reviewed?: boolean } = {},
 ): Promise<{ status: string }> {
   // `channel` may be from before the page was disconnected or went to another workspace.
-  if ((await findOwnChannel(ws.id, conv.channel_id))?.status !== "active") return { status: "not_connected" };
+  const live = await findOwnChannel(ws.id, conv.channel_id);
+  if (live?.status !== "active") return { status: "not_connected" };
   if (o.draftOnly) requireAi();
   if (!(await claimMessage(msg, SEND_LEASE_MS))) return { status: "in_progress" };
   try {
     if (await blockedByEarlierSend(ws, channel, conv, msg)) return { status: "earlier_send" };
+    if (observing()) {
+      // Before anything that belongs to the agent. Also for a private chat with versions: it goes to a person whatever its order.
+      const at = await getConversation(conv.id);
+      return settledByOwner(at) ? { status: "answered" } : await leaveToOwner(ws, channel, { ...conv, ...at, decision_reason: conv.decision_reason }, msg);
+    }
+    let read: Captured | null = null;
+    if (versioned(conv)) {
+      const c = await captureWork(live, conv, msg, { follow: o.reviewed });
+      if ("state" in c) return await movedOn(conv.id, c.state);
+      read = c;
+    }
     const start = await getConversation(conv.id);
     if (!o.draftOnly && settledByOwner(start)) return { status: "answered" };
     const now = { ...conv, ...start, decision_reason: conv.decision_reason };
-    if (observing()) return await leaveToOwner(ws, channel, now, msg);
     const ownerActed = ownerWatch(start);
     if (!o.draftOnly) {
       const handled = await beforeAgent(ws, channel, now, msg);
       if (handled) return handled;
     }
-    return await runAgent({ type: "answer_message", ws, channel, conv: now, msg, draftOnly: o.draftOnly ?? false, ownerActed });
+    return await runAgent({
+      type: "answer_message", ws, channel: read ? live : channel, conv: now, msg: read?.msg ?? msg, draftOnly: o.draftOnly ?? false, ownerActed, ...(read ? { work: read.work, history: read.history } : {}),
+    });
   } finally {
     await releaseMessage(msg.id).catch((err) => log.error("[agent] lease not released:", err));
   }
@@ -246,8 +266,19 @@ async function leaveToOwner(ws: WorkspaceRow, channel: ChannelRow, conv: Convers
     if (closed) return closed;
   }
   // Only from the state it was read in: whoever answered or closed it meanwhile goes first.
+  if (conv.status === "needs_owner") return { status: "observed" }; // with a person already, who can see why
   if (await claimStatus(conv.id, conv.status, { status: "needs_owner", error: null, decision_reason: REASON.observed })) return { status: "observed" };
   return { status: settledByOwner(await getConversation(conv.id)) ? "answered" : "observed" };
+}
+
+/**
+ * A private message that can't be answered as it is. Mostly someone else has it: a newer message has
+ * a run of its own, and whatever erased it or closed the chat wrote its state. Where only the order is
+ * in doubt (it came late, after an answer), it waits in the queue, which leaves a draft for the owner.
+ */
+async function movedOn(conversationId: string, state: WorkState) {
+  if (state === "answered" || state === "ambiguous") await claimStatus(conversationId, "new", { decision_reason: REASON.backlog });
+  return { status: "superseded" };
 }
 
 /** The fixed layer in front of the agent, for comments only. Null: the agent should handle it. */
@@ -318,7 +349,7 @@ async function sendQuickReply(
       await updateConversation(conv.id, { status: "ignored", decision_reason: REASON.deletedOnPlatform });
       return { status: "ignored" as const };
     }
-    await insertDraft({ conversation_id: conv.id, message_id: msg.id, text, model: "quick-reply", confidence: 1 });
+    await insertDraft(conv, msg.id, { text, model: "quick-reply", confidence: 1 });
     await updateConversation(conv.id, { status: "error", error: reason(err), decision_reason: "quick reply failed" });
     return { status: "error" as const };
   }
@@ -385,7 +416,12 @@ export async function retryFailed(ws: WorkspaceRow) {
   const since = new Date(Date.now() - 2 * DAY_MS).toISOString();
   const results: Array<{ id: string; status: string }> = [];
   for (const { id } of await listErroredConversationsSince(ws.id, since)) {
-    results.push({ id, status: await retryConversation(ws, id).catch((err) => `error: ${reason(err)}`) });
+    const status = await retryConversation(ws, id).catch((err) => {
+      const f = classifyFailure(err);
+      log.error("[agent] daily retry failed", undefined, { workspace: ws.id, conversation: id, error_kind: f.kind, retryable: f.retryable });
+      return `error: ${f.kind}`;
+    });
+    results.push({ id, status });
   }
   return results;
 }

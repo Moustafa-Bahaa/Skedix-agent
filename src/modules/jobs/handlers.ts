@@ -7,6 +7,7 @@ import { resumeApproval } from "@/modules/approvals/decisions";
 import { resumeEvent } from "@/modules/events/engine";
 import { platformOf } from "@/modules/integrations";
 import { deliverNotice } from "@/modules/notifications/owner";
+import { recoverMessages } from "@/modules/recovery/run";
 import { PlatformError } from "@/shared/errors";
 import type { WorkspaceRow } from "@/shared/types";
 import { JobError, type JobTypeName, type PayloadOf } from "./job";
@@ -38,6 +39,11 @@ export const HANDLERS: { [T in JobTypeName]: Handler<T> } = {
     if (ch?.status !== "active") return "the channel is not connected";
     if ((await restingChannels(ws.id)).has(ch.id)) return "the platform asked for a rest"; // the next half hour looks again
     return { channel: ch.username ?? ch.name, closed: await closeAnsweredElsewhere(ws, ch) };
+  },
+
+  async recover_messages(ws, { channelId }) {
+    const ch = await findOwnChannel(ws.id, channelId);
+    return ch ? recoverMessages(ch) : "the channel is gone";
   },
 
   async refresh_channel(ws, { channelId }) {

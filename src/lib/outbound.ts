@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { canReplyPrivately, REASON } from "@/modules/conversations/rules";
 import { platformOf } from "@/modules/integrations";
 import { tellOwner } from "@/modules/notifications/owner";
+import { isDeletedMessageFailure } from "@/modules/events/failures";
 import { AppError, certainlyNotSent, ConflictError, PageNotLiveError, PlatformError } from "@/shared/errors";
 import { log, reason } from "@/shared/log";
 import type { ActionKind, ActionRow, ChannelRow, ConversationRow, MessageRow, PageReply, WorkspaceRow } from "@/shared/types";
@@ -17,12 +18,14 @@ import {
   messageTime,
   moveAction,
   openAction,
+  recentMessages,
   settleConversation,
   updateConversation,
   updateDraft,
   usedExternalIds,
 } from "./db";
 import { dropPendingDraft } from "./drafts";
+import { abandonReply, assertReadFrom, permitReply, recordReply, reserveReply, resolveReply, versioned, workState, type MessageWork } from "./message-work";
 import { requirePerson } from "./processing-mode";
 
 /**
@@ -72,12 +75,12 @@ export async function insist<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
+const windowClosed = () => new AppError(422, "مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.", "reply_window_closed");
+
 /** Sends a reply where it belongs: under the comment, or in the private chat. */
 async function deliver(channel: ChannelRow, conv: ConversationRow, targetId: string, text: string) {
   if (conv.kind === "message") {
-    if (!canReplyPrivately(conv.last_inbound_at)) {
-      throw new AppError(422, "مر أكتر من 24 ساعة على آخر رسالة من الشخص، فميتا مش هتسمح بالرد من هنا. رد عليه من التطبيق نفسه.", "reply_window_closed");
-    }
+    if (!canReplyPrivately(conv.last_inbound_at)) throw windowClosed();
     return platformOf(channel).sendPrivateMessage(channel, targetId, text);
   }
   return platformOf(channel).replyToComment(channel, targetId, text);
@@ -112,6 +115,9 @@ export interface SendRequest {
   conv: ConversationRow;
   /** The inbound message being answered. */
   target: MessageRow | null;
+  /** Private chats: what the reply was written on, and, if it was sent on one, the approval (lib/message-work.ts). */
+  work?: MessageWork;
+  approvalId?: string | null;
   kind: ActionKind;
   key: string;
   text: string;
@@ -131,6 +137,10 @@ export interface SendRequest {
  */
 export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
   requirePerson(r.kind === "owner_reply" && Boolean(r.actor && r.approvedBy));
+  if (versioned(r.conv)) {
+    if (!r.work) throw new Error("a private reply needs the work it was written on");
+    return sendVersioned(r, r.work);
+  }
   const { ws, channel, conv, target } = r;
   // Instagram only accepts replies to the top comment; Facebook can answer the exact comment.
   const targetId =
@@ -198,6 +208,69 @@ export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
   return { status: "sent", id };
 }
 
+const SENT_REASON: Partial<Record<ActionKind, string>> = { quick_reply: REASON.quickReply, auto_reply: REASON.autoReply };
+
+/**
+ * The same promise for a private message, with the database as the judge: the reply is reserved for
+ * exactly what it was written on, and leaves only on a permit asked for right before. What was deleted,
+ * answered or changed until that moment stops it. After it, nobody can call the request back; its outcome
+ * is written down all the same, without the words of a chat that was erased meanwhile.
+ */
+async function sendVersioned(r: SendRequest, work: MessageWork): Promise<SendOutcome> {
+  const { ws, channel, conv } = r;
+  assertReadFrom(work, { ws, channel, conv, msg: r.target }); // the token it is sent with is this row's
+  // The database refuses it anyway, without a reason. A person is told why.
+  if (r.kind === "owner_reply" && !canReplyPrivately(r.target?.created_at ?? null)) throw windowClosed();
+  let claimed: ActionRow | null = null;
+  for (let i = 0; ; i++) {
+    claimed = await reserveReply(work, { ...r }).catch((err) => {
+      if (err instanceof PageNotLiveError && r.kind !== "owner_reply") return null;
+      throw err;
+    });
+    if (claimed) break;
+    const state = await workState(work);
+    if (state === "connection" && r.kind === "owner_reply") throw new PageNotLiveError("channel_not_connected");
+    if (state !== "ready") return { status: "superseded" };
+    const same = await findAction(r.key);
+    if (same?.status === "sent") return { status: "already_sent" };
+    if (same && same.status !== "failed") return { status: "busy" };
+    const open = await openAction(conv.id);
+    if (!open) return { status: "superseded" }; // answered already, too late to answer, or not what was approved
+    if (r.kind === "owner_reply" || open.status === "unknown" || i >= 8) return { status: "busy" };
+    await sleep(400);
+  }
+  const action = claimed;
+  // Whatever goes wrong before the permit, nothing was sent. If giving it back fails too, recoverSends does it.
+  const giveBack = () => insist(() => abandonReply(action)).catch((e) => log.error("[send] reservation not given back:", e));
+  let permitted: boolean;
+  try {
+    permitted = !(r.stillWanted && !(await r.stillWanted())) && (await permitReply(action));
+  } catch (err) {
+    await giveBack();
+    throw err;
+  }
+  if (!permitted) {
+    await giveBack();
+    return { status: "superseded" };
+  }
+
+  let id: string;
+  try {
+    ({ id } = await platformOf(channel).sendPrivateMessage(channel, action.target_id, r.text));
+  } catch (err) {
+    const definite = certainlyNotSent(err);
+    // If even this can't be saved it stays "sending" with its permit: blocked, and unknown to recoverSends.
+    await insist(() => recordReply(action, { status: definite ? "failed" : "unknown", error: reason(err), ...(definite ? {} : { reason: REASON.sendUnknown }) })).catch((e) => log.error("[send] could not record the outcome:", e));
+    await audit(ws, definite ? "send_failed" : "send_unknown", action, r.actor ?? null, reason(err));
+    if (definite) throw err;
+    if (r.kind !== "owner_reply") await tellUnknown(ws, conv.id);
+    return { status: "unknown" };
+  }
+  // Meta has the reply. Nothing from here on may look like a failure to the caller.
+  await insist(() => recordReply(action, { status: "sent", externalId: id, reason: SENT_REASON[r.kind] })).catch((err) => log.error("[send] a reply was posted but not saved; it will show as unknown:", err));
+  return { status: "sent", id };
+}
+
 /** Puts the conversation in front of the owner until the outcome is settled. */
 export async function markUnresolved(conversationId: string) {
   await updateConversation(conversationId, { status: "needs_owner", error: null, decision_reason: REASON.sendUnknown });
@@ -216,7 +289,8 @@ async function audit(ws: WorkspaceRow, kind: string, a: ActionRow, actor: string
  */
 async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, a: ActionRow) {
   const at = a.finished_at ?? new Date().toISOString();
-  await insertMessage({
+  if (a.context_rev != null) return; // that happens in the database, together with the outcome
+  const stored = insertMessage({
     conversation_id: conv.id,
     workspace_id: ws.id,
     direction: "out",
@@ -226,6 +300,9 @@ async function finalize(ws: WorkspaceRow, channel: ChannelRow, conv: Conversatio
     author_name: null,
     created_at: at,
   });
+  // Unsent on the platform before this got here: there is nothing to bring in line, or to bring back.
+  const gone = await stored.then(() => false, (err) => { if (isDeletedMessageFailure(err)) return true; throw err; });
+  if (gone) return void (await moveAction(a.id, "sent", { finalized_at: new Date().toISOString() }));
   if (a.draft_id) await updateDraft(a.draft_id, { status: "sent", final_text: a.text, error: null, sent_external_id: a.external_id, decided_at: at });
   if (a.draft_id) await markDraftExecuted(a.draft_id, at).catch((err) => log.error("[approval] not marked as carried out:", err));
   // Leaves the conversation alone if the person wrote again after this reply started. The
@@ -248,6 +325,11 @@ const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.repla
 
 /** Marks an unknown reply as sent once it is seen on the platform. */
 async function confirmSent(ws: WorkspaceRow, channel: ChannelRow, a: ActionRow, externalId: string | null, resolvedBy: string | null = null) {
+  if (a.context_rev != null) {
+    if (!(await resolveReply(a, "sent", externalId, resolvedBy))) return false;
+    await audit(ws, "send_confirmed", a, resolvedBy, "confirmed by a person");
+    return true;
+  }
   const moved = await moveAction(a.id, "unknown", { status: "sent", external_id: externalId, error: null, resolved_by: resolvedBy });
   if (!moved) return false;
   await audit(ws, "send_confirmed", moved, resolvedBy, externalId ? "found on the platform" : "confirmed by a person");
@@ -259,25 +341,45 @@ async function confirmSent(ws: WorkspaceRow, channel: ChannelRow, a: ActionRow, 
  * Looks for a reply with an unknown outcome on the platform. Finding it settles the
  * matter. Not finding it proves nothing (Meta may lag or cut the list), so the reply
  * stays blocked and the owner decides.
+ *
+ * Not for versioned private messages: the same words at about the same time can be somebody's own message from the
+ * phone. There the platform's list only helps the person who decides (lookalike).
  */
 export async function reconcile(ws: WorkspaceRow, channel: ChannelRow, a: ActionRow): Promise<boolean> {
+  if (!a.text.trim() || a.context_rev != null) return false;
   const conv = await getConversation(a.conversation_id);
   const seen =
     conv.kind === "message"
       ? await platformOf(channel).ownMessages(channel, conv.thread_key)
       : [...(await platformOf(channel).ownReplies(channel, [...new Set([conv.thread_key, a.target_id])])).replies.values()].flat();
+  const hit = (await unclaimed(a, seen))[0];
+  return hit ? confirmSent(ws, channel, a, hit) : false;
+}
+
+/** Ids of messages with the words of this reply, from about when it was sent, that belong to no other reply. */
+async function unclaimed(a: ActionRow, seen: { id: string; text: string; createdAt: string }[]): Promise<string[]> {
   const from = Date.parse(a.started_at) - 2 * 60_000; // Meta's clock and ours may differ a little
   const matches = seen.filter((m) => same(m.text, a.text) && Date.parse(m.createdAt) >= from);
-  if (!matches.length) return false;
+  if (!matches.length) return [];
   const used = await usedExternalIds(matches.map((m) => m.id));
-  const hit = matches.find((m) => !used.has(m.id));
-  return hit ? confirmSent(ws, channel, a, hit.id) : false;
+  return matches.filter((m) => !used.has(m.id)).map((m) => m.id);
+}
+
+/** What looks like this reply among the messages of the chat (an echo brought them, or recovery), or else on the platform. Settles nothing. */
+async function lookalike(channel: ChannelRow, a: ActionRow, o: { ask: boolean }): Promise<string[]> {
+  if (!a.text.trim()) return []; // its words were erased: nobody can tell which reply it was
+  const stored = (await recentMessages(a.conversation_id, 50)).flatMap((m) =>
+    m.direction === "out" && m.external_id && !m.external_id.startsWith("manual:") ? [{ id: m.external_id, text: m.text, createdAt: m.created_at }] : [],
+  );
+  const known = await unclaimed(a, stored);
+  if (known.length || !o.ask) return known;
+  return unclaimed(a, await platformOf(channel).ownMessages(channel, (await getConversation(a.conversation_id)).thread_key));
 }
 
 /** The account's own reply reached us another way (an echo, or the sync): it may be the one we were unsure of. */
 export async function settleFromPlatform(ws: WorkspaceRow, channel: ChannelRow, conversationId: string, replies: { id: string; text: string }[]) {
   const a = await openAction(conversationId);
-  if (a?.status !== "unknown") return false;
+  if (a?.status !== "unknown" || !a.text.trim() || a.context_rev != null) return false;
   const hit = replies.find((r) => same(r.text, a.text));
   return hit ? confirmSent(ws, channel, a, hit.id) : false;
 }
@@ -322,6 +424,14 @@ export async function recoverSends(ws: WorkspaceRow, channel: ChannelRow, deadli
   const stale = new Date(Date.now() - SEND_LEASE_MS).toISOString();
   for (const a of await listActions(channel.id, "sending", { startedBefore: stale })) {
     try {
+      if (a.context_rev != null) {
+        // Without a permit it never left. With one, nobody heard back.
+        if (!a.dispatch_started_at) { await abandonReply(a); continue; }
+        if (!(await recordReply(a, { status: "unknown", error: "interrupted while sending", reason: REASON.sendUnknown }))) continue;
+        await audit(ws, "send_unknown", a, null, "interrupted while sending");
+        await tellUnknown(ws, a.conversation_id);
+        continue;
+      }
       const moved = await moveAction(a.id, "sending", { status: "unknown", error: "interrupted while sending", finished_at: new Date().toISOString() });
       if (!moved) continue;
       await markUnresolved(a.conversation_id);
@@ -351,10 +461,21 @@ export async function recoverSends(ws: WorkspaceRow, channel: ChannelRow, deadli
 export type Resolution = "check" | "was_sent" | "not_sent";
 
 /** The owner settles an unknown outcome: look again, or say what they see on the platform. */
-export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, how: Resolution, actor: string | null) {
+export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, how: Resolution, actor: string | null): Promise<{ settled: boolean; seen?: boolean }> {
   const a = await openAction(conv.id);
   if (!a) return { settled: true };
   if (a.status !== "unknown") throw new SendConflictError("فيه رد بيتبعت دلوقتي، استنى دقايق وجرّب تاني", "send_in_progress");
+  if (a.context_rev != null) {
+    if (how === "check") return { settled: false, seen: (await lookalike(channel, a, { ask: true })).length > 0 };
+    if (how === "was_sent") {
+      // The person says that it arrived. If exactly one message can be it, that is the one: it isn't shown twice.
+      const like = await lookalike(channel, a, { ask: false });
+      return { settled: await confirmSent(ws, channel, a, like.length === 1 ? like[0] : null, actor) };
+    }
+    const settled = await resolveReply(a, "failed", null, actor, REASON.notPosted);
+    if (settled) await audit(ws, "send_not_posted", a, actor, null);
+    return { settled };
+  }
   if (how === "check") return { settled: await reconcile(ws, channel, a) };
   if (how === "was_sent") return { settled: await confirmSent(ws, channel, a, null, actor) };
   const moved = await moveAction(a.id, "unknown", { status: "failed", resolved_by: actor, error: "a person confirmed it was not posted" });
@@ -369,7 +490,7 @@ export async function resolveUnknown(ws: WorkspaceRow, channel: ChannelRow, conv
 /** For a conversation about to be processed: true when an earlier reply to it must be settled first. */
 export async function blockedByEarlierSend(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow): Promise<boolean> {
   const mine = await findAction(autoKey(msg.id));
-  if (mine?.status === "sent" && !mine.finalized_at) {
+  if (mine?.status === "sent" && !mine.finalized_at && mine.context_rev == null) {
     await finalize(ws, channel, conv, mine);
     return true;
   }

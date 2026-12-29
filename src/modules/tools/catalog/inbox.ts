@@ -1,12 +1,14 @@
 import { z } from "zod";
 import { pendingDraft, updateConversation } from "@/lib/db";
+import { patchWork, refused } from "@/lib/message-work";
 import { approvedText, violatesBrand } from "@/lib/policy";
 import { proposeReply, replyRisk } from "@/modules/approvals/requests";
 import { isReservedReason } from "@/modules/conversations/rules";
 import { restrictedTopic } from "@/modules/knowledge/item";
 import { tellOwner } from "@/modules/notifications/owner";
 import { NotFoundError } from "@/shared/errors";
-import type { DraftRow } from "@/shared/types";
+import type { ConversationStatus, DraftRow } from "@/shared/types";
+import type { ToolScope } from "../scope";
 import { defineTool } from "../tool";
 import { SourceSchema } from "./reading";
 
@@ -16,6 +18,12 @@ import { SourceSchema } from "./reading";
 const Reason = z.string().min(1).max(500).refine((r) => !isReservedReason(r), "this reason is reserved");
 
 const Written = z.strictObject({ text: z.string().max(20_000), model: z.string(), confidence: z.number(), sources: z.array(SourceSchema).max(100).optional(), reason: Reason });
+
+/** Moves the conversation on; in a private chat, only the one this was decided about. */
+async function move({ conv, work }: ToolScope, status: ConversationStatus, reason: string) {
+  if (!work) return updateConversation(conv.id, { status, decision_reason: reason });
+  if (!(await patchWork(work, { status, decision_reason: reason }))) throw await refused(work);
+}
 
 export const requestApproval = defineTool({
   name: "request_approval",
@@ -54,8 +62,8 @@ export const markHandled = defineTool({
   permissions: ["conversation:write"],
   risk: "medium",
   approval: "never",
-  async run({ conv }, { as, reason }) {
-    await updateConversation(conv.id, { status: as, decision_reason: reason });
+  async run(scope, { as, reason }) {
+    await move(scope, as, reason);
     return { output: { status: as }, detail: as };
   },
 });
@@ -68,8 +76,8 @@ export const escalate = defineTool({
   permissions: ["conversation:write"],
   risk: "medium",
   approval: "never",
-  async run({ conv }, { reason }) {
-    await updateConversation(conv.id, { status: "needs_owner", decision_reason: reason });
+  async run(scope, { reason }) {
+    await move(scope, "needs_owner", reason);
     return { output: { status: "needs_owner" as const }, detail: "with the owner" };
   },
 });

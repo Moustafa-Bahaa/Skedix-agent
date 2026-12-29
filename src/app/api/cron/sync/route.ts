@@ -27,7 +27,17 @@ export const GET = traced("cron:sync", async (req: NextRequest) => {
   }
   // ?only=backlog: a second scheduler entry that only works through queued comments.
   const only = req.nextUrl.searchParams.get("only");
-  const out = only === "backlog" ? await drainBacklogAll() : await tick(Date.now() + 50_000);
-  log.info(`[cron] ${only === "backlog" ? only : "sync"}`, { result: JSON.stringify(out) });
+  if (only === "backlog") {
+    const out = await drainBacklogAll();
+    log.info("[cron] backlog", { workspace_count: Object.keys(out).length, channel_count: Object.values(out).flat().length });
+    return NextResponse.json(out);
+  }
+  const out = await tick(Date.now() + 50_000);
+  if (out.direct) {
+    const channels = Object.values(out.direct).flat();
+    log.info("[cron] sync", { mode: "direct", workspace_count: Object.keys(out.direct).length, channel_count: channels.length, failed_channels: channels.filter((c) => Boolean(c.error)).length });
+  } else {
+    log.info("[cron] sync", { mode: "jobs", added: out.added, ran: out.ran, succeeded: out.succeeded, retried: out.retried, failed: out.failed });
+  }
   return NextResponse.json(out);
 });

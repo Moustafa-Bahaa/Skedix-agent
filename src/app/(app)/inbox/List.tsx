@@ -164,7 +164,7 @@ export default function List({ first, open, filters, me, team, asks, now, empty 
                     {r.unread && !on && <span className={s.new} role="img" aria-label={t.unread} title={t.unread} />}
                     <time dateTime={r.at}>{f.ago(r.at, now)}</time>
                   </span>
-                  <span className={s.snippet}><bdi>{r.text || t.attachment}</bdi></span>
+                  <span className={s.snippet}><bdi>{r.text || (r.deleted ? t.messageGone : t.attachment)}</bdi></span>
                   <span className={s.tags}>
                     {r.open && r.state === "needs_reply" && r.category ? <Tag tone={categoryTone(r.category)}>{c.category[r.category] ?? r.category}</Tag> : <Tag tone={stateTone(r.state)}>{t.state[r.state]}</Tag>}
                     {r.important && <Tag tone="warning" icon="triangle-alert">{t.important}</Tag>}

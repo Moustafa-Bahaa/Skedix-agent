@@ -14,7 +14,15 @@
 | التسجيل | **مقفول في Supabase من 28 ديسمبر** (الخطوة 1) |
 | متغيرات Vercel | كل المفاتيح Production بس من 28 ديسمبر |
 
-## وضع المراقبة (29 ديسمبر، `fix/p0-observe-mode`، لسه مش على الإنتاج)
+## فرع التكامل (29 ديسمبر، `integration/phase-0-observe-recovery`، محلي)
+
+- `main` بعد PR #29، ومعاه سلسلة PR #20 لـ#28، ومعاها `feat/message-recovery-intake`. الرسايل بنسخ (`MESSAGE_LIFECYCLE`) والاسترجاع (`MESSAGE_RECOVERY`) مقفولين، والـ SQL بتاعهم اقتراحات في `supabase/proposals`، مش migrations.
+- في `observe`، `processConversation` بيسلّم لصاحب المساحة **قبل** أي خطوة من شغل المساعد، وقبل قراية النسخ. ورسالة عند شخص خلاص بتفضل بسببها.
+- `requirePerson` أول سطر في `sendOnce`، قبل التحويل لـ `sendVersioned`. ومفيش طريق تاني لـ `sendVersioned`. الاتنين في `tests/architecture`.
+- الاسترجاع مبيشغّلش AI ولا إرسال في الوضعين. `tests/observe-lifecycle` بيراقب المزوّد نفسه.
+- الرجوع عن أي خطوة مبيرجعش لنسخة أقدم من PR #29: القفل من المتغيرات أو من القاعدة.
+
+## وضع المراقبة (29 ديسمبر، PR #29، على الإنتاج)
 
 - `PROCESSING_MODE`: كلمة `full` بالظبط بتشغّل الـ AI والردود التلقائية. أي حاجة تانية، أو من غيره خالص، يبقى `observe`: استقبال وتخزين ورد يدوي بس.
 - الأبواب التلاتة بتتأكد بنفسها: `lib/llm/index.ts` و`lib/outbound.ts` و`lib/moderation.ts`. أي باب جديد لمزود AI أو للعملاء لازم يعمل زيهم.

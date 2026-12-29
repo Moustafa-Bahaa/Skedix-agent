@@ -97,7 +97,7 @@ describe("validation", () => {
 
   it("a payload that only looks like Meta's changes nothing", () => {
     for (const p of [null, 5, "x", [], { object: "page", entry: 5 }, { object: "page", entry: [null, { id: "A", changes: 5, messaging: [null, {}] }] }, { object: "constructor", entry: [] }, { object: "instagram", entry: [{ id: "A", changes: [null, { field: "comments" }] }] }])
-      expect(readWebhook(p)).toEqual({ events: [], invalid: [] });
+      expect(readWebhook(p)).toEqual({ events: [], invalid: [], deletions: [] });
   });
 
   it("one unreadable item is logged with its reason, and the others go through", async () => {

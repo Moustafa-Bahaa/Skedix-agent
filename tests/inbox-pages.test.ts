@@ -11,7 +11,7 @@ import { type InboxPage, inboxPage, inboxQuery, type InboxRow, placeOf } from ".
 import type { WorkspaceRow } from "../src/shared/types";
 
 const ME = "00000000-0000-4000-8000-000000000001";
-const row = (id: string, at: string): InboxRow => ({ id, at, name: id, platform: "facebook", kind: "comment", text: "", category: null, state: "needs_reply", open: true, unread: false, important: false, assignedTo: null });
+const row = (id: string, at: string): InboxRow => ({ id, at, name: id, platform: "facebook", kind: "comment", text: "", deleted: false, category: null, state: "needs_reply", open: true, unread: false, important: false, assignedTo: null });
 
 describe("the pages of the inbox", () => {
   beforeEach(newWorld);

@@ -1,5 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
-import { databaseConfig } from "@/config";
+import { databaseConfig, messageLifecycleConfig } from "@/config";
 import { BUCKETS, MAX_INTERRUPTED, REASON, STUCK_MS, WAITING, type Bucket } from "@/modules/conversations/rules";
 import { ConflictError, DatabaseError, PageNotLiveError } from "@/shared/errors";
 import { log } from "@/shared/log";
@@ -623,29 +623,26 @@ export async function insertMessage(
   return check(res) as MessageRow;
 }
 
-export async function listMessages(conversationId: string): Promise<MessageRow[]> {
-  return check(
-    await db().from("messages").select("*").eq("conversation_id", conversationId).order("created_at").limit(200),
-  ) as MessageRow[];
-}
+/**
+ * Leaves out messages that were deleted: their rows stay, without words. Every reader goes through
+ * this, except the screen that shows that something was deleted.
+ */
+const visible = <Q extends { is(column: string, value: null): Q }>(q: Q): Q => (messageLifecycleConfig().on ? q.is("deleted_at", null) : q);
 
-/** The latest messages of a conversation, oldest first. */
-export async function recentMessages(conversationId: string, limit: number): Promise<MessageRow[]> {
-  const rows = check(
-    await db().from("messages").select("*").eq("conversation_id", conversationId).order("created_at", { ascending: false }).limit(limit),
-  ) as MessageRow[];
+/** The latest messages of a conversation, oldest first. `withDeleted`: only to show them as deleted. */
+export async function recentMessages(conversationId: string, limit: number, o: { withDeleted?: boolean } = {}): Promise<MessageRow[]> {
+  const q = db().from("messages").select("*").eq("conversation_id", conversationId);
+  const rows = check(await (o.withDeleted ? q : visible(q)).order("created_at", { ascending: false }).limit(limit)) as MessageRow[];
   return rows.reverse();
 }
 
 /** The latest messages of a few conversations together, oldest first. */
 export async function messagesOf(conversationIds: string[], limit: number): Promise<MessageRow[]> {
-  const rows = check(
-    await db().from("messages").select("*").in("conversation_id", conversationIds).order("created_at", { ascending: false }).limit(limit),
-  ) as MessageRow[];
+  const rows = check(await visible(db().from("messages").select("*").in("conversation_id", conversationIds)).order("created_at", { ascending: false }).limit(limit)) as MessageRow[];
   return rows.reverse();
 }
 
-/** The texts of these messages, by id. */
+/** The texts of these messages, by id. One that was deleted has no words left. */
 export async function textsOfMessages(workspaceId: string, ids: string[]): Promise<Map<string, string>> {
   if (!ids.length) return new Map();
   const rows = check(await db().from("messages").select("id,text").eq("workspace_id", workspaceId).in("id", [...new Set(ids)].slice(0, 200))) as Pick<MessageRow, "id" | "text">[];
@@ -654,14 +651,7 @@ export async function textsOfMessages(workspaceId: string, ids: string[]): Promi
 
 export async function lastInboundMessage(conversationId: string): Promise<MessageRow | null> {
   return check(
-    await db()
-      .from("messages")
-      .select("*")
-      .eq("conversation_id", conversationId)
-      .eq("direction", "in")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+    await visible(db().from("messages").select("*").eq("conversation_id", conversationId).eq("direction", "in")).order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ) as MessageRow | null;
 }
 

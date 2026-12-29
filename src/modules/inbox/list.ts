@@ -63,6 +63,8 @@ export interface InboxRow {
   platform: Platform;
   kind: "comment" | "message";
   text: string;
+  /** The last message was deleted by whoever wrote it, and none before it can stand in. */
+  deleted: boolean;
   category: string | null;
   state: RowState;
   /** Someone has to do something about it. */
@@ -76,6 +78,7 @@ export function rowOf(c: ConversationRow): InboxRow {
   const open = WAITING.includes(c.status) || isStuck(c);
   return {
     id: c.id, at: c.last_message_at, name: c.contact_name, platform: c.platform, kind: c.kind, text: (c.last_message_text ?? "").slice(0, 200), category: c.category, state: stateOf(c),
+    deleted: c.kind === "message" && !c.last_message_text && Boolean(c.context_rev),
     open, unread: Boolean(c.unread), important: c.priority === 2 && (open || c.status === "new"), assignedTo: c.assigned_to ?? null,
   };
 }

@@ -1,6 +1,6 @@
 import { brandOf } from "@/lib/brand";
 import { workspaceRules } from "@/modules/knowledge/retrieve";
-import { conversationMemory } from "@/modules/memory/conversation";
+import { conversationMemory, type Turn } from "@/modules/memory/conversation";
 import { belongsTogether, type ToolScope } from "@/modules/tools/scope";
 import { AppError } from "@/shared/errors";
 import { log } from "@/shared/log";
@@ -10,8 +10,10 @@ import type { Facts } from "./state";
 export type AgentTask = AnswerMessageTask;
 
 /** Someone wrote (a comment or a private message): understand it, and answer it as far as the owner allows. */
-export interface AnswerMessageTask extends Pick<ToolScope, "ws" | "channel" | "conv" | "msg" | "draftOnly" | "ownerActed"> {
+export interface AnswerMessageTask extends Pick<ToolScope, "ws" | "channel" | "conv" | "msg" | "work" | "draftOnly" | "ownerActed"> {
   type: "answer_message";
+  /** What was said before, when it was read together with the message. Otherwise it is looked up. */
+  history?: Turn[];
 }
 
 /** Everything one run works from, as it was when the run began. */
@@ -23,10 +25,10 @@ export function assertTogether(task: AgentTask) {
 }
 
 /** Gathers what a run needs from our own database. What costs a platform call is left to a tool, if it is needed. */
-export async function buildContext({ type: _, ...task }: AgentTask): Promise<RunContext> {
+export async function buildContext({ type: _, history: read, ...task }: AgentTask): Promise<RunContext> {
   const { ws, conv, msg } = task;
   const [history, rules] = await Promise.all([
-    conversationMemory(conv, msg),
+    read ?? conversationMemory(conv, msg),
     // Without them the run goes on, but nothing it writes goes out by itself.
     workspaceRules(ws.id).catch((err) => (log.error("[agent] rules not read:", err), null)),
   ]);

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { getChannel, minutesAgo, newWorld, world } from "./helpers/world";
+import { LIFECYCLE, getChannel, minutesAgo, newWorld, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
@@ -86,7 +86,7 @@ describe("a reply with an unknown outcome", () => {
     expect((await only("conversations")).status).toBe("auto_replied");
   });
 
-  it("an echo of the private message settles it", async () => {
+  it.skipIf(LIFECYCLE)("an echo of the private message settles it", async () => {
     await world.setup({ platform: "facebook" });
     world.send = "accept_then_drop";
     await handleEvent(dm("m1"));
@@ -96,7 +96,7 @@ describe("a reply with an unknown outcome", () => {
     expect((await world.rows("messages")).filter((m) => m.direction === "out")).toHaveLength(1);
   });
 
-  it("a private message is found in Meta's conversation", async () => {
+  it.skipIf(LIFECYCLE)("a private message is found in Meta's conversation", async () => {
     const { ws, ch } = await world.setup({ platform: "facebook" });
     world.send = "accept_then_500";
     await handleEvent(dm("m1"));

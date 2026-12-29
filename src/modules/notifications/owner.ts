@@ -1,4 +1,5 @@
 import { findConversation, findOwnChannel, lastInboundMessage, openAction } from "@/lib/db";
+import { captureWork, versioned } from "@/lib/message-work";
 import { sendTelegram, telegramReady } from "@/lib/telegram";
 import { BUCKETS, CATEGORY_LABEL } from "@/modules/conversations/rules";
 import { classifyFailure } from "@/modules/events/failures";
@@ -20,9 +21,14 @@ async function wording(ws: WorkspaceRow, n: Notice): Promise<string | null> {
   const who = conv.contact_name ?? "حد";
   if (n.about === "send_unknown") {
     const a = await openAction(conv.id);
-    return a ? `رد على ${who} مش عارفين وصل ولا لأ، لأن الاتصال بميتا اتقطع.\nافتح المحادثة في Skedix وأكّد حصل إيه.\n\n${a.text.slice(0, 500)}` : null;
+    return a ? `رد على ${who} مش عارفين وصل ولا لأ، لأن الاتصال بميتا اتقطع.\nافتح المحادثة في Skedix وأكّد حصل إيه.\n\n${a.text.slice(0, 500)}`.trim() : null;
   }
   const [channel, msg] = await Promise.all([findOwnChannel(ws.id, conv.channel_id), lastInboundMessage(conv.id)]);
+  if (versioned(conv)) {
+    // Asked right before it leaves: words that are gone, or about to be, don't go to another service.
+    const now = channel && msg ? await captureWork(channel, conv, msg, { follow: true, limit: 1 }) : { state: "deleted" as const };
+    if ("state" in now && (now.state === "deleted" || now.state === "pending_deletion")) return null;
+  }
   return [
     `${CATEGORY_LABEL[conv.category ?? ""] ?? "محتاج ردك"} من ${who}`,
     conv.kind === "message" ? `رسالة خاصة على ${channel?.name ?? ""}` : `كومنت على ${channel?.name ?? ""}`,

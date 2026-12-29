@@ -57,6 +57,7 @@ app/  (الشاشات والـ API)
 | `modules/jobs/worker.ts` | تشغيل المهام اللي جه وقتها |
 | `modules/jobs/handlers.ts` | كل نوع بيعمل إيه |
 | `modules/jobs/schedule.ts` و`tick.ts` | المواعيد، ونداء الجدولة |
+| `modules/recovery/run.ts` و`scan.ts` | قراية الرسايل الخاصة اللي ماوصلتش من المنصة. مقفول، ومبيشغلش حاجة (`MESSAGE_RECOVERY.md`) |
 | `modules/notifications/owner.ts` | تنبيهات تليجرام |
 | `lib/job-store.ts` | جدول `jobs` |
 | `lib/agent-log.ts` | جدول `agent_executions` |

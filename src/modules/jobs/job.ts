@@ -44,6 +44,11 @@ export const JOB_TYPES = {
    * answer is let go after 90 seconds (lib/llm), so four tries over three and a half hours cost 6 minutes at most.
    */
   scheduled_report: type({ payload: z.strictObject({ slot: z.string() }), priority: 70, attempts: 4, wait: 30 * MINUTE, max: 240 * MINUTE, key: (p) => p.slot }),
+  /**
+   * Read back private messages that no webhook brought (modules/recovery). Not `alone`, so that comments don't wait for it: the
+   * database lets one scan at a time have a page. One try: it notes its own failures and when to go on.
+   */
+  recover_messages: type({ payload: z.strictObject({ channelId: id }), priority: 75, attempts: 1, wait: 30 * MINUTE, max: 60 * MINUTE, key: (p) => p.channelId }),
   /** Bring a channel's name up to date, and find out whether its connection still works. */
   refresh_channel: type({ payload: z.strictObject({ channelId: id, slot: z.string() }), priority: 80, attempts: 4, wait: 30 * MINUTE, max: 240 * MINUTE, key: (p) => `${p.channelId}:${p.slot}` }),
 };

@@ -46,6 +46,8 @@ export interface ChannelRow {
   released_at?: string | null;
   /** Set: another workspace has the page now. This row, and the conversations on it, can only be read. */
   moved_at?: string | null;
+  /** Goes up whenever the connection changes (supabase/proposals/message_lifecycle.sql, like the other `_rev` fields and `deleted_at`). */
+  connection_rev?: number;
   /** After a move: private messages since then are still to be read from the platform, once (see sync.ts). */
   messages_from?: string | null;
   created_at: string;
@@ -98,6 +100,8 @@ export interface ConversationRow {
   /** Both worked out by the database: something new since `read_at`, and how much it matters (2 is important). */
   unread?: boolean;
   priority?: 0 | 1 | 2;
+  /** Goes up with every message that is stored, changed or erased. Private messages only. */
+  context_rev?: number;
   created_at: string;
 }
 
@@ -113,6 +117,8 @@ export interface MessageRow {
   /** While the agent works on it (see claimMessage). Past and not cleared: the run was cut off. */
   processing_until?: string | null;
   processing_attempts?: number;
+  /** The person deleted it on the platform: the row stays, without its words. */
+  deleted_at?: string | null;
   created_at: string;
 }
 
@@ -129,6 +135,8 @@ export interface DraftRow {
   sources?: DraftSource[] | null;
   sent_external_id: string | null;
   error: string | null;
+  /** The conversation's `context_rev` it was written at. */
+  context_rev?: number | null;
   created_at: string;
   decided_at: string | null;
 }
@@ -234,6 +242,8 @@ export interface ApprovalRow {
   executed_at: string | null;
   error: string | null;
   error_code: string | null;
+  /** As on the draft. */
+  context_rev?: number | null;
   created_at: string;
 }
 
@@ -347,6 +357,10 @@ export interface ActionRow {
   started_at: string;
   finished_at: string | null;
   finalized_at: string | null;
+  /** Set: reserved through lib/message-work.ts, which is also the only way it ends. */
+  context_rev?: number | null;
+  /** When it was let go to the platform. Null on a versioned one: it certainly never left. */
+  dispatch_started_at?: string | null;
   created_at: string;
 }
 
@@ -371,6 +385,21 @@ export interface CommentActionRow {
 }
 
 // ---------- What comes in from a platform ----------
+
+/** Someone unsent a private message. Who and which, never what it said. */
+export interface MessageDeletion {
+  type: "message_deleted";
+  platform: Platform;
+  accountId: string;
+  contactId: string;
+  messageId: string;
+  direction: "in" | "out";
+  occurredAt: string;
+}
+export type DeletionRead =
+  | { kind: "not_deletion" }
+  | { kind: "invalid"; reason: "flag" | "identity" | "direction" | "time" }
+  | { kind: "deletion"; event: MessageDeletion };
 
 export interface IncomingComment {
   type: "comment";

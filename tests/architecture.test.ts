@@ -217,6 +217,34 @@ describe("dependency boundaries", () => {
     expect(text.get("modules/approvals/deliver.ts")!).toMatch(/!maySend\(/);
   });
 
+  it("private messages have one versioned way in, and nothing goes around it", () => {
+    const code = (f: string) => text.get(f)!;
+    const calls = (names: RegExp) => files.filter((f) => names.test(code(f))).sort();
+    expect(calls(/rpc\("(read_message_work_context|message_work_state|save_versioned_|patch_versioned_|claim_message_reply|permit_message_reply|abandon_message_reply|record_versioned_|resolve_message_reply|settle_message_echo)/)).toEqual(["lib/message-work.ts"]);
+    expect(calls(/rpc\("(register_page_message_deletion|apply_message_deletion|defer_message_deletion)|from\("pending_message_deletions"\)/)).toEqual(["modules/events/deletions.ts"]);
+    // What writes drafts, requests and replies directly is only for comments: each asks first, and refuses a private chat.
+    expect(calls(/\bclaimAction\(/)).toEqual(["lib/db.ts", "lib/outbound.ts"]);
+    expect(calls(/\binsertApproval\(/)).toEqual(["lib/approval-store.ts", "modules/approvals/requests.ts"]);
+    for (const f of ["lib/outbound.ts", "lib/drafts.ts", "modules/approvals/requests.ts"]) expect(code(f), f).toMatch(/if \(versioned\((r|at)?\.?conv\)\)[^;]*(throw|\{)/);
+    expect(calls(/from\("(outbound_actions|drafts)"\)\s*\.insert\(/)).toEqual(["lib/db.ts"]);
+    // Messages are read through lib/db.ts, which leaves deleted ones out.
+    expect(calls(/from\("messages"\)/)).toEqual(["lib/db.ts"]);
+    expect(calls(/withDeleted: true/)).toEqual(["app/(app)/inbox/page.tsx"]);
+  });
+
+  it("the SQL for deleted messages is no migration, and is closed like one", () => {
+    const dir = path.join(process.cwd(), "supabase");
+    const proposal = (f: string) => readFileSync(path.join(dir, "proposals", f), "utf8");
+    expect(readdirSync(path.join(dir, "migrations")).filter((f) => /lifecycle|tombstone/.test(f))).toEqual([]);
+    const sql = ["message_lifecycle.sql", "message_lifecycle_work.sql", "message_lifecycle_enforce.sql"].map(proposal).join("\n");
+    expect(sql).not.toMatch(/create policy|to anon|to authenticated|security definer/i);
+    for (const t of [...sql.matchAll(/create table if not exists public\.(\w+)/g)].map((m) => m[1])) expect(sql, t).toContain(`alter table public.${t} enable row level security`);
+    const functions = [...new Set([...sql.matchAll(/create or replace function public\.(\w+)/g)].map((m) => m[1]))];
+    expect(functions.length).toBeGreaterThan(20);
+    expect(functions.filter((f) => !new RegExp(`revoke all on function public\\.${f}\\(|'${f}\\(`).test(sql))).toEqual([]);
+    expect(functions.filter((f) => !proposal("message_lifecycle_remove.sql").includes(`'${f}'`))).toEqual([]);
+  });
+
   it("a comment is hidden in one place, which writes it down first", () => {
     expect(files.filter((f) => /\)\.hideComment\(/.test(text.get(f)!))).toEqual(["lib/moderation.ts"]);
     expect(files.filter((f) => /\bhideOnce\(/.test(text.get(f)!)).sort()).toEqual(["lib/moderation.ts", "modules/approvals/deliver.ts"]);

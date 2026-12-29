@@ -206,7 +206,7 @@ describe("every state", () => {
 
     await newWorld();
     const two = await asked();
-    await insertDraft({ conversation_id: two.conv.id, message_id: two.msg.id, text: "تاني", model: "m", confidence: 1 });
+    await insertDraft(two.conv, two.msg.id, { text: "تاني", model: "m", confidence: 1 });
     expect((await rows())[0]).toMatchObject({ status: "cancelled", note: "replaced by a newer reply" });
 
     await newWorld();

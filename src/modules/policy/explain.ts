@@ -51,6 +51,11 @@ const EXACT: Record<string, [ar: string, en: string]> = {
   "the owner answered or closed it meanwhile": ["حد من الفريق رد أو قفلها في نفس الوقت", "Someone on the team answered or closed it at the same time"],
   "written by a member: an admin decides": ["كتبه عضو في الفريق، ومحتاج موافقة أدمن", "Written by a team member, so an admin has to approve it"],
   "the page moved to another workspace": ["الصفحة اتنقلت لمساحة شغل تانية", "The page moved to another workspace"],
+  "message deleted": ["العميل مسح رسالته، فالكلام اتشال", "The person deleted their message, so the words were removed"],
+  "message deleted; review required": ["العميل مسح رسالته، فالطلب اتلغى", "The person deleted their message, so the request was cancelled"],
+  "the message was deleted": ["العميل مسح رسالته", "The person deleted their message"],
+  "the conversation changed since": ["المحادثة اتغيرت بعدها", "The conversation has changed since"],
+  "drafted before message versions": ["مسودة قديمة، اطلب واحدة جديدة", "An older draft. Ask for a new one"],
   "spam (ai)": ["سبام مؤكد", "Certainly spam"],
 };
 

@@ -1,5 +1,6 @@
 import { beginExecution, endExecution, saveExecution } from "@/lib/agent-log";
 import { updateConversation } from "@/lib/db";
+import { patchWork, StaleWorkError, workState } from "@/lib/message-work";
 import { REASON } from "@/modules/conversations/rules";
 import { classifyFailure } from "@/modules/events/failures";
 import { tools } from "@/modules/tools/catalog";
@@ -29,6 +30,8 @@ class Stop extends Error {
   constructor(
     readonly ending: "timed_out" | "limit_reached" | "cancelled" | "yielded",
     message: string,
+    /** The run is about a conversation that is no longer so. */
+    readonly stale = false,
   ) {
     super(message);
   }
@@ -110,9 +113,17 @@ async function loop(task: AgentTask, run: Run) {
     const limit = overLimit(state, limits) ?? (asksModel ? overModelLimit(state, limits) : null);
     if (limit) throw new Stop("limit_reached", `reached the limit of ${limit}`);
     if (repeats(state, step)) throw new Stop("limit_reached", `asked for the same step twice (${step.do === "think" ? step.what : step.tool})`);
+    await stillCurrent(ctx);
     state.iterations++;
     await perform(run, step, asksModel);
   }
+}
+
+/** A private chat that moved on, or a message that was deleted: nothing more is asked, saved or sent for it. */
+async function stillCurrent({ work }: RunContext) {
+  if (!work) return;
+  const now = await workState(work);
+  if (now !== "ready") throw new Stop("yielded", `the conversation moved on: ${now}`, true);
 }
 
 async function perform(run: Run, step: Exclude<Step, { do: "finish" }>, asksModel: boolean) {
@@ -151,6 +162,7 @@ function countTokens(state: RunState, record: StepRecord, r: { model?: string; u
 async function think({ ctx, state, signal }: Run, what: keyof typeof THOUGHTS, record: StepRecord) {
   const r = await unlessAborted(THOUGHTS[what](scopeOf(ctx, state.facts), signal), signal);
   countTokens(state, record, r);
+  await stillCurrent(ctx);
   const learned = await r.learn();
   Object.assign(state.facts, learned.facts);
   record.detail = learned.detail.slice(0, 200);
@@ -170,6 +182,7 @@ async function act({ id, ctx, state, signal, registry, granted }: Run, step: Ext
   else if (isRefusal(r.error)) record.status = "denied";
   else {
     if (r.error.code === "cancelled") signal.throwIfAborted();
+    if (r.error.cause instanceof StaleWorkError) throw new Stop("yielded", `the conversation moved on: ${r.error.cause.state}`, true);
     if (!step.optional) throw r.error.cause ?? new Error(`${step.tool}: ${r.error.code}, ${r.error.message}`);
     record.status = "failed";
   }
@@ -182,6 +195,12 @@ async function act({ id, ctx, state, signal, registry, granted }: Run, step: Ext
  * will see it. Returns the error to throw, or null when the ending needs none.
  */
 async function settle(task: AgentTask, state: RunState, err: unknown): Promise<unknown> {
+  if (err instanceof Stop && err.stale) {
+    // Whoever moved it on has written its state. A newer message has a run of its own.
+    finish(state, "yielded", "superseded", err.message);
+    return null;
+  }
+  const put = (patch: Parameters<typeof patchWork>[1]) => (task.work ? patchWork(task.work, patch) : updateConversation(task.conv.id, patch));
   // What the owner did always stands: an "error" is tried again, and must not replace it.
   if ((err instanceof Stop && err.ending === "yielded") || (await task.ownerActed().catch(() => false))) {
     finish(state, "yielded", "answered", "the owner answered or closed it meanwhile");
@@ -190,11 +209,11 @@ async function settle(task: AgentTask, state: RunState, err: unknown): Promise<u
   if (err instanceof Stop && err.ending !== "timed_out") {
     const cancelled = err.ending === "cancelled";
     // Trying again would end the same way, so a person takes over.
-    await updateConversation(task.conv.id, { status: "needs_owner", error: null, decision_reason: cancelled ? REASON.agentCancelled : `${REASON.agentStopped}${err.message}` });
+    await put({ status: "needs_owner", error: null, decision_reason: cancelled ? REASON.agentCancelled : `${REASON.agentStopped}${err.message}` });
     finish(state, err.ending, cancelled ? "cancelled" : "stopped", err.message);
     return null;
   }
-  await updateConversation(task.conv.id, { status: "error", error: reason(err) }).catch(() => {});
+  await put({ status: "error", error: reason(err) }).catch(() => {});
   finish(state, err instanceof Stop ? "timed_out" : "failed", "error", reason(err));
   return err;
 }

@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { newWorld, world } from "./helpers/world";
+import { newWorld, workOf, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
@@ -24,7 +24,7 @@ async function task(): Promise<AnswerMessageTask> {
   const { ws, ch } = await world.setup({ auto: false, platform: "facebook" });
   const c = await world.conversation(ws, ch, { kind: "message", text: "synthetic question" });
   return { type: "answer_message", ws, channel: ch, conv: c.conv as unknown as ConversationRow,
-    msg: c.msg as unknown as MessageRow, draftOnly: false, ownerActed: async () => false };
+    msg: c.msg as unknown as MessageRow, draftOnly: false, ownerActed: async () => false, ...(await workOf(ch, c.conv, c.msg)) };
 }
 
 const finished = () => lines.filter((l) => l.event === "finished" && (l.area === "agent" || l.area === "tool"));

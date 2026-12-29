@@ -36,6 +36,10 @@ export const REASON = {
   /** Prefix: the agent hit one of its limits; which one follows. */
   agentStopped: "agent: stopped, ",
   agentCancelled: "agent: cancelled",
+  /** Written by the database when a message is erased (supabase/proposals/message_lifecycle.sql). */
+  messageDeleted: "message deleted; review conversation",
+  /** The same, for drafts from before private messages had versions. */
+  draftTooOld: "drafted before message versions; ask for a new draft",
 } as const;
 
 /** After this many runs were cut off in a row, a message goes to the owner instead of another try. */
@@ -66,7 +70,7 @@ export const settledByOwner = (c: Pick<ConversationRow, "status" | "decision_rea
   c.status === "replied" || CLOSED_BY_OWNER.includes(c.decision_reason ?? "");
 
 /** Reasons that say what the owner, the queue or the platform did. Only the code behind each may write them. */
-const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted, REASON.replyRejected];
+const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted, REASON.replyRejected, REASON.messageDeleted, REASON.draftTooOld];
 export const isReservedReason = (reason: string) => RESERVED.includes(reason) || reason.startsWith(REASON.working);
 
 /** Meta lets a page answer a private message normally only within 24 hours of the person's last message. */

@@ -11,7 +11,7 @@ export const ERROR_CODES = [
   // what was asked
   "invalid_request", "not_found", "gone", "conflict", "limit_reached", "rate_limited",
   // replies and approvals
-  "reply_empty", "reply_window_closed", "comment_gone", "comments_only", "nothing_to_answer", "draft_already_handled", "draft_changed",
+  "reply_empty", "reply_window_closed", "comment_gone", "comments_only", "nothing_to_answer", "draft_already_handled", "draft_changed", "message_deleted", "conversation_changed",
   "already_sent", "send_in_progress", "send_unknown", "hide_not_recorded", "hide_in_progress", "hide_unknown", "hide_unsaved", "approval_role_required", "approval_expired", "approval_already_decided", "approval_changed",
   // knowledge, notes, rules
   "knowledge_changed", "knowledge_limit", "documents_limit", "notes_limit", "note_has_personal_data", "date_in_past", "kind_not_convertible", "autonomy_unavailable",

@@ -1,6 +1,7 @@
 import { listAllWorkspaces } from "@/lib/db";
 import { syncAll } from "@/lib/sync";
 import { runWeeklyReportIfDue } from "@/modules/analytics/weekly-report";
+import { applyDeletions } from "@/modules/events/deletions";
 import { classifyFailure } from "@/modules/events/failures";
 import { DatabaseError } from "@/shared/errors";
 import { log } from "@/shared/log";
@@ -12,6 +13,7 @@ import { runJobs } from "./worker";
  * and whatever waits to be tried again.
  */
 export async function dailyTick(deadline: number) {
+  await eraseDeleted(deadline);
   try {
     const { added } = await enqueueDue({ sync: false });
     return { added, ...(await runJobs(deadline)) };
@@ -28,11 +30,19 @@ export async function dailyTick(deadline: number) {
   }
 }
 
+/** Messages people unsent that could not be erased at once. First, and apart from everything else: it depends on no job. */
+const eraseDeleted = (deadline: number) =>
+  applyDeletions(Math.min(deadline, Date.now() + 15_000)).catch((err) => {
+    const f = classifyFailure(err);
+    log.error("[deletions] not looked at", undefined, { error_kind: f.kind, retryable: f.retryable });
+  });
+
 /** The table or its functions don't exist: PostgREST's words for it, and Postgres's. */
 const noJobs = (err: unknown) => err instanceof DatabaseError && ["PGRST202", "PGRST205", "42P01", "42883"].includes(err.code ?? "");
 
 /** One call of the scheduler: write down what is due, then work until the time is up. */
 export async function tick(deadline: number) {
+  await eraseDeleted(deadline);
   try {
     const { added } = await enqueueDue({ sync: true });
     return { added, ...(await runJobs(deadline)) };

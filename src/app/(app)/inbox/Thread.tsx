@@ -34,6 +34,8 @@ export interface ThreadProps {
     decisionReason: string | null;
     channelName: string;
     canSend: boolean;
+    /** The person deleted every message there was to answer. */
+    nothingLeft: boolean;
     assignedTo: string | null;
     /** The run that was preparing a reply was cut off. */
     stuck: boolean;
@@ -42,7 +44,7 @@ export interface ThreadProps {
     /** False: the page was disconnected, so nothing can be sent. */
     connected: boolean;
   };
-  messages: { id: string; out: boolean; text: string; at: string; by: string; author: string | null; files: { type: "image" | "video" | "audio" | "file"; url: string }[] }[];
+  messages: { id: string; out: boolean; text: string; at: string; by: string; author: string | null; /** Whoever wrote it deleted it on the platform. */ deleted: boolean; files: { type: "image" | "video" | "audio" | "file"; url: string }[] }[];
   /** `failed`: the last attempt to send it was refused, so nothing was posted. */
   draft: { id: string; text: string; confidence: number | null; failed: boolean; byPerson: boolean } | null;
   /** Whether an admin must approve what this person sends: their own words, and the draft as it is. */
@@ -99,10 +101,13 @@ export default function Thread(p: ThreadProps) {
   const warning =
     unknownSend ? null
     : !conv.connected ? t.note.disconnected
+    : conv.nothingLeft ? t.note.nothingLeft
     : !conv.canSend ? t.note.window(platform)
     : draft?.failed && busy !== "send" ? t.note.lastFailed(platform)
     : conv.status === "error" ? t.note.error
     : conv.stuck ? t.note.stuck
+    : reason === REASON.messageDeleted && !draft ? t.note.messageDeleted
+    : reason === REASON.draftTooOld && !draft ? t.note.draftTooOld
     : reason.startsWith("held: quick reply has a restricted link") ? t.note.restrictedLink
     : conv.status === "needs_owner" && reason === REASON.interrupted ? t.note.interrupted
     : conv.status === "needs_owner" && !draft && (conv.category === "job_request" || conv.category === "complaint") ? t.note.byPerson(c.category[conv.category])
@@ -187,7 +192,7 @@ export default function Thread(p: ThreadProps) {
           <div key={m.id} className={s.message}>
             {(i === 0 || f.day(m.at) !== f.day(messages[i - 1].at)) && <span className={s.date}>{f.day(m.at)}</span>}
             <div className={cx(s.bubble, m.out && s.out)}>
-              {!(m.files.length && m.text === ATTACHMENT) && <span dir="auto">{m.text === ATTACHMENT ? t.attachment : m.text}</span>}
+              {m.deleted ? <span className={s.gone}>{t.messageGone}</span> : !(m.files.length && m.text === ATTACHMENT) && <span dir="auto">{m.text === ATTACHMENT ? t.attachment : m.text}</span>}
               {m.files.map((x, n) => (
                 <a key={n} href={x.url} target="_blank" rel="noopener noreferrer">
                   {/* eslint-disable-next-line @next/next/no-img-element -- Meta's own link, which stops working after a while */}
@@ -209,7 +214,7 @@ export default function Thread(p: ThreadProps) {
         {unknownSend && (
           <Notice tone="error">
             <p>{t.unknown.what(platform, f.clock(unknownSend.at))}</p>
-            <blockquote className={s.quote} dir="auto">{unknownSend.text.slice(0, 200)}</blockquote>
+            {unknownSend.text && <blockquote className={s.quote} dir="auto">{unknownSend.text.slice(0, 200)}</blockquote>}
             {notFound && <p>{t.unknown.notFound(platform)}</p>}
             <div className={s.actions}>
               <Button size="sm" icon="search" busy={busy === "check"} disabled={busy !== null} onClick={() => void run("check", { action: "settle", how: "check" })}>
@@ -249,7 +254,7 @@ export default function Thread(p: ThreadProps) {
           <Button tone="primary" icon="send" busy={busy === "send"} disabled={blocked || !text.trim()} onClick={() => void run("send", { action: "reply", text, draftId: draft?.id })}>
             {busy === "send" ? t.sending : asking ? t.askApproval : draft && !edited ? t.approveSend : t.send}
           </Button>
-          {conv.canSend && !unknownSend && conv.status !== "needs_owner" && (
+          {conv.canSend && !unknownSend && (conv.status !== "needs_owner" || reason === REASON.messageDeleted || reason === REASON.draftTooOld) && (
             <Button icon="sparkles" busy={busy === "redraft"} disabled={busy !== null || !conv.connected} onClick={act("redraft")}>
               {busy === "redraft" ? t.redrafting : draft ? t.redraft : t.copilot.act.redraft}
             </Button>

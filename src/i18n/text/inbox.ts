@@ -92,6 +92,7 @@ const ar = {
   image: "صورة مبعوتة",
   openFile: { image: "افتح الصورة", video: "افتح الفيديو", audio: "افتح التسجيل", file: "افتح الملف" },
   attachment: "صورة أو ملف مرفق",
+  messageGone: "الرسالة دي اتمسحت",
   by: { agent: "رد المساعد لوحده", platform: (p: string) => `من ${p}`, owner: "ردك" },
   noMessages: "مفيش رسايل متسجلة في المحادثة دي.",
 
@@ -129,6 +130,9 @@ const ar = {
     byPerson: (what: string) => `${what}، فالمساعد مكتبش رد. ده محتاجك إنت.`,
     error: "حصلت مشكلة وإحنا بنجهز الرد. هنجرب تاني بكرة، أو اطلب مسودة دلوقتي.",
     window: (p: string) => `عدى أكتر من 24 ساعة على آخر رسالة من الشخص، وميتا مش بتسمح بالرد من هنا. رد عليه من ${p} نفسه.`,
+    messageDeleted: "العميل مسح رسالة، فالمسودة اللي كانت مكتوبة اتشالت. راجع المحادثة قبل ما ترد.",
+    nothingLeft: "العميل مسح رسايله، فمفيش رسالة نرد عليها.",
+    draftTooOld: "المسودة اللي كانت هنا قديمة واتقفلت. اطلب مسودة جديدة أو رد بنفسك.",
     lastFailed: (p: string) => `آخر محاولة إرسال فشلت، والرد ماوصلش. كلامك لسه موجود: عدّله أو ابعته تاني. لو اتكررت، رد من ${p} نفسه.`,
   },
   unknown: {
@@ -267,6 +271,7 @@ export const inbox = text<typeof ar>(ar, {
   image: "Image they sent",
   openFile: { image: "Open the image", video: "Open the video", audio: "Open the recording", file: "Open the file" },
   attachment: "An image or a file",
+  messageGone: "This message was deleted",
   by: { agent: "Sent by the assistant on its own", platform: (p) => `From ${p}`, owner: "Your reply" },
   noMessages: "No messages on record in this conversation.",
 
@@ -304,6 +309,9 @@ export const inbox = text<typeof ar>(ar, {
     byPerson: (what) => `${what}, so the assistant didn't write a reply. This one needs you.`,
     error: "Something went wrong while preparing the reply. We'll try again tomorrow, or ask for a draft now.",
     window: (p) => `More than 24 hours have passed since the person's last message, and Meta doesn't allow a reply from here. Answer on ${p} itself.`,
+    messageDeleted: "The person deleted a message, so the draft written for it was removed. Check the conversation before you reply.",
+    nothingLeft: "The person deleted their messages, so there is nothing left to reply to.",
+    draftTooOld: "The draft that was here was too old and was closed. Ask for a new one, or reply yourself.",
     lastFailed: (p) => `The last attempt to send failed, and the reply didn't arrive. Your words are still here: edit them or send again. If it keeps happening, answer on ${p} itself.`,
   },
   unknown: {

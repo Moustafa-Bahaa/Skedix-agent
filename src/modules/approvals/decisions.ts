@@ -1,7 +1,8 @@
-import { expireApprovals, failInterruptedApprovals, findApproval, insertApproval, listApprovalRows, moveApproval, pendingApprovalOf, wasRejected } from "@/lib/approval-store";
+import { expireApprovals, failInterruptedApprovals, findApproval, listApprovalRows, moveApproval, pendingApprovalOf, wasRejected } from "@/lib/approval-store";
 import { brandOf } from "@/lib/brand";
 import { findConversation, findOwnChannel, getConversation, getDraft, lastInboundMessage, pendingDraft, updateConversation, updateDraft } from "@/lib/db";
 import { dropDraft } from "@/lib/drafts";
+import { captureWork, versioned, type Captured } from "@/lib/message-work";
 import type { SendOutcome } from "@/lib/outbound";
 import type { Classification } from "@/modules/conversations/classification";
 import { canReplyPrivately, REASON, settledByOwner } from "@/modules/conversations/rules";
@@ -19,7 +20,7 @@ import type { ApprovalRow, ApprovalStatus, DraftRow, Role, WorkspaceRow } from "
 import { PERSON, type Person as Someone } from "./authority";
 import { needsApproval as forbidden } from "./deliver";
 import { fingerprintOf } from "./grants";
-import { approvalRow, audit, proposeReply, replyRisk, type Place } from "./requests";
+import { audit, proposeReply, putRequest, replyRisk, type Place } from "./requests";
 
 /**
  * What people decide about proposed actions, and carrying them out:
@@ -133,15 +134,23 @@ async function carryOut(ws: WorkspaceRow, a: ApprovalRow, by: string | null, reg
   };
   const conv = await findConversation(ws.id, a.conversation_id);
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
-  const place = conv && channel ? { ws, channel, conv, msg: await lastInboundMessage(conv.id) } : null;
-  const why = await outdated(a, place);
+  const place: Place | null = conv && channel ? { ws, channel, conv, msg: await lastInboundMessage(conv.id) } : null;
+  let why = await outdated(a, place);
+  let read: Captured | null = null;
+  if (!why && place?.msg && versioned(place.conv)) {
+    // The request was made for one exact state of the chat. A person asked, so an answered chat is fine.
+    const c = await captureWork(place.channel, place.conv, place.msg, { follow: true });
+    if ("state" in c) why = c.state === "deleted" || c.state === "pending_deletion" ? "the message was deleted" : "the conversation changed since";
+    else if (String(a.context_rev) !== c.work.context) why = "the conversation changed since";
+    else read = c;
+  }
   if (why || !place?.msg) return settle({ status: "cancelled", note: why ?? "there is no message to act on" });
 
   const r = await executeTool(registry, {
     tool: a.tool,
     input: a.input,
     scope: {
-      ...place, msg: place.msg, brand: brandOf(ws), history: [], rules: null, recalled: { knowledge: [], customer: null, notes: [] }, draftOnly: false,
+      ...place, msg: read?.msg ?? place.msg, work: read?.work, brand: brandOf(ws), history: [], rules: null, recalled: { knowledge: [], customer: null, notes: [] }, draftOnly: false,
       classification: place.conv.classification as Classification | null, ownerActed: async () => settledByOwner(await getConversation(place.conv.id)),
     },
     granted: new Set(a.permissions as Permission[]),
@@ -195,7 +204,7 @@ export async function askApproval(place: Place, text: string, draft: DraftRow | 
 /**
  * Someone who may decide presses "send" on a draft in the inbox: that is a decision too, on the
  * words as they are now. The same words approve the open request. Changed words end it, and are
- * put on record as an action of their own. Returns what to call when the sending is over.
+ * put on record as an action of their own. Returns the request it is sent on, and what to call when the sending is over.
  * Whether they may was asked before this, and is asked again at the door (deliver.ts).
  */
 export async function decideInInbox(place: Place, draft: DraftRow, text: string, by: Someone, author: string | null, open: ApprovalRow | null) {
@@ -217,13 +226,13 @@ export async function decideInInbox(place: Place, draft: DraftRow, text: string,
       const ended = await moveApproval(ws.id, open.id, "pending", late ? { status: "expired" } : { status: "cancelled", note: "the reply was changed before it was sent" });
       if (ended) await audit(ws, late ? "approval_expired" : "approval_cancelled", ended, by.id);
     }
-    row = await insertApproval({ ...approvalRow(place, { tool, input, content: text, reason: "sent by a person from the inbox", risk, permissions: ["reply:send"], draftId: draft.id, createdBy: author }), ...mine });
+    row = await putRequest(place, { tool, input, content: text, reason: "sent by a person from the inbox", risk, permissions: ["reply:send"], draftId: draft.id, createdBy: author }, mine);
   }
   if (!row) throw new ConflictError("الرد ده حد تاني بيتعامل معاه دلوقتي", "send_in_progress");
   const mineRow = row;
   await audit(ws, "approval_approved", mineRow, by.id);
 
-  return async (out: SendOutcome["status"] | "gone" | { error: unknown }) => {
+  const end = async (out: SendOutcome["status"] | "gone" | { error: unknown }) => {
     const patch =
       typeof out === "object"
         ? { status: "execution_failed" as const, error: String(out.error).slice(0, 500), error_code: "execution_failed" }
@@ -239,4 +248,5 @@ export async function decideInInbox(place: Place, draft: DraftRow, text: string,
       log.error("[approval] ending not recorded:", err);
     }
   };
+  return { approvalId: mineRow.id, end };
 }

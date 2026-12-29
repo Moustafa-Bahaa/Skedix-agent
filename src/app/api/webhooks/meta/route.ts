@@ -1,9 +1,10 @@
 import { after, NextResponse, type NextRequest } from "next/server";
-import { metaConfig } from "@/config";
+import { messageLifecycleConfig, metaConfig } from "@/config";
 import { sameText } from "@/lib/crypto";
 import { readWebhook, verifySignature, webhookDiagnostics } from "@/lib/meta/webhook";
 import { traced } from "@/lib/route";
 import { AppError, DatabaseError, ERROR_CODES } from "@/shared/errors";
+import { applyDeletions, refuseDeletion, takeDeletion } from "@/modules/events/deletions";
 import { dispatch, receive, reject, type Received } from "@/modules/events/engine";
 import { log } from "@/shared/log";
 
@@ -50,9 +51,9 @@ export const POST = traced("webhook", async (req: NextRequest) => {
     return { kind: err instanceof Error ? "error" : "unknown", code: typeof status === "number" && Number.isInteger(status) && status >= 400 && status <= 599 ? String(status) : "other" };
   };
   const diagnostics = webhookDiagnostics();
-  const { events, invalid } = readWebhook(payload, diagnostics);
+  const { events, invalid, deletions } = readWebhook(payload, diagnostics);
   const ready: Extract<Received, { row: unknown }>[] = [];
-  const intake = { unknownAccount: 0, noWorkspace: 0, duplicate: 0, invalidIntake: 0,
+  const intake = { unknownAccount: 0, noWorkspace: 0, duplicate: 0, deleted: 0, invalidIntake: 0,
     stored: 0, storageFailed: 0, rejectionLogFailed: 0 };
   let storageError: ReturnType<typeof safeFailure> | undefined;
   let rejectionError: ReturnType<typeof safeFailure> | undefined;
@@ -67,16 +68,33 @@ export const POST = traced("webhook", async (req: NextRequest) => {
         case "unknown account": intake.unknownAccount++; break;
         case "no workspace": intake.noWorkspace++; break;
         case "duplicate": intake.duplicate++; break;
+        case "deleted": intake.deleted++; break;
         case "invalid": intake.invalidIntake++; break;
         default: intake.stored++; ready.push(result); break;
       }
     } catch (err) { intake.storageFailed++; storageError ??= safeFailure(err); }
   }
-  const fields = { received: 1, verified: 1, ...diagnostics, ...intake, dispatchScheduled: ready.length,
+  // Counted, and nothing else, until MESSAGE_DELETION_INTAKE is on.
+  const erased = { deletionNotices: deletions.length, deletionsTaken: 0, deletionsRefused: 0, deletionsFailed: 0 };
+  const toErase = new Set<string>();
+  if (messageLifecycleConfig().deletionIntake) {
+    for (const { platform, accountId, read } of deletions) {
+      try {
+        if (read.kind === "invalid") { await refuseDeletion(platform, accountId, read.reason); erased.deletionsRefused++; continue; }
+        const r = await takeDeletion(read.event);
+        r.channels.forEach((id) => toErase.add(id));
+        erased.deletionsTaken++;
+        erased.deletionsRefused += r.refused;
+      } catch (err) { erased.deletionsFailed++; storageError ??= safeFailure(err); }
+    }
+  }
+  const fields = { received: 1, verified: 1, ...diagnostics, ...intake, ...erased, dispatchScheduled: ready.length,
     storageErrorKind: storageError?.kind, storageErrorCode: storageError?.code,
     rejectionErrorKind: rejectionError?.kind, rejectionErrorCode: rejectionError?.code };
-  if (intake.storageFailed || intake.rejectionLogFailed) log.error("[webhook] intake summary", undefined, fields);
+  if (intake.storageFailed || intake.rejectionLogFailed || erased.deletionsFailed) log.error("[webhook] intake summary", undefined, fields);
   else log.info("[webhook] intake summary", fields);
+  // Before the messages of the same call are worked on: one of them may be the one that is gone.
+  if (toErase.size) after(async () => { await applyDeletions(Date.now() + 60_000, [...toErase]).catch((err) => log.error("[webhook] deletions wait for the next sync", undefined, { code: safeFailure(err).code })); });
   if (ready.length) {
     after(async () => {
       let dispatched = 0;
@@ -92,6 +110,7 @@ export const POST = traced("webhook", async (req: NextRequest) => {
     });
   }
   // Acknowledged includes skipped events, as in the existing response contract.
-  if (intake.storageFailed) return NextResponse.json({ received: events.length - intake.storageFailed, failed: intake.storageFailed }, { status: 500 });
+  const failed = intake.storageFailed + erased.deletionsFailed;
+  if (failed) return NextResponse.json({ received: events.length - intake.storageFailed, failed }, { status: 500 });
   return NextResponse.json({ received: events.length });
 });

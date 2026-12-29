@@ -59,6 +59,14 @@ const EnvSchema = z.object({
   // While closed: the emails that may start a workspace anyway, with commas between them.
   SIGNUPS_ALLOWED: z.string().default("").transform((v) => v.split(",").map((x) => x.trim().toLowerCase()).filter(Boolean)),
 
+  // Private messages with versions, and the deletion of messages people unsend. Both need the SQL in
+  // supabase/proposals first. "on" and nothing else switches them on (docs/MESSAGE_LIFECYCLE_PROPOSAL.md).
+  MESSAGE_LIFECYCLE: z.string().default("").transform((v) => v.trim().toLowerCase() === "on"),
+  // Acting on Meta's deletion notices. Stays off until a real one has been seen. Does nothing without the one above.
+  MESSAGE_DELETION_INTAKE: z.string().default("").transform((v) => v.trim().toLowerCase() === "on"),
+  // Also erase the copy a workspace kept after the page left it. The owner of Skedix decides.
+  MESSAGE_DELETION_PRIOR: z.string().default("").transform((v) => v.trim().toLowerCase() === "on"),
+
   REPORT_CRON: z.string().default("0 10 * * 6"), // Saturday 10:00
   REPORT_TIMEZONE: z.string().default("Africa/Cairo"),
 }).superRefine((e, ctx) => {
@@ -115,6 +123,11 @@ export function metaConfig() {
 export function telegramConfig() {
   const e = env();
   return { botToken: e.TELEGRAM_BOT_TOKEN, botUsername: e.TELEGRAM_BOT_USERNAME, webhookSecret: e.TELEGRAM_WEBHOOK_SECRET };
+}
+
+export function messageLifecycleConfig() {
+  const e = env();
+  return { on: e.MESSAGE_LIFECYCLE, deletionIntake: e.MESSAGE_LIFECYCLE && e.MESSAGE_DELETION_INTAKE, priorWorkspaces: e.MESSAGE_DELETION_PRIOR };
 }
 
 export function signupConfig() {

@@ -56,7 +56,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
   let open: React.ReactNode = null;
   if (conv && channel) {
-    const [messages, draft, action] = await Promise.all([recentMessages(conv.id, 200), pendingDraft(conv.id), openAction(conv.id)]);
+    const [all, draft, action] = await Promise.all([recentMessages(conv.id, 200, { withDeleted: true }), pendingDraft(conv.id), openAction(conv.id)]);
+    const messages = all.filter((m) => !m.deleted_at);
+    const nothingLeft = messages.length < all.length && !messages.some((m) => m.direction === "in");
     const unknown = action?.status === "unknown" ? action : null;
     const [panel, files] = await Promise.all([copilotPanel({ ws, channel, conv, messages, draft, unknownSend: Boolean(unknown), userId: user.id }), attachmentsOf(ws, conv, messages)]);
     open = (
@@ -68,11 +70,11 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
         conv={{
           id: conv.id, kind: conv.kind, platform: conv.platform, status: conv.status, category: conv.category, contactName: conv.contact_name, postText: conv.post_text, error: conv.error, decisionReason: conv.decision_reason,
           channelName: channel.platform === "instagram" ? (channel.username ?? channel.name) : channel.name,
-          canSend: conv.kind === "comment" || canReplyPrivately(conv.last_inbound_at),
+          canSend: conv.kind === "comment" || canReplyPrivately(conv.last_inbound_at), nothingLeft,
           stuck: isStuck(conv), assignedTo: conv.assigned_to ?? null, moved: Boolean(channel.moved_at), connected: channel.status === "active",
         }}
         unknownSend={unknown && { text: unknown.text, at: unknown.started_at }}
-        messages={messages.map((m) => ({ id: m.id, out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name, files: files[m.id] ?? [] }))}
+        messages={all.map((m) => ({ id: m.id, deleted: Boolean(m.deleted_at), out: m.direction === "out", text: m.text, at: m.created_at, by: m.sent_by, author: m.author_name, files: files[m.id] ?? [] }))}
         draft={draft && { id: draft.id, text: draft.final_text ?? draft.text, confidence: draft.model === PERSON ? null : draft.confidence, failed: Boolean(draft.error), byPerson: draft.model === PERSON }}
         asks={{ typed: asks, draft: asks && (draft?.model === PERSON || !panel.approval || !mayDecide(ws, role, panel.approval.risk)) }}
         panel={panel}

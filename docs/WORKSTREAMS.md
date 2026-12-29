@@ -9,7 +9,8 @@
 | المرحلة 1: المساعد الذكي وساحة التجربة | Claude | `feat/phase-1-intelligent-agent` ← PR #31 | اندمجت واتنشرت واتجربت على الإنتاج (29 ديسمبر). الـ AI وساحة التجربة ونسخ الرسايل والاسترجاع مقفولين |
 | كومنتات بوست خرج من آخر 8 بوستات | Claude، جلسة منفصلة | `fix/comment-sync-post-window` ← PR #32 | خلصت: اندمجت واتنشرت واتأكدنا منها على الإنتاج (29 ديسمبر). لمست `lib/sync.ts` و`lib/meta/comments.ts` و`shared/types.ts`، من غير migration |
 | المرحلة 2: محرك معرفة البيزنس | Claude | `feat/phase-2-business-knowledge` ← PR #33 | اندمجت في 1ed01d6 واتنشرت حسب تقرير Claude. لمست `modules/approvals/decisions.ts` و`owner-actions.ts` و`modules/policy/explain.ts` و`shared/errors.ts` و`shared/types.ts` (`DraftSource`)، من غير migration، ومن غير لمس المزامنة |
-| Engineering Governance | ChatGPT | docs/engineering-governance | توثيق فقط، Draft PR للمراجعة |
+| Engineering Governance | ChatGPT | `docs/engineering-governance` ← PR #34 | خلصت: اندمجت في `7dcb177` واتنشرت. توثيق بس |
+| SKX-09: عدد كومنتات مش معروف | ChatGPT (الباتش)، Claude (التطبيق والتحقق) | `fix/skx09-comment-count` (محلي) | مستني المراجعة. لمس `lib/meta/comments.ts` بس |
 | Phase 3 Customer Memory | Claude بعد اعتماد المالك | لم يبدأ | قواعد الجودة والسجل إلزاميين |
 | TikTok Integration | ChatGPT | `feat/tiktok-review-callback` | لسه مترفعش وقت كتابة ده |
 | المراجعة المستقلة لـ PR #18 | ChatGPT | مراجعة على الـ PR | راجع `ab8e410` |

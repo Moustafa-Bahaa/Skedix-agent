@@ -69,13 +69,13 @@ async function fewAtATime<T>(items: T[], work: (item: T) => Promise<void>): Prom
   if (failed.length) throw failed[0];
 }
 
-/** Posts checked for new comments, newest first. `quiet`: the platform says it has no comments, so it isn't read. */
+/** Posts checked for new comments, newest first. `quiet`: only an explicit zero permits skipping Instagram comments. */
 async function recentPosts(ch: ChannelRow): Promise<{ id: string; quiet: boolean }[]> {
   const ig = ch.platform === "instagram";
   const res = await graph<Page<{ id: string; comments_count?: number }>>(`${ch.external_id}/${ig ? "media" : "posts"}`, channelToken(ch), {
     params: { limit: String(RECENT_POSTS), fields: ig ? "id,comments_count" : "id" },
   });
-  return res.data.map((p) => ({ id: p.id, quiet: ig && !p.comments_count }));
+  return res.data.map((p) => ({ id: p.id, quiet: ig && p.comments_count === 0 }));
 }
 
 /**
@@ -210,7 +210,7 @@ export async function fetchUnansweredComments(
     ch.platform === "instagram"
       ? (await graph<Page<{ id: string; comments_count?: number }>>(`${ch.external_id}/media`, token, {
           params: { limit: postsLimit, fields: "id,comments_count" },
-        })).data.filter((m) => m.comments_count)
+        })).data.filter((m) => m.comments_count !== 0)
       : (await graph<Page<{ id: string }>>(`${ch.external_id}/posts`, token, { params: { limit: postsLimit, fields: "id" } })).data;
 
   for (const post of ids) {

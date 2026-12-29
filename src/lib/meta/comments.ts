@@ -69,13 +69,13 @@ async function fewAtATime<T>(items: T[], work: (item: T) => Promise<void>): Prom
   if (failed.length) throw failed[0];
 }
 
-/** Posts checked for new comments, newest first. */
-async function recentPosts(ch: ChannelRow): Promise<string[]> {
+/** Posts checked for new comments, newest first. `quiet`: the platform says it has no comments, so it isn't read. */
+async function recentPosts(ch: ChannelRow): Promise<{ id: string; quiet: boolean }[]> {
   const ig = ch.platform === "instagram";
   const res = await graph<Page<{ id: string; comments_count?: number }>>(`${ch.external_id}/${ig ? "media" : "posts"}`, channelToken(ch), {
     params: { limit: String(RECENT_POSTS), fields: ig ? "id,comments_count" : "id" },
   });
-  return res.data.filter((p) => !ig || p.comments_count).map((p) => p.id);
+  return res.data.map((p) => ({ id: p.id, quiet: ig && !p.comments_count }));
 }
 
 /**
@@ -86,11 +86,12 @@ export async function fetchNewComments(
   ch: ChannelRow,
   sinceIso: string,
   deadline = Date.now() + 30_000,
-): Promise<{ comments: IncomingComment[]; gaps: SyncGap[] }> {
+): Promise<{ comments: IncomingComment[]; gaps: SyncGap[]; posts: string[] }> {
   const since = new Date(sinceIso).getTime();
   const comments: IncomingComment[] = [];
   const gaps: SyncGap[] = [];
-  await fewAtATime(await recentPosts(ch), async (post) => {
+  const posts = await recentPosts(ch);
+  await fewAtATime(posts.filter((p) => !p.quiet).map((p) => p.id), async (post) => {
     let after: string | null = null;
     for (let page = 0; ; page++) {
       if (page >= PAGES_PER_POST || Date.now() > deadline) {
@@ -104,7 +105,7 @@ export async function fetchNewComments(
     }
   });
   comments.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-  return { comments, gaps };
+  return { comments, gaps, posts: posts.map((p) => p.id) };
 }
 
 /** Requests one look at the replies may cost, however many of them fail. Without failures it takes one for every 50 threads. */

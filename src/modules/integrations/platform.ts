@@ -20,8 +20,8 @@ export interface OwnReplies {
  */
 export interface SocialPlatform {
   // ---- Comments ----
-  /** New comments on the channel's recent posts since a time, oldest first. What didn't fit comes back as gaps. */
-  newComments(ch: ChannelRow, sinceIso: string, deadline?: number): Promise<{ comments: IncomingComment[]; gaps: SyncGap[] }>;
+  /** New comments on the channel's recent posts since a time, oldest first. What didn't fit comes back as gaps. `posts`: the ones looked at. */
+  newComments(ch: ChannelRow, sinceIso: string, deadline?: number): Promise<{ comments: IncomingComment[]; gaps: SyncGap[]; posts: string[] }>;
   /** One page of a post's comments, newest first. `next` is null once everything newer than `since` was read. */
   commentPage(ch: ChannelRow, postId: string, after: string | null, since: number): Promise<{ events: IncomingComment[]; next: string | null }>;
   /** Top comments on recent posts that the account never answered. `done` is false when time ran out. */

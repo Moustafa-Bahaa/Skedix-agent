@@ -45,7 +45,7 @@ export type SendMode =
   | "reject"; // Meta says no
 
 export interface OwnReply { id: string; target: string; text: string; at: string; /** The page token it was sent with. */ token?: string }
-export interface MetaComment { id: string; text: string; at: string; name?: string }
+export interface MetaComment { id: string; text: string; at: string; name?: string; /** The post it is on. The first one, if not said. */ post?: string }
 
 export class World {
   fake = new FakePostgrest();
@@ -54,8 +54,10 @@ export class World {
   /** Whether Meta's read API shows the replies we posted. */
   readable = true;
   comments: MetaComment[] = [];
-  /** The account's posts. Every comment is on the first one. */
+  /** The account's posts, newest first. */
   posts = ["POST1"];
+  /** What Meta answers when the comments of a post are read, by post id. */
+  postFault: Record<string, { code: number; message: string }> = {};
   /** Comments Meta answers with an error for, by id. */
   unreadable: Record<string, { code: number; message: string }> = {};
   /** Replies of other people under a comment, before the account's own: Meta shows 50 at a time. */
@@ -148,7 +150,7 @@ export class World {
     const edge = parts[1];
     if (this.listFault && ["media", "posts", "comments"].includes(edge)) return Response.json({ error: { message: "limit reached", code: 4 } }, { status: 400 });
     if (url.searchParams.get("after") === "EXPIRED") return Response.json({ error: { message: "Invalid cursor", code: 100 } }, { status: 400 });
-    if (edge === "media" || edge === "posts") return Response.json({ data: this.posts.map((id) => ({ id, comments_count: Math.max(this.comments.length, this.posts.length > 1 ? 1 : 0) })) });
+    if (edge === "media" || edge === "posts") return Response.json({ data: this.posts.slice(0, Number(url.searchParams.get("limit") ?? 25)).map((id) => ({ id, comments_count: Math.max(this.comments.length, this.posts.length > 1 ? 1 : 0) })) });
     if (edge === "conversations" && !url.searchParams.has("user_id")) {
       if (this.threadsFault) return Response.json({ error: this.threadsFault }, { status: 400 });
       return Response.json({
@@ -163,7 +165,8 @@ export class World {
       return Response.json({ data: [{ id: "T1", messages: { data: own.map((s) => ({ id: s.id, message: s.text, created_time: s.at, from })) } }] });
     }
     if (edge === "comments") {
-      const all = (parts[0] === this.posts[0] ? [...this.comments] : []).sort((a, b) => b.at.localeCompare(a.at));
+      if (this.postFault[parts[0]]) return Response.json({ error: this.postFault[parts[0]] }, { status: 400 });
+      const all = this.comments.filter((c) => (c.post ?? this.posts[0]) === parts[0]).sort((a, b) => b.at.localeCompare(a.at));
       const start = Number(url.searchParams.get("after") ?? 0);
       const page = all.slice(start, start + 50);
       const more = start + 50 < all.length;

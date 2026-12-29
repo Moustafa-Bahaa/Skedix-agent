@@ -11,8 +11,13 @@
 5. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): الكود وحدوده. و[docs/SECURITY.md](docs/SECURITY.md) و[docs/OPERATIONS.md](docs/OPERATIONS.md).
 6. [docs/DEPLOY_PLAN.md](docs/DEPLOY_PLAN.md): النشر والرجوع، خطوة خطوة.
 
+7. [docs/ENGINEERING_STANDARDS.md](docs/ENGINEERING_STANDARDS.md): قواعد الجودة الإلزامية لكل مرحلة.
+8. [docs/TECHNICAL_DEBT.md](docs/TECHNICAL_DEBT.md): سجل الديون التقنية وشروط إغلاقها.
+
 ## ممنوع من غير موافقة صريحة من صاحب المشروع على الخطوة نفسها
 
+- Push أو فتح PR من غير موافقة محددة على الفرع والنطاق.
+- تفعيل AI أو خصائص مقفولة، أو شراء/تغيير استضافة أو DNS أو billing.
 - Merge في `main`. **الدمج بينشر على الإنتاج لوحده.**
 - تشغيل migration على قاعدة الإنتاج، أو تعديل بياناتها أو إعداداتها.
 - Deploy، أو تغيير إعدادات Vercel أو Supabase أو ميتا.

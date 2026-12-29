@@ -4,16 +4,18 @@
 
 | المسار | المسؤول | الفرع | الحالة |
 |---|---|---|---|
-| استقرار النسخة الحالية، والأمان، والاختبارات | Claude | `fix-high-isolation-approvals` ← PR #18 (Draft) | شغال |
-| تكامل المرحلة 0: وضع المراقبة + الرسايل بنسخ + الاسترجاع | Claude | `integration/phase-0-observe-recovery` (محلي) | جاهز للمراجعة. بيشمل PR #20 لـ#28، فمتدمجش الاتنين |
+| استقرار النسخة الحالية، والأمان، والاختبارات | Claude | `fix-high-isolation-approvals` ← PR #18 (historical) | سجل قديم، مش مسار نشط |
+| تكامل المرحلة 0: وضع المراقبة + الرسايل بنسخ + الاسترجاع | Claude | `integration/phase-0-observe-recovery` ← PR #30 | اندمج؛ الفروع المتراكبة تاريخية، متدمجهاش تاني |
 | المرحلة 1: المساعد الذكي وساحة التجربة | Claude | `feat/phase-1-intelligent-agent` ← PR #31 | اندمجت واتنشرت واتجربت على الإنتاج (29 ديسمبر). الـ AI وساحة التجربة ونسخ الرسايل والاسترجاع مقفولين |
 | كومنتات بوست خرج من آخر 8 بوستات | Claude، جلسة منفصلة | `fix/comment-sync-post-window` ← PR #32 | خلصت: اندمجت واتنشرت واتأكدنا منها على الإنتاج (29 ديسمبر). لمست `lib/sync.ts` و`lib/meta/comments.ts` و`shared/types.ts`، من غير migration |
-| المرحلة 2: محرك معرفة البيزنس | Claude | `feat/phase-2-business-knowledge` ← PR مسودة | مستنية المراجعة المستقلة. لمست `modules/approvals/decisions.ts` و`owner-actions.ts` و`modules/policy/explain.ts` و`shared/errors.ts` و`shared/types.ts` (`DraftSource`)، من غير migration، ومن غير لمس المزامنة |
+| المرحلة 2: محرك معرفة البيزنس | Claude | `feat/phase-2-business-knowledge` ← PR #33 | اندمجت في 1ed01d6 واتنشرت حسب تقرير Claude. لمست `modules/approvals/decisions.ts` و`owner-actions.ts` و`modules/policy/explain.ts` و`shared/errors.ts` و`shared/types.ts` (`DraftSource`)، من غير migration، ومن غير لمس المزامنة |
+| Engineering Governance | ChatGPT | docs/engineering-governance | توثيق فقط، Draft PR للمراجعة |
+| Phase 3 Customer Memory | Claude بعد اعتماد المالك | لم يبدأ | قواعد الجودة والسجل إلزاميين |
 | TikTok Integration | ChatGPT | `feat/tiktok-review-callback` | لسه مترفعش وقت كتابة ده |
 | المراجعة المستقلة لـ PR #18 | ChatGPT | مراجعة على الـ PR | راجع `ab8e410` |
 | القرارات، والموافقات، والمفاتيح، وإعدادات الخدمات | صاحب المشروع (Moustafa) | | |
 
-Claude مبيلمسش TikTok. وChatGPT مبيعدلش على فرع Claude، بيكتب ملاحظاته على الـ PR.
+قواعد الجودة: [ENGINEERING_STANDARDS.md](ENGINEERING_STANDARDS.md). سجل الديون: [TECHNICAL_DEBT.md](TECHNICAL_DEBT.md). PR #19 القديم مش معتمد للدمج. Claude مبيلمسش TikTok. وChatGPT مبيعدلش على فرع Claude، بيكتب ملاحظاته على الـ PR.
 
 ## ملفات مشتركة: نسّق قبل ما تلمسها
 
@@ -34,7 +36,7 @@ Claude مبيلمسش TikTok. وChatGPT مبيعدلش على فرع Claude، ب
 | الرقم | صاحبه | الحالة |
 |---|---|---|
 | `0001` لـ`0013` | | على الإنتاج |
-| `0014` | Claude | في PR #18. **مش على الإنتاج** |
+| `0014` | Claude | على الإنتاج حسب HANDOFF وتقرير النشر؛ مفيش SQL جديد هنا |
 | `0015` | محجوز لـ TikTok (ChatGPT) | لسه |
 | `0016` | Claude: ملاحظات M1 وM11 وL3 وL4 | لسه |
 

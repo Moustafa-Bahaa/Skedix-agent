@@ -14,6 +14,13 @@
 | التسجيل | **مقفول في Supabase من 28 ديسمبر** (الخطوة 1) |
 | متغيرات Vercel | كل المفاتيح Production بس من 28 ديسمبر |
 
+## وضع المراقبة (29 ديسمبر، `fix/p0-observe-mode`، لسه مش على الإنتاج)
+
+- `PROCESSING_MODE`: كلمة `full` بالظبط بتشغّل الـ AI والردود التلقائية. أي حاجة تانية، أو من غيره خالص، يبقى `observe`: استقبال وتخزين ورد يدوي بس.
+- الأبواب التلاتة بتتأكد بنفسها: `lib/llm/index.ts` و`lib/outbound.ts` و`lib/moderation.ts`. أي باب جديد لمزود AI أو للعملاء لازم يعمل زيهم.
+- اللي بيوصل في `observe` بياخد `needs_owner` و`REASON.observed`، وبيفضل كده بعد الرجوع لـ `full`.
+- مفيش migration. الاختبارات: `tests/observe-mode` و`tests/processing-mode`.
+
 ## commits مهمة على PR #18
 
 | Commit | فيه إيه | مراجعة مستقلة |

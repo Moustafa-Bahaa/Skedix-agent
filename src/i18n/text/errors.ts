@@ -67,6 +67,8 @@ export const errors = text<Words>(
     connect_partial: "فيه صفحات ماتربطتش.",
     telegram_not_ready: "بوت تليجرام لسه متظبطش على السيرفر.",
     not_configured: "الخدمة دي لسه متظبطتش على السيرفر.",
+    ai_disabled: "وضع المراقبة مفعّل، فالذكاء الاصطناعي متوقف مؤقتًا. تقدر تكتب بنفسك عادي.",
+    automation_disabled: "وضع المراقبة مفعّل، فالردود التلقائية متوقفة مؤقتًا. تقدر ترد بنفسك من صندوق الوارد.",
     internal: "حصلت مشكلة عندنا، جرّب تاني بعد شوية.",
   },
   {
@@ -131,6 +133,8 @@ export const errors = text<Words>(
     connect_partial: "Some pages weren't connected.",
     telegram_not_ready: "The Telegram bot isn't set up on the server yet.",
     not_configured: "This service isn't set up on the server yet.",
+    ai_disabled: "Observe mode is active, so AI is paused for now. You can still write it yourself.",
+    automation_disabled: "Observe mode is active, so automatic replies are paused for now. You can still answer from the inbox.",
     internal: "Something went wrong on our side. Try again in a little while.",
   },
 );

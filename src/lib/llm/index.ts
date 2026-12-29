@@ -3,6 +3,7 @@ import { llmConfig } from "@/config";
 import { classifyFailure } from "@/modules/events/failures";
 import { unlessAborted } from "@/shared/abort";
 import { recordLlmCall } from "../llm-log";
+import { requireAi } from "../processing-mode";
 import { claudeProvider } from "./claude";
 import { geminiProvider } from "./gemini";
 import { AiRefusalError, type LlmProvider, type ProviderName, type StructuredArgs, type StructuredResult } from "./types";
@@ -33,8 +34,9 @@ async function limited<T>(call: (signal: AbortSignal) => Promise<T>, own?: Abort
   }
 }
 
-/** One call, timed and put on record however it ends. */
+/** One call, timed and put on record however it ends. In observe mode there is no call: this is the only way to a provider. */
 async function call<S extends z.ZodType>(how: "write" | "fast", args: StructuredArgs<S>): Promise<StructuredResult<z.infer<S>>> {
+  requireAi();
   const { provider: name, ...models } = llmConfig();
   const about = { purpose: args.purpose, provider: name };
   const asked = how === "write" ? models[name].writerModel : models[name].fastModel;

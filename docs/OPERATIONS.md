@@ -14,8 +14,9 @@
 | `META_APP_SECRET` | جدًا | أيوه | توقيع الـ webhook وطلبات ميتا |
 | `META_WEBHOOK_VERIFY_TOKEN` | أيوه | أيوه | تأكيد عنوان الـ webhook |
 | `META_LOGIN_CONFIG_ID`, `META_LOGIN_SCOPES`, `META_GRAPH_VERSION` | لا | لا | صلاحيات الربط ونسخة الـ API |
+| `PROCESSING_MODE` | لا | لا | `full` بالظبط بتشغّل الـ AI والردود التلقائية. فاضي أو ناقص أو أي قيمة تانية = `observe`: استقبال وتخزين ورد يدوي بس، ومن غير مفتاح AI |
 | `AI_PROVIDER` | لا | لا | `gemini` أو `claude` |
-| `GEMINI_API_KEY` أو `ANTHROPIC_API_KEY` | جدًا | بتاع المزود المختار | الموديل |
+| `GEMINI_API_KEY` أو `ANTHROPIC_API_KEY` | جدًا | بتاع المزود المختار، في `full` بس | الموديل |
 | `GEMINI_*_MODEL`, `CLAUDE_*_MODEL` | لا | لا | أسماء الموديلات. لو غيرت واحد ضيف سعره في `cost.ts` |
 | `CRON_SECRET` | أيوه | أيوه | من غيره الجدولة بترد 401 |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`, `TELEGRAM_WEBHOOK_SECRET` | أيوه | لا | التنبيهات |

@@ -1,5 +1,6 @@
 import { after, NextResponse } from "next/server";
 import { apiError, requireApi } from "@/lib/auth";
+import { requireAi } from "@/lib/processing-mode";
 import { limitRate } from "@/lib/rate-limit";
 import { traced } from "@/lib/route";
 import { generateWeeklyReport } from "@/modules/analytics/weekly-report";
@@ -13,6 +14,7 @@ export const maxDuration = 300;
 export const POST = traced("report", async () => {
   try {
     const { ws } = await requireApi();
+    requireAi();
     await limitRate("report", ws.id);
     after(async () => {
       try {

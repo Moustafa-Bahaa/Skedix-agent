@@ -14,6 +14,7 @@ import {
   takeEvent,
 } from "@/lib/event-log";
 import { brandOf, matchesAutomation } from "@/lib/brand";
+import { observing } from "@/lib/processing-mode";
 import { REASON } from "@/modules/conversations/rules";
 import { enqueueQuietly } from "@/modules/jobs/queue";
 import { AppError } from "@/shared/errors";
@@ -155,10 +156,17 @@ const queueFor = (ws: WorkspaceRow, type: IncomingEvent["type"], text: string) =
  * Stores a comment in the queue without running the agent. The sync works through the queue
  * a few at a time (processBacklog), so hundreds of comments don't turn into hundreds of AI
  * calls or replies in one go. Returns false if it was known, or not valid.
+ * Observe mode has no such calls: the comment goes to the owner at once, and the queue stays empty.
  */
 export async function enqueue(ev: IncomingComment, source: EventSource, place: Place, queue: string = queueFor(place.ws, ev.type, ev.text)): Promise<boolean> {
-  const r = await receive(ev, source, { place, queue });
+  const observe = observing();
+  const r = await receive(ev, source, { place, ...(observe ? {} : { queue }) });
   if (r.skipped !== undefined) return false;
+  if (observe) {
+    // It is stored: if this fails, recoverClaims finds the conversation.
+    await dispatch(r).catch((err) => log.error(`[events] ${r.row.id} stored, not handed over:`, err));
+    return true;
+  }
   await closeIfAnswered(r);
   return true;
 }
@@ -193,9 +201,10 @@ async function resumeOne({ ws, channel }: Place, old: EventRow): Promise<"resume
     return "gave up";
   }
   const event = read.data;
-  const r = await intoInbox({ ws, channel }, row, event, event.direction === "in" ? queueFor(ws, event.type, event.content) : undefined);
+  const queued = event.direction === "in" && !observing();
+  const r = await intoInbox({ ws, channel }, row, event, queued ? queueFor(ws, event.type, event.content) : undefined);
   if (r.skipped !== undefined) return "known";
-  if (event.direction === "out") await dispatch(r); // the owner's own message: only closes the conversation
+  if (!queued) await dispatch(r); // the owner's own message, which only closes the conversation; or observe mode, as in enqueue
   else await closeIfAnswered(r);
   return "resumed";
 }

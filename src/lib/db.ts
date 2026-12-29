@@ -339,7 +339,7 @@ export async function messageTime(id: string): Promise<string | null> {
 }
 
 /** Atomically moves a conversation from one status to another. False if it is no longer in `from`. */
-export async function claimStatus(id: string, from: ConversationStatus, patch: Partial<Pick<ConversationRow, "status" | "decision_reason">>): Promise<boolean> {
+export async function claimStatus(id: string, from: ConversationStatus, patch: Partial<Pick<ConversationRow, "status" | "decision_reason" | "error">>): Promise<boolean> {
   const rows = check(await db().from("conversations").update(patch).eq("id", id).eq("status", from).select("id")) as { id: string }[];
   return rows.length === 1;
 }

@@ -23,6 +23,7 @@ import {
   usedExternalIds,
 } from "./db";
 import { dropPendingDraft } from "./drafts";
+import { requirePerson } from "./processing-mode";
 
 /**
  * The only way a reply leaves Skedix.
@@ -126,8 +127,10 @@ export interface SendRequest {
 /**
  * Claims the intent, then sends. Throws only when the reply certainly was not posted
  * (and may be tried again); every other ending is in the returned status.
+ * In observe mode only a reply that a named person sends gets past the first line.
  */
 export async function sendOnce(r: SendRequest): Promise<SendOutcome> {
+  requirePerson(r.kind === "owner_reply" && Boolean(r.actor && r.approvedBy));
   const { ws, channel, conv, target } = r;
   // Instagram only accepts replies to the top comment; Facebook can answer the exact comment.
   const targetId =

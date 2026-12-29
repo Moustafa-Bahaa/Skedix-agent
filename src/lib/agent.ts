@@ -34,6 +34,7 @@ import {
 import { dropPendingDraft, insertDraft } from "./drafts";
 import { failMessageEvent, settleMessageEvent } from "./event-log";
 import { publicName, restrictedLink } from "./links";
+import { observing, requireAi, requirePerson } from "./processing-mode";
 import { autoKey, blockedByEarlierSend, markAnsweredOnPlatform, recoverSends, SEND_LEASE_MS, sendOnce, settleFromPlatform } from "./outbound";
 
 /** For modules/events, which never reaches the sending side itself. */
@@ -97,6 +98,7 @@ export async function releaseWaiting(ws: WorkspaceRow, channel: ChannelRow) {
  * hourly limit, empty comments closed, and at most `maxAi` comments sent to the agent.
  * Private messages whose processing was cut off come first; the comment rules don't
  * apply to them, and they always end as a draft.
+ * In observe mode the whole queue goes to the owner instead (leaveToOwner), so nothing is left in it.
  */
 export async function processBacklog(
   ws: WorkspaceRow,
@@ -111,6 +113,8 @@ export async function processBacklog(
   let quick = 0;
   let ai = 0;
   let closed = 0;
+  let parked = 0;
+  const observe = observing();
   if (!queued.length) return { quick, ai, closed };
   let quickLeft = Math.max(
     0,
@@ -127,10 +131,10 @@ export async function processBacklog(
       closed++;
       continue;
     }
-    const rule = isComment ? matchQuickReply(msg.text, brand.quickReplies) : null;
-    const wordless = isComment && isWordless(msg.text, brand.skip);
+    const rule = isComment && !observe ? matchQuickReply(msg.text, brand.quickReplies) : null;
+    const wordless = isComment && !observe && isWordless(msg.text, brand.skip);
     if (rule && quickLeft <= 0) continue; // waits for next hour's allowance
-    if (!rule && !wordless && ai >= maxAi) continue;
+    if (!observe && !rule && !wordless && ai >= maxAi) continue;
     // Claim it, so two overlapping runs never answer the same comment twice.
     if (!(await claimConversation(conv.id, REASON.backlog, `${REASON.working}${new Date().toISOString()}`))) continue;
     conv.decision_reason = REASON.backlog;
@@ -152,7 +156,8 @@ export async function processBacklog(
     }
     await updateConversation(conv.id, { decision_reason: null });
     // Old comments never get an automatic AI reply: they wait for the owner's approval.
-    ai++;
+    if (observe) parked++;
+    else ai++;
     // A failure is already recorded on the conversation; it must not hold up the rest of the queue.
     try {
       const r = await processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg);
@@ -163,7 +168,7 @@ export async function processBacklog(
       log.error(`[backlog] conversation ${conv.id} failed:`, err);
     }
   }
-  return { quick, ai, closed };
+  return { quick, ai, closed, ...(parked ? { parked } : {}) };
 }
 
 async function handleComment(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow, ev: NormalizedEvent) {
@@ -199,6 +204,7 @@ async function handleMessage(ws: WorkspaceRow, channel: ChannelRow, conv: Conver
  * One run at a time holds the message; a run that is cut off leaves an expired lease behind.
  * If the owner answers or closes the conversation meanwhile, the run gives way.
  * `draftOnly`: the owner asked for a draft, so nothing is sent and no fixed rule applies.
+ * In observe mode the agent is never started: see leaveToOwner.
  */
 export async function processConversation(
   ws: WorkspaceRow,
@@ -209,12 +215,14 @@ export async function processConversation(
 ): Promise<{ status: string }> {
   // `channel` may be from before the page was disconnected or went to another workspace.
   if ((await findOwnChannel(ws.id, conv.channel_id))?.status !== "active") return { status: "not_connected" };
+  if (o.draftOnly) requireAi();
   if (!(await claimMessage(msg, SEND_LEASE_MS))) return { status: "in_progress" };
   try {
     if (await blockedByEarlierSend(ws, channel, conv, msg)) return { status: "earlier_send" };
     const start = await getConversation(conv.id);
     if (!o.draftOnly && settledByOwner(start)) return { status: "answered" };
     const now = { ...conv, ...start, decision_reason: conv.decision_reason };
+    if (observing()) return await leaveToOwner(ws, channel, now, msg);
     const ownerActed = ownerWatch(start);
     if (!o.draftOnly) {
       const handled = await beforeAgent(ws, channel, now, msg);
@@ -224,6 +232,22 @@ export async function processConversation(
   } finally {
     await releaseMessage(msg.id).catch((err) => log.error("[agent] lease not released:", err));
   }
+}
+
+/**
+ * Observe mode: the message is in the inbox, and a person takes it from there. Only the rules that
+ * close a comment here, without telling anyone, still apply (spam, and no words). It doesn't go back
+ * to the queue, so switching to full mode later doesn't bring it to the agent.
+ */
+async function leaveToOwner(ws: WorkspaceRow, channel: ChannelRow, conv: ConversationRow, msg: MessageRow): Promise<{ status: string }> {
+  const brand = brandOf(ws);
+  if (conv.kind === "comment" && (spamReason(msg.text, brand.spam) || !matchQuickReply(msg.text, brand.quickReplies))) {
+    const closed = await handleFixedRules(ws, channel, conv, msg, brand);
+    if (closed) return closed;
+  }
+  // Only from the state it was read in: whoever answered or closed it meanwhile goes first.
+  if (await claimStatus(conv.id, conv.status, { status: "needs_owner", error: null, decision_reason: REASON.observed })) return { status: "observed" };
+  return { status: settledByOwner(await getConversation(conv.id)) ? "answered" : "observed" };
 }
 
 /** The fixed layer in front of the agent, for comments only. Null: the agent should handle it. */
@@ -305,6 +329,7 @@ async function sendQuickReply(
  * (before the rule existed). At most `limit` per call, spaced out.
  */
 export async function backfillQuickReplies(ws: WorkspaceRow, limit = 20, deadline = Date.now() + 50_000) {
+  requirePerson(false); // replies to many people at once, in nobody's name
   const brand = brandOf(ws);
   const convs = await listAutoClosedComments(ws.id, new Date(Date.now() - DAY_MS).toISOString(), 200);
   let sent = 0;

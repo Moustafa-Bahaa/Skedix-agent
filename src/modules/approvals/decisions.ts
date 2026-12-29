@@ -3,6 +3,7 @@ import { brandOf } from "@/lib/brand";
 import { findConversation, findOwnChannel, getConversation, getDraft, lastInboundMessage, pendingDraft, updateConversation, updateDraft } from "@/lib/db";
 import { dropDraft } from "@/lib/drafts";
 import type { SendOutcome } from "@/lib/outbound";
+import { observing } from "@/lib/processing-mode";
 import type { Classification } from "@/modules/conversations/classification";
 import { canReplyPrivately, REASON, settledByOwner } from "@/modules/conversations/rules";
 import { dropQuietly, enqueueQuietly } from "@/modules/jobs/queue";
@@ -131,6 +132,8 @@ async function carryOut(ws: WorkspaceRow, a: ApprovalRow, by: string | null, reg
     // A reply that went out is marked by lib/outbound.ts first.
     if (moved || (used && patch.status === "executed")) await audit(ws, `approval_${patch.status}`, a, by, patch.error_code ? { code: patch.error_code } : {});
   };
+  // Left over from a call that was cut off. The draft stays, for someone to send from the inbox.
+  if (!by && observing()) return settle({ status: "cancelled", note: "observe mode: nothing is carried out without a person" });
   const conv = await findConversation(ws.id, a.conversation_id);
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
   const place = conv && channel ? { ws, channel, conv, msg: await lastInboundMessage(conv.id) } : null;

@@ -7,6 +7,7 @@ import { requirePage } from "@/lib/auth";
 import { countBuckets, countFocus, findConversation, findOwnChannel, listChannels, openAction, pendingDraft, recentMessages } from "@/lib/db";
 import { listMembers } from "@/lib/members";
 import { PERSON } from "@/modules/approvals/authority";
+import { outrun } from "@/modules/approvals/deliver";
 import { canReplyPrivately, isStuck } from "@/modules/conversations/rules";
 import { attachmentsOf, copilotPanel } from "@/modules/copilot/panel";
 import { inboxPage, inboxQuery, rowOf } from "@/modules/inbox/list";
@@ -56,7 +57,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
   const channel = conv && (await findOwnChannel(ws.id, conv.channel_id));
   let open: React.ReactNode = null;
   if (conv && channel) {
-    const [messages, draft, action] = await Promise.all([recentMessages(conv.id, 200), pendingDraft(conv.id), openAction(conv.id)]);
+    const [messages, waiting, action] = await Promise.all([recentMessages(conv.id, 200), pendingDraft(conv.id), openAction(conv.id)]);
+    // Not offered as an answer when it can't be sent as one. It stays on record.
+    const draft = waiting && outrun(waiting, messages.filter((m) => m.direction === "in").at(-1) ?? null) ? null : waiting;
     const unknown = action?.status === "unknown" ? action : null;
     const [panel, files] = await Promise.all([copilotPanel({ ws, channel, conv, messages, draft, unknownSend: Boolean(unknown), userId: user.id }), attachmentsOf(ws, conv, messages)]);
     open = (

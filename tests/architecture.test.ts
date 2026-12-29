@@ -82,6 +82,16 @@ describe("dependency boundaries", () => {
     expect(calls.sort()).toEqual(["lib/meta/graph.ts", "lib/meta/index.ts", "lib/outbound.ts", "modules/integrations/platform.ts"]);
   });
 
+  it("observe mode is checked at every door, and only a person's own action is sent as one", () => {
+    const starts = (f: string, fn: string, check: string) => expect(text.get(f)!.split(fn)[1]?.split("{\n").slice(1).join("{\n").trimStart().startsWith(check), f).toBe(true);
+    starts("lib/llm/index.ts", "async function call<", "requireAi();");
+    starts("lib/outbound.ts", "export async function sendOnce(", "requirePerson(");
+    starts("lib/moderation.ts", "export async function hideOnce(", "requirePerson(");
+    expect(files.filter((f) => /kind: "owner_reply"/.test(text.get(f)!))).toEqual(["modules/approvals/deliver.ts"]);
+    expect(files.filter((f) => /\bsendDecidedReply\(/.test(text.get(f)!)).sort()).toEqual(["modules/approvals/deliver.ts", "modules/approvals/owner-actions.ts", "modules/tools/catalog/replies.ts"]);
+    expect(files.filter((f) => /\bhideComment\(ch|\.hideComment\(/.test(text.get(f)!)).sort()).toEqual(["lib/meta/graph.ts", "lib/moderation.ts", "modules/integrations/platform.ts"]);
+  });
+
   it("every event comes in through modules/events/engine.ts, which never sends", () => {
     const only = (names: RegExp, ...where: string[]) => expect(files.filter((f) => names.test(text.get(f)!) && !where.includes(f)).sort()).toEqual([]);
     only(/\b(takeEvent|linkEvent|recordRejected)\b/, "lib/event-log.ts", "modules/events/engine.ts");

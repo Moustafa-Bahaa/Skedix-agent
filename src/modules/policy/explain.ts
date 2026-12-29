@@ -51,6 +51,8 @@ const EXACT: Record<string, [ar: string, en: string]> = {
   "the owner answered or closed it meanwhile": ["حد من الفريق رد أو قفلها في نفس الوقت", "Someone on the team answered or closed it at the same time"],
   "written by a member: an admin decides": ["كتبه عضو في الفريق، ومحتاج موافقة أدمن", "Written by a team member, so an admin has to approve it"],
   "the page moved to another workspace": ["الصفحة اتنقلت لمساحة شغل تانية", "The page moved to another workspace"],
+  "observe: waiting for a person": ["وصلت ووضع المراقبة مفعّل، فمستنية رد من شخص", "It came in while observe mode was active, so it waits for a person"],
+  "observe mode: nothing is carried out without a person": ["وضع المراقبة مفعّل، فمفيش حاجة بتتنفذ لوحدها. ابعته بنفسك من صندوق الوارد", "Observe mode is active, so nothing is carried out by itself. Send it yourself from the inbox"],
   "spam (ai)": ["سبام مؤكد", "Certainly spam"],
 };
 

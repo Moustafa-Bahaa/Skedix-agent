@@ -44,11 +44,9 @@ export function valuesOf(k: Entry): Values {
   const p = k.data as ProductData;
   const y = k.data as PolicyData;
   const q = k.data as { also?: string[]; words?: string[] };
-  // A draft and something put away keep their state in their dates: those are no dates of the owner's.
-  const dated = k.state !== "draft" && k.state !== "archived";
   return {
     ...blank(formFor(k)), id: k.id, version: k.version, state: k.state, title: k.title, body: k.body, source: k.source_ref ?? "",
-    from: dated ? toDay(k.valid_from) : "", until: k.state === "archived" ? "" : toDay(k.valid_until),
+    from: toDay(k.dates.from), until: toDay(k.dates.until),
     amount: num(p.amount), currency: p.currency ?? y.fee?.currency ?? "EGP", per: p.per ?? "", aliases: p.aliases?.join("، ") ?? "", sku: p.sku ?? "", url: p.url ?? "",
     stock: p.availability ?? (p.available === false ? "unavailable" : "unknown"), many: Boolean(p.variants?.length), rows: p.variants?.map((v) => ({ name: v.name, amount: num(v.amount), stock: v.availability ?? "unknown", sku: v.sku })) ?? [],
     areas: y.areas?.join("، ") ?? "", min: num(y.days?.min), max: num(y.days?.max), fee: num(y.fee?.amount), free: num(y.freeOver), methods: y.methods?.join("، ") ?? "", conditions: y.conditions?.join("\n") ?? "", exceptions: y.exceptions?.join("\n") ?? "",
@@ -61,9 +59,9 @@ const some = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).fi
 const n = (x: string) => (x.trim() === "" ? undefined : Number(x));
 
 /** What a problem is, by the name of its sentence (text/knowledge.ts, `bad`), and by the field it belongs to. */
-export type Bad = { field: "price" | "rows" | "body" | "days" | "fee" | "from"; why: "price" | "twice" | "empty" | "days" | "fee" | "draftStart" };
+export type Bad = { field: "price" | "rows" | "body" | "days" | "fee"; why: "price" | "twice" | "empty" | "days" | "fee" };
 
-export function problemsIn(v: Values, draft: boolean): Bad[] {
+export function problemsIn(v: Values): Bad[] {
   const out: Bad[] = [];
   if (v.many && v.amount.trim() && v.rows.some((r) => r.amount.trim())) out.push({ field: "price", why: "price" });
   const names = v.rows.map((r) => r.name.trim().toLowerCase()).filter(Boolean);
@@ -74,7 +72,6 @@ export function problemsIn(v: Values, draft: boolean): Bad[] {
     if (v.min.trim() && v.max.trim() && Number(v.min) > Number(v.max)) out.push({ field: "days", why: "days" });
     if (v.free.trim() && !v.fee.trim()) out.push({ field: "fee", why: "fee" });
   }
-  if (draft && v.from) out.push({ field: "from", why: "draftStart" });
   return out;
 }
 

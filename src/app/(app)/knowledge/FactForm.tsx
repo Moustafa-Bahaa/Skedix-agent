@@ -31,7 +31,7 @@ export default function FactForm({ start, onDone }: { start: Values; onDone: () 
   const conditional = product || isPolicy(f);
 
   async function save(draft: boolean) {
-    const problems = problemsIn(v, draft);
+    const problems = problemsIn(v);
     setBad(problems);
     if (problems.length) return;
     const item = toInput(v, draft);
@@ -169,7 +169,7 @@ export default function FactForm({ start, onDone }: { start: Values; onDone: () 
         )}
         {(f === "faq" || f === "business") && <Textarea label={t.also} hint={t.alsoHint} rows={2} value={v.also} onChange={(e) => set({ also: e.target.value })} />}
 
-        <details open={Boolean(v.from || v.source || (v.until && f !== "offer") || v.exceptions || v.appliesTo || v.sku || v.url || (product && v.conditions) || why("from"))}>
+        <details open={Boolean(v.from || v.source || (v.until && f !== "offer") || v.exceptions || v.appliesTo || v.sku || v.url || (product && v.conditions))}>
           <summary>{conditional ? t.more : t.when}</summary>
           <div className={s.form}>
             {isPolicy(f) && f !== "policy" && (
@@ -186,7 +186,7 @@ export default function FactForm({ start, onDone }: { start: Values; onDone: () 
                   <Input label={t.link} type="url" dir="ltr" maxLength={500} placeholder="https://" value={v.url} onChange={(e) => set({ url: e.target.value })} />
                 </>
               )}
-              <Input label={t.from} type="date" error={why("from")} value={v.from} onChange={(e) => set({ from: e.target.value })} />
+              <Input label={t.from} type="date" value={v.from} onChange={(e) => set({ from: e.target.value })} />
               {f !== "offer" && <Input label={t.until} type="date" min={v.from || undefined} value={v.until} onChange={(e) => set({ until: e.target.value })} />}
               <Input label={t.source} maxLength={500} dir="auto" value={v.source} onChange={(e) => set({ source: e.target.value })} />
             </Fields>

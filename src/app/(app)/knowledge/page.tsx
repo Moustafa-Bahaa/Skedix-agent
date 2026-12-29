@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
 const SECTIONS = ["overview", "facts", "rules", "documents", "notes", "tester"] as const;
 
 export default async function KnowledgePage({ searchParams }: { searchParams: Promise<{ s?: string; item?: string; add?: string }> }) {
-  const [{ ws, role }, sp, t] = await Promise.all([requirePage(), searchParams, getText(knowledge)]);
+  const [{ ws, role, user }, sp, t] = await Promise.all([requirePage(), searchParams, getText(knowledge)]);
   const on = SECTIONS.find((x) => x === sp.s) ?? "overview";
   const canEdit = role !== "member";
   const isRule = (kind: string) => (RULE_KINDS as readonly string[]).includes(kind);
@@ -46,7 +46,7 @@ export default async function KnowledgePage({ searchParams }: { searchParams: Pr
       {on === "tester" && (
         <>
           <p style={{ color: "var(--color-text-muted)" }}>{t.about.tester}</p>
-          {canEdit ? <Tester /> : <Notice>{t.tester.member}</Notice>}
+          {canEdit ? <Tester scope={`${user.id}:${ws.id}`} /> : <Notice>{t.tester.member}</Notice>}
         </>
       )}
       {on === "facts" && (

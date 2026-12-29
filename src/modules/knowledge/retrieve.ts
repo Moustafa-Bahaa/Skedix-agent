@@ -4,8 +4,8 @@ import { keywords } from "@/lib/words";
 import type { DraftSource, KnowledgeRow } from "@/shared/types";
 import type { Question } from "./evidence";
 import { inspect, type Inspection } from "./inspect";
-import { documentState, productOf, RULE_KINDS, usable, type WorkspaceRules } from "./item";
-import { markOf, rankKnowledge, rulesFrom, searchWords, type Snippet } from "./rank";
+import { documentState, markOf, productOf, RULE_KINDS, stateOf, type State, type WorkspaceRules } from "./item";
+import { rankKnowledge, rulesFrom, searchWords, type Snippet } from "./rank";
 
 export type { Snippet } from "./rank";
 
@@ -28,22 +28,24 @@ export async function searchKnowledge(workspaceId: string, brand: BrandProfile, 
 }
 
 /**
- * What a draft was written from and is no longer so: edited since, put away, ended, or gone. A draft holds the
- * words of its day, so it can't go out as it is on the strength of a fact that has changed. Looked up when
- * someone sends or approves it. Returns the titles, as they were.
+ * What a draft was written from and doesn't hold any more: edited since, put away, ended, gone, or a price or a
+ * stock that nobody has confirmed for too long. The last one has no new version, so the version alone proves
+ * nothing: each source has to be in use right now as well. Looked up when someone sends or approves the draft;
+ * when it can't be, this throws, and nothing goes out. Returns the titles, as they were.
  */
 export async function changedSources(workspaceId: string, brand: BrandProfile, sources: DraftSource[] | null | undefined): Promise<string[]> {
-  const known = (sources ?? []).filter((s) => s.type === "knowledge");
+  const known = (sources ?? []).filter((s) => s.type === "knowledge" && !s.aside);
   if (!known.length) return [];
   const own = known.filter((s) => s.kind !== "faq");
   const ids = (documents: boolean) => own.filter((s) => (s.kind === "document") === documents).map((s) => s.id);
   const [items, documents] = await Promise.all([findKnowledgeByIds(workspaceId, ids(false)), findDocumentHeads(workspaceId, ids(true))]);
-  const now = new Map<string, number>();
-  for (const k of items) if (usable(k)) now.set(k.id, k.version);
-  for (const d of documents) if (documentState(d) === "active") now.set(d.id, d.version);
-  for (const f of brand.faqs) if (approvedAnswer(f)) now.set(f.id, markOf(approvedAnswer(f)!));
-  // A draft from before FAQs were marked says nothing about theirs.
-  return [...new Set(known.filter((s) => (s.version === null ? !now.has(s.id) : now.get(s.id) !== s.version)).map((s) => s.title))];
+  const now = new Map<string, { version: number; state: State }>();
+  for (const k of items) now.set(k.id, { version: k.version, state: stateOf(k) });
+  for (const d of documents) now.set(d.id, { version: d.version, state: documentState(d) });
+  for (const f of brand.faqs) if (approvedAnswer(f)) now.set(f.id, { version: markOf(approvedAnswer(f)!), state: "active" });
+  // An FAQ in a draft from before they were marked has no version, and nothing can say that it is as it was.
+  const holds = (s: DraftSource) => { const k = now.get(s.id); return k?.version === s.version && (k.state === "active" || (s.withheld === true && k.state === "needs_confirming")); };
+  return [...new Set(known.filter((s) => !holds(s)).map((s) => s.title))];
 }
 
 /** The rules that apply to every answer of the workspace, as they are right now. */

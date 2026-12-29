@@ -1,8 +1,8 @@
 import { approvedAnswer, type BrandProfile } from "@/lib/brand";
 import { fold } from "@/lib/words";
 import type { DocumentRow, KnowledgeRow } from "@/shared/types";
-import { conflictsIn, MONEY, STOCK, type Conflict } from "./evidence";
-import { nameOf, names, keyOf } from "./identity";
+import { conflictsIn, type Conflict } from "./evidence";
+import { keyOf, MONEY, nameOf, names, STOCK } from "./identity";
 import { amountOf, availabilityOf, documentState, policyOf, productOf, RULE_KINDS, stateOf, textOf, usable, type PolicyTopic, type State } from "./item";
 import type { Snippet } from "./rank";
 

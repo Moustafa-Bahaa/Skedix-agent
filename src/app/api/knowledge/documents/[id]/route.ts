@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { apiError, readBody, requireApi } from "@/lib/auth";
-import { DocumentInput } from "@/modules/knowledge/item";
+import { datesOf, DocumentInput } from "@/modules/knowledge/item";
 import { readDocument, removeDocument, saveDocument } from "@/modules/knowledge/manage";
 
 export const runtime = "nodejs";
@@ -12,7 +12,8 @@ const Body = z.strictObject({ version: z.number().int().min(1), document: Docume
 export async function GET(_req: NextRequest, ctx: Ctx) {
   try {
     const { ws } = await requireApi();
-    return NextResponse.json(await readDocument(ws, (await ctx.params).id));
+    const doc = await readDocument(ws, (await ctx.params).id);
+    return NextResponse.json({ ...doc, dates: datesOf(doc) });
   } catch (err) {
     return apiError(err);
   }

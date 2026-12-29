@@ -10,7 +10,7 @@ import { isUuid, storable } from "@/shared/text";
 import type { KnowledgeRow, WorkspaceRow } from "@/shared/types";
 import { detectRisks } from "@/modules/policy/risks";
 import { checkHealth, sectionOf } from "./health";
-import { documentState, DRAFT_FROM, PUT_AWAY, RULE_KINDS, splitDocument, stateOf, termsOf, termsOfItem, type DocumentInput, type KnowledgeInput, type State } from "./item";
+import { datesOf, documentState, draftFrom, putAway, RULE_KINDS, splitDocument, stateOf, termsOf, termsOfItem, type DocumentInput, type KnowledgeInput, type State } from "./item";
 
 /**
  * What people do with their workspace's knowledge. Only people: nothing the model writes
@@ -33,13 +33,13 @@ async function audit(ws: WorkspaceRow, kind: string, id: string, actor: string, 
 const columns = (i: KnowledgeInput) => {
   const data: Record<string, unknown> = ("data" in i ? i.data : undefined) ?? {};
   const row = { kind: i.kind, title: storable(i.title), body: storable(i.body), data };
-  return { ...row, terms: termsOfItem(row), source_ref: i.sourceRef && storable(i.sourceRef), valid_from: i.draft ? DRAFT_FROM : i.validFrom, valid_until: i.validUntil };
+  return { ...row, terms: termsOfItem(row), source_ref: i.sourceRef && storable(i.sourceRef), valid_from: i.draft ? draftFrom(i.validFrom) : i.validFrom, valid_until: i.validUntil };
 };
 
 /** Everything but document parts, each with whether it is in use now. */
 export async function listKnowledge(ws: WorkspaceRow) {
   const rows = await listKnowledgeRows(ws.id, [...FACT_KINDS, ...RULE_KINDS], MAX_FACTS + MAX_RULES);
-  return rows.map(({ terms: _t, ...k }) => ({ ...k, state: stateOf(k), section: isRule(k.kind) ? null : sectionOf(k) }));
+  return rows.map(({ terms: _t, ...k }) => ({ ...k, state: stateOf(k), dates: datesOf(k), section: isRule(k.kind) ? null : sectionOf(k) }));
 }
 
 /** What the owner should look at (health.ts), as things stand now. */
@@ -60,8 +60,16 @@ export async function addKnowledge(ws: WorkspaceRow, input: KnowledgeInput, acto
 export const REVIEWS = ["confirm", "approve", "archive", "restore"] as const;
 export type Review = (typeof REVIEWS)[number];
 const FROM: Record<Review, State[]> = { confirm: ["active", "needs_confirming"], approve: ["draft"], archive: ["active", "draft", "scheduled", "expired", "needs_confirming"], restore: ["archived"] };
-/** What comes back may be long out of date, so it waits to be approved like something new. */
-const DATES: Record<Exclude<Review, "confirm">, { valid_from?: string | null; valid_until?: string | null }> = { approve: { valid_from: null }, archive: { valid_until: PUT_AWAY }, restore: { valid_from: DRAFT_FROM, valid_until: null } };
+/** The dates after a decision. The owner's own are never lost: they wait inside the mark, and an offer that comes back still ends when it was to end. */
+function datesAfter(review: Exclude<Review, "confirm">, k: { valid_from: string | null; valid_until: string | null }) {
+  const { from, until } = datesOf(k);
+  if (review === "archive") return { valid_from: k.valid_from, valid_until: putAway(until) };
+  // What comes back may be long out of date, so it waits to be approved like something new.
+  if (review === "restore") return { valid_from: draftFrom(from), valid_until: until };
+  // Approving what has already ended would look like it is in use, and it wouldn't be.
+  if (until && Date.parse(until) <= Date.now()) throw new AppError(400, "تاريخ الانتهاء عدّى خلاص. عدّل التاريخ الأول", "date_in_past");
+  return { valid_from: from, valid_until: until };
+}
 const moved = () => new ConflictError("حالة المعلومة اتغيرت. حدّث الصفحة وشوف آخر حالة", "knowledge_state");
 const LOGGED = { confirm: "knowledge_confirmed", approve: "knowledge_approved", archive: "knowledge_archived", restore: "knowledge_restored" } as const;
 
@@ -75,7 +83,7 @@ export async function reviewKnowledge(ws: WorkspaceRow, id: string, version: num
   if (now.version !== version) throw changed();
   if (!FROM[review].includes(stateOf(now))) throw moved();
   const at = new Date().toISOString();
-  const patch = review === "confirm" ? { confirmed_at: at } : { ...DATES[review], version: version + 1, updated_by: actor, updated_at: at, ...(review === "approve" ? { confirmed_at: at } : {}) };
+  const patch = review === "confirm" ? { confirmed_at: at } : { ...datesAfter(review, now), version: version + 1, updated_by: actor, updated_at: at, ...(review === "approve" ? { confirmed_at: at } : {}) };
   const row = await updateKnowledgeRow(ws.id, id, version, patch);
   if (!row) throw changed();
   await audit(ws, LOGGED[review], id, actor, { kind: row.kind, version: row.version });
@@ -148,7 +156,7 @@ export async function saveDocument(ws: WorkspaceRow, input: DocumentInput, actor
   if (twin) throw new ConflictError(`النص ده موجود عندك في «${twin.title}»`, "document_duplicate", { name: twin.title });
   const doc = await saveDocumentRow({
     p_workspace: ws.id, p_id: replaces?.id ?? null, p_version: replaces?.version ?? null, p_title: title, p_content: content, p_source_ref: input.sourceRef && storable(input.sourceRef),
-    p_valid_from: input.draft ? DRAFT_FROM : input.validFrom, p_valid_until: input.validUntil, p_actor: actor,
+    p_valid_from: input.draft ? draftFrom(input.validFrom) : input.validFrom, p_valid_until: input.validUntil, p_actor: actor,
     p_parts: splitDocument(content).map((body, position) => ({ position, body, terms: termsOf(title, body) })),
   });
   if (!doc) throw changed();
@@ -161,7 +169,7 @@ export async function reviewDocument(ws: WorkspaceRow, id: string, version: numb
   const now = await readDocument(ws, id);
   if (now.version !== version) throw changed();
   if (!FROM[review].includes(documentState(now))) throw moved();
-  const to = { valid_from: now.valid_from, valid_until: now.valid_until, ...DATES[review] };
+  const to = datesAfter(review, now);
   const doc = await saveDocumentRow({
     p_workspace: ws.id, p_id: id, p_version: version, p_title: now.title, p_content: now.content, p_source_ref: now.source_ref, p_valid_from: to.valid_from, p_valid_until: to.valid_until, p_actor: actor,
     p_parts: splitDocument(now.content).map((body, position) => ({ position, body, terms: termsOf(now.title, body) })),

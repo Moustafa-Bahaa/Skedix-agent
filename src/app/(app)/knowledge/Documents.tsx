@@ -61,10 +61,8 @@ export default function Documents({ documents, canEdit, item }: { documents: Doc
     setErr(null);
     setOpening(id);
     try {
-      const doc = await request<DocumentRow>(`/api/knowledge/documents/${id}`, null, "GET");
-      // The dates of a draft and of what was put away are how those are marked, not the owner's own.
-      const marked = (iso: string | null) => Boolean(iso && (iso.startsWith("9999") || iso.startsWith("1970")));
-      setForm({ id: doc.id, version: doc.version, title: doc.title, content: doc.content, from: marked(doc.valid_from) ? null : doc.valid_from, until: marked(doc.valid_until) ? "" : toDay(doc.valid_until), source: doc.source_ref });
+      const doc = await request<DocumentRow & { dates: { from: string | null; until: string | null } }>(`/api/knowledge/documents/${id}`, null, "GET");
+      setForm({ id: doc.id, version: doc.version, title: doc.title, content: doc.content, from: doc.dates.from, until: toDay(doc.dates.until), source: doc.source_ref });
     } catch (e) {
       setErr(errorText(locale, e as RequestError));
     } finally {
@@ -101,7 +99,7 @@ export default function Documents({ documents, canEdit, item }: { documents: Doc
   }
   async function save(draft: boolean) {
     if (!form) return;
-    const document = { title: form.title, content: form.content, sourceRef: form.source, validFrom: draft ? null : form.from, validUntil: toIso(form.until, true), ...(draft ? { draft } : {}) };
+    const document = { title: form.title, content: form.content, sourceRef: form.source, validFrom: form.from, validUntil: toIso(form.until, true), ...(draft ? { draft } : {}) };
     const label = draft ? "draft" : "save";
     const ok = form.id ? await act(label, `/api/knowledge/documents/${form.id}`, { version: form.version, document }, { method: "PUT", done: c.saved }) : await act(label, "/api/knowledge/documents", document, { done: c.saved });
     if (ok) close();

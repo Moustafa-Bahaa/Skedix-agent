@@ -3,7 +3,7 @@ import { asksPrice } from "@/lib/policy";
 import { keywords } from "@/lib/words";
 import type { KnowledgeRow } from "@/shared/types";
 import { codeOf, codesIn, keyOf, nameOf, names, naming, SERVICE, sharesName, within } from "./identity";
-import { amountOf, productOf, RULE_KINDS, stateOf, termsOfItem, textOf, usable, type WorkspaceRules } from "./item";
+import { amountOf, markOf, productOf, RULE_KINDS, stateOf, termsOfItem, textOf, usable, type WorkspaceRules } from "./item";
 
 /** Which facts fit a question, and which rules are in force, given the rows. Pure: retrieve.ts reads them from the database. */
 
@@ -25,10 +25,9 @@ export interface Snippet {
   body?: string;
   /** When a person last said it is true. */
   confirmedAt?: string | null;
+  /** Its price and stock are on file, too old to be told, and left out of this. */
+  withheld?: boolean;
 }
-
-/** Marks an FAQ's words, so that a draft written from others can be told apart (retrieve.ts). */
-export const markOf = (text: string) => [...text].reduce((h, c) => (Math.imul(h, 31) + c.codePointAt(0)!) | 0, 7) >>> 0;
 
 const MAX_CHARS = 5000;
 
@@ -96,7 +95,7 @@ export function rankKnowledge(brand: BrandProfile, rows: Iterable<KnowledgeRow>,
       score: n, names: own, named: coded || whole,
       hit: {
         id: k.document_id ?? k.id, part: k.position, kind: k.kind, title: k.title, text: textOf(k), version: k.version, updatedAt: k.updated_at,
-        source: { type: k.source_type, ref: k.source_ref }, ...(Object.keys(k.data ?? {}).length ? { data: k.data, body: k.body } : {}), confirmedAt: k.confirmed_at,
+        source: { type: k.source_type, ref: k.source_ref }, ...(Object.keys(k.data ?? {}).length ? { data: k.data, body: k.body } : {}), confirmedAt: k.confirmed_at, ...(k !== row ? { withheld: true } : {}),
       },
     });
   }

@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { blank, problemsIn, toInput, valuesOf, type Entry, type Values } from "../src/app/(app)/knowledge/form";
 import { readTextFile } from "../src/app/(app)/knowledge/textFile";
-import { DRAFT_FROM, KnowledgeInput } from "../src/modules/knowledge/item";
+import { datesOf, DRAFT_FROM, draftFrom, KnowledgeInput } from "../src/modules/knowledge/item";
 
 /** Between the form a business owner fills in and what is kept. */
 const fill = (form: Values["form"], o: Partial<Values>) => ({ ...blank(form), title: "x", ...o });
-const entry = (i: KnowledgeInput, o: object = {}) => ({ id: "k", version: 3, state: "active", kind: i.kind, title: i.title, body: i.body, data: ("data" in i ? i.data : undefined) ?? {}, source_ref: i.sourceRef, valid_from: i.validFrom, valid_until: i.validUntil, ...o }) as unknown as Entry;
+const entry = (i: KnowledgeInput, o: object = {}) => ({ id: "k", version: 3, state: "active", kind: i.kind, title: i.title, body: i.body, data: ("data" in i ? i.data : undefined) ?? {}, source_ref: i.sourceRef, valid_from: i.validFrom, valid_until: i.validUntil, dates: { from: i.validFrom, until: i.validUntil }, ...o }) as unknown as Entry;
 
 const CASES: [string, Values][] = [
   ["a product with options", fill("product", { aliases: "هودي، hoodie", sku: "B-1", many: true, rows: [{ name: "S", amount: "300", stock: "available" }, { name: "L", amount: "", stock: "unknown" }] })],
@@ -20,7 +20,7 @@ const CASES: [string, Values][] = [
 ];
 describe("the form", () => {
   it.each(CASES)("%s is accepted as it is filled in, and comes back the same", (_, v) => {
-    expect(problemsIn(v, false)).toEqual([]);
+    expect(problemsIn(v)).toEqual([]);
     const kept = KnowledgeInput.parse(toInput(v, false));
     const again = valuesOf(entry(kept));
     expect(KnowledgeInput.parse(toInput(again, false))).toEqual(kept);
@@ -33,14 +33,17 @@ describe("the form", () => {
     expect(valuesOf(entry(KnowledgeInput.parse({ kind: "product", title: "x", data: { available: false } }))).stock).toBe("unavailable");
   });
   it("says what is wrong before anything is sent", () => {
-    const why = (v: Values, draft = false) => problemsIn(v, draft).map((b) => b.why);
+    const why = (v: Values) => problemsIn(v).map((b) => b.why);
     expect(why(fill("refund", {}))).toEqual(["empty"]);
     expect(why(fill("shipping", { min: "5", max: "2", free: "100" }))).toEqual(["days", "fee"]);
     expect(why(fill("product", { many: true, amount: "5", rows: [{ name: "A", amount: "6", stock: "unknown" }, { name: "a", amount: "", stock: "unknown" }] }))).toEqual(["price", "twice"]);
-    expect(why(fill("faq", { body: "x", from: "2027-01-01" }), true)).toEqual(["draftStart"]);
   });
-  it("a draft's mark isn't shown as a date of the owner's", () => {
-    expect(valuesOf(entry(KnowledgeInput.parse({ kind: "question", title: "x", body: "y" }), { state: "draft", valid_from: DRAFT_FROM })).from).toBe("");
+  it("a draft's mark isn't shown as a date of the owner's, and the dates inside it are", () => {
+    const later = KnowledgeInput.parse({ kind: "question", title: "x", body: "y", draft: true, validFrom: "2031-03-04T00:00:00.000Z", validUntil: "2031-04-05T00:00:00.000Z" });
+    const dates = datesOf({ valid_from: draftFrom(later.validFrom), valid_until: later.validUntil });
+    expect(dates).toEqual({ from: "2031-03-04T00:00:00.000Z", until: "2031-04-05T00:00:00.000Z" });
+    expect(valuesOf(entry(later, { state: "draft", valid_from: draftFrom(later.validFrom), dates }))).toMatchObject({ from: "2031-03-04", until: "2031-04-05" });
+    expect(valuesOf(entry(KnowledgeInput.parse({ kind: "question", title: "x", body: "y" }), { state: "draft", valid_from: DRAFT_FROM, dates: datesOf({ valid_from: DRAFT_FROM, valid_until: null }) })).from).toBe("");
   });
 });
 

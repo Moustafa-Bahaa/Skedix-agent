@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { keywords, mentions } from "@/lib/words";
-import type { KnowledgeRow } from "@/shared/types";
-import { codeOf, nameOf } from "./identity";
+import { fold, keywords, mentions } from "@/lib/words";
+import type { DraftSource, KnowledgeRow } from "@/shared/types";
+import { codeOf, MONEY, nameOf, STOCK } from "./identity";
 
 /**
  * What a workspace can know, and when it may still be used. Pure: no database, no network.
@@ -102,13 +102,11 @@ export const KnowledgeInput = z
     }),
   ])
   .refine((i) => i.kind !== "policy" || i.body || says(i.data ?? {}), { path: ["body"], message: "a policy has to say something" })
-  .refine((i) => !i.draft || !i.validFrom, { path: ["validFrom"], message: "a draft starts when it is approved" })
   .refine((i) => !i.validFrom || !i.validUntil || Date.parse(i.validFrom) < Date.parse(i.validUntil), { path: ["validUntil"], message: "must be after validFrom" });
 export type KnowledgeInput = z.infer<typeof KnowledgeInput>;
 
 export const DocumentInput = z
   .strictObject({ title: line(200), content: line(50_000), sourceRef: base.sourceRef, validFrom: When, validUntil: When, draft: base.draft })
-  .refine((i) => !i.draft || !i.validFrom, { path: ["validFrom"], message: "a draft starts when it is approved" })
   .refine((i) => !i.validFrom || !i.validUntil || Date.parse(i.validFrom) < Date.parse(i.validUntil), { path: ["validUntil"], message: "must be after validFrom" });
 export type DocumentInput = z.infer<typeof DocumentInput>;
 
@@ -134,8 +132,23 @@ const PRICE_GOOD_FOR_MS = 90 * 86400_000;
  */
 export const DRAFT_FROM = "9999-01-01T00:00:00.000Z";
 export const PUT_AWAY = "1970-01-01T00:00:00.000Z";
-const isDraft = (from: string | null) => Boolean(from && Date.parse(from) >= Date.parse(DRAFT_FROM));
-const isPutAway = (until: string | null) => Boolean(until && Date.parse(until) <= Date.parse(PUT_AWAY));
+// A little to spare, so that a date an older form moved by a day is still what it was.
+const isDraft = (from: string | null) => Boolean(from && Date.parse(from) >= Date.parse("9000-01-01T00:00:00Z"));
+const isPutAway = (until: string | null) => Boolean(until && Date.parse(until) <= Date.parse("1973-01-01T00:00:00Z"));
+
+/**
+ * The date the owner meant is kept inside the mark, so that it comes back with the item: every second of it is
+ * a thousandth of one after the mark. The mark alone means that there was none.
+ */
+const marked = (mark: string, date: string | null) => new Date(Date.parse(mark) + (date ? Math.max(1, Math.floor(Date.parse(date) / 1000)) : 0)).toISOString();
+const inside = (mark: string, date: string) => { const kept = Date.parse(date) - Date.parse(mark); return kept > 0 ? new Date(kept * 1000).toISOString() : null; };
+export const draftFrom = (from: string | null) => marked(DRAFT_FROM, from);
+export const putAway = (until: string | null) => marked(PUT_AWAY, until);
+/** The dates as the owner gave them, whatever state the item is in. */
+export const datesOf = (k: { valid_from: string | null; valid_until: string | null }) => ({
+  from: k.valid_from && isDraft(k.valid_from) ? inside(DRAFT_FROM, k.valid_from) : k.valid_from,
+  until: k.valid_until && isPutAway(k.valid_until) ? inside(PUT_AWAY, k.valid_until) : k.valid_until,
+});
 
 export const STATES = ["active", "draft", "scheduled", "expired", "needs_confirming", "archived"] as const;
 export type State = (typeof STATES)[number];
@@ -152,18 +165,21 @@ export function stateOf(k: Pick<KnowledgeRow, "kind" | "valid_from" | "valid_unt
 /** The same for a document, which has no price of its own to grow old. */
 export const documentState = (d: { valid_from: string | null; valid_until: string | null }, now = Date.now()): State => stateOf({ kind: "document", valid_from: d.valid_from, valid_until: d.valid_until, confirmed_at: new Date(now).toISOString() }, now);
 
-const goesStale = (d: ProductData) => d.amount !== undefined || d.availability !== undefined || Boolean(d.variants?.some((v) => v.amount !== undefined || v.availability));
+const goesStale = (d: ProductData) => d.amount !== undefined || d.availability !== undefined || d.available === false || Boolean(d.variants?.some((v) => v.amount !== undefined || v.availability));
+
+const unspoken = (body: string) => body.split(/(?<=\n)|(?<=[.!?؟])\s+/).filter((s) => !MONEY.test(fold(s)) && !STOCK.test(fold(s))).join(" ").trim();
 
 /**
  * The item as it may be used now, or null. A product nobody confirmed for a long time is still that product, so
- * it stays without its price and its stock: they are then unknown, not what they were.
+ * it stays without its price and its stock: they are then unknown, not what they were. What its text says of
+ * either goes with them, and so does the switch from before `availability`.
  */
 export function usable<K extends KnowledgeRow>(k: K, now = Date.now()): K | null {
   const state = stateOf(k, now);
   if (state === "active") return k;
   if (state !== "needs_confirming" || k.kind !== "product") return null;
-  const { amount: _a, currency: _c, per: _p, availability: _v, variants, ...rest } = k.data as ProductData;
-  return { ...k, data: { ...rest, ...(variants ? { variants: variants.map(({ name, sku }) => ({ name, ...(sku ? { sku } : {}) })) } : {}) } };
+  const { amount: _a, currency: _c, per: _p, availability: _v, available: _o, variants, ...rest } = k.data as ProductData;
+  return { ...k, body: unspoken(k.body), data: { ...rest, ...(variants ? { variants: variants.map(({ name, sku }) => ({ name, ...(sku ? { sku } : {}) })) } : {}) } };
 }
 
 // ---------- In words ----------
@@ -181,7 +197,7 @@ export const amountOf = (p: ProductData, v: Variant | null): number | undefined 
 export const availabilityOf = (p: ProductData, v: Variant | null): Availability | undefined => (p.variants?.some((x) => x.availability) ? v?.availability : p.availability);
 
 // In both languages, because the reply may be in either and is checked against these words (lib/policy.ts).
-const STOCK: Record<Availability, string> = { available: "available now / متوفر", limited: "limited quantity, available now / متوفر بكمية محدودة", preorder: "by pre-order only / بالطلب المسبق", unavailable: "not available now / غير متوفر" };
+const IN_STOCK: Record<Availability, string> = { available: "available now / متوفر", limited: "limited quantity, available now / متوفر بكمية محدودة", preorder: "by pre-order only / بالطلب المسبق", unavailable: "not available now / غير متوفر" };
 const money = (amount: number, d: { currency?: string; per?: string }) => `${amount} ${d.currency ?? ""}${d.per ? ` / ${d.per}` : ""}`.trim();
 
 function productText(d: ProductData & { structured: boolean }): string[] {
@@ -189,7 +205,7 @@ function productText(d: ProductData & { structured: boolean }): string[] {
   const of = (v: Variant | null) => {
     const amount = amountOf(d, v);
     const stock = availabilityOf(d, v);
-    return [amount === undefined ? "price not known" : money(amount, d), stock ? STOCK[stock] : "stock not known", v?.sku ? `ref ${v.sku}` : ""].filter(Boolean).join(", ");
+    return [amount === undefined ? "price not known" : money(amount, d), stock ? IN_STOCK[stock] : "stock not known", v?.sku ? `ref ${v.sku}` : ""].filter(Boolean).join(", ");
   };
   return [
     d.aliases?.length ? `Also called: ${d.aliases.join(", ")}` : "",
@@ -239,6 +255,11 @@ function searchText(k: Pick<KnowledgeRow, "kind" | "title" | "body" | "data">): 
   if (k.kind === "question") return [k.body, ...((k.data as { also?: string[] }).also ?? [])].join("\n");
   return textOf(k);
 }
+
+/** Marks an FAQ's words, which have no version of their own: other words, another mark. */
+export const markOf = (text: string) => [...text].reduce((h, c) => (Math.imul(h, 31) + c.codePointAt(0)!) | 0, 7) >>> 0;
+/** An FAQ as the source of a draft. */
+export const faqSource = (id: string, title: string, answer: string): DraftSource => ({ type: "knowledge", id, kind: "faq", title, version: markOf(answer) });
 
 /** The words an item is found by. */
 export const termsOf = (title: string, body: string) => [...keywords(`${title}\n${body}`)].slice(0, 400);

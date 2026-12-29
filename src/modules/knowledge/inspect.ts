@@ -3,7 +3,7 @@ import { intentsBySigns } from "@/lib/signs";
 import type { Detail, Intent, RiskFlag } from "@/modules/conversations/intents";
 import { detectRisks } from "@/modules/policy/risks";
 import type { KnowledgeRow } from "@/shared/types";
-import { asksOfWhat, conditionsIn, conflictsIn, gapsIn, matchProduct, type Conditional, type Conflict, type Gap, type Question } from "./evidence";
+import { asksOfWhat, conditionsIn, conflictsIn, gapsIn, matchProduct, supportingIn, type Conditional, type Conflict, type Gap, type Question } from "./evidence";
 import { amountOf, availabilityOf, productOf, restrictedTopic, stateOf, type Availability, type State, type WorkspaceRules } from "./item";
 import { rankKnowledge, searchWords, type Snippet } from "./rank";
 
@@ -16,7 +16,7 @@ import { rankKnowledge, searchWords, type Snippet } from "./rank";
 /** ready: there is something approved to answer from. clarify: only the person can say what they mean. review: a person has to look. unknown: nothing on file answers it. */
 export const VERDICTS = ["ready", "clarify", "review", "unknown"] as const;
 export type Verdict = (typeof VERDICTS)[number];
-export const REASONS = ["restricted", "sensitive", "conflict", "which_product", "variant", "missing", "conditions", "money", "nothing_found", "found"] as const;
+export const REASONS = ["restricted", "sensitive", "conflict", "which_product", "variant", "missing", "conditions", "money", "related", "nothing_found", "found"] as const;
 export type Reason = (typeof REASONS)[number];
 
 export interface Meant {
@@ -42,7 +42,7 @@ export interface Inspection {
   ask: Extract<Detail, "which_product" | "variant"> | null;
   /** What the person would choose from. */
   among: string[];
-  facts: (Snippet & { /** The words it shares with the question. */ shares: string[] })[];
+  facts: (Snippet & { /** The words it shares with the question. */ shares: string[]; /** It speaks of what was asked. Without it, it only shares words. */ supports: boolean })[];
   conditions: Conditional[];
   missing: Gap[];
   conflicts: Conflict[];
@@ -77,6 +77,7 @@ export function inspect(brand: BrandProfile, rules: WorkspaceRules, facts: Snipp
   const missing = ask ? [] : gapsIn(intents, facts, q);
   const conflicts = conflictsIn(facts, q);
   const conditions = conditionsIn(intents, facts);
+  const support = new Set(ask || missing.length ? [] : supportingIn(intents, facts, q));
   const used = new Set(facts.map((f) => f.id));
   // The same search over what is not in use, as if it were.
   const idle = rows.filter((k) => !["active", "archived"].includes(stateOf(k)) && k.kind !== "guideline" && k.kind !== "restricted_topic");
@@ -94,11 +95,12 @@ export function inspect(brand: BrandProfile, rules: WorkspaceRules, facts: Snipp
   else if (!facts.length) [verdict, reasons] = ["unknown", ["nothing_found"]];
   else if (conditions.length) [verdict, reasons] = ["review", ["conditions"]];
   else if (intents.some((i) => COMMITS.includes(i))) [verdict, reasons] = ["review", ["money"]];
+  else if (!support.size) [verdict, reasons] = ["review", ["related"]];
   else [verdict, reasons] = ["ready", ["found"]];
 
   return {
     verdict, reasons, intents, restricted, risks, meant: aboutProduct ? meant : [], ask, among: ask ? match.among : [],
-    facts: facts.map((f) => { const all = new Set([...searchWords(`${f.title}\n${f.text}`).asked]); return { ...f, shares: [...words.asked].filter((w) => all.has(w)) }; }),
+    facts: facts.map((f) => { const all = new Set([...searchWords(`${f.title}\n${f.text}`).asked]); return { ...f, shares: [...words.asked].filter((w) => all.has(w)), supports: support.has(f) }; }),
     conditions, missing, conflicts, unused,
   };
 }

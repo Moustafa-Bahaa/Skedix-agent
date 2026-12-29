@@ -40,7 +40,7 @@ const NEW_FACT: SimFact = { kind: "question", title: "", body: "" };
 const tidy = (i: SimulationInput): SimulationInput => ({ ...i, message: i.message.trim(), history: i.history.filter((t) => t.text.trim()), knowledge: i.knowledge.filter((f) => f.title.trim()) });
 
 /** Tries made-up messages on the agent. Everything typed here goes to /api/playground and nowhere else, and is gone with the page. */
-export default function Playground({ scenarios, profiles }: { scenarios: Ready[]; profiles: Profile[] }) {
+export default function Playground({ scope, scenarios, profiles }: { /** Who is trying, and where (trial.ts). */ scope: string; scenarios: Ready[]; profiles: Profile[] }) {
   const t = useText(playground);
   const c = useText(common);
   const locale = useLocale();
@@ -55,11 +55,11 @@ export default function Playground({ scenarios, profiles }: { scenarios: Ready[]
   const f = t.form;
   // A question somebody brought from the Knowledge Tester, with what was found for it. It waits to be run like any other.
   useEffect(() => {
-    const trial = takeOver();
+    const trial = takeOver(scope);
     if (!trial) return;
     setScenario("own");
     setInput((i) => ({ ...i, ...trial, behaviour: "normal" }));
-  }, []);
+  }, [scope]);
 
   const change = (patch: Partial<SimulationInput>) => setInput((i) => ({ ...i, ...patch }));
   const edit = <T,>(list: T[], n: number, patch: Partial<T>) => list.map((x, i) => (i === n ? { ...x, ...patch } : x));

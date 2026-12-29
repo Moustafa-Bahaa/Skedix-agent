@@ -13,7 +13,7 @@ import { GET as list, POST as add } from "../src/app/api/knowledge/route";
 import { DELETE as remove, PUT as update } from "../src/app/api/knowledge/[id]/route";
 import { POST as review } from "../src/app/api/knowledge/[id]/review/route";
 import { GET as docs, POST as addDoc } from "../src/app/api/knowledge/documents/route";
-import { PUT as updateDoc } from "../src/app/api/knowledge/documents/[id]/route";
+import { GET as readDoc, PUT as updateDoc } from "../src/app/api/knowledge/documents/[id]/route";
 import { POST as reviewDoc } from "../src/app/api/knowledge/documents/[id]/review/route";
 import { POST as preview } from "../src/app/api/knowledge/documents/preview/route";
 import { POST as tester } from "../src/app/api/knowledge/test/route";
@@ -166,6 +166,69 @@ describe("documents", () => {
   });
 });
 
+describe("the dates an owner gave come back as they were", () => {
+  const at = (n: number) => { const d = new Date(Date.now() + n * 86400_000); d.setUTCMilliseconds(0); return d.toISOString(); };
+  const same = (a: string | null) => (a ? new Date(a).toISOString() : null);
+  type Door = { name: string; add: unknown; review: unknown; item: object; edit: (p: Person, id: string, version: number, o: object) => ReturnType<typeof call>; now: (p: Person, id: string) => Promise<{ state: string; dates: { from: string | null; until: string | null } }> };
+  const doors: Door[] = [
+    { name: "an offer", add, review, item: { kind: "policy", title: "Sale", body: "Half price", data: { topic: "offer" } }, edit(p, id, version, o) { return call(p, update, { version, item: { ...this.item, ...o } }, id); }, now: async (p) => (await call(p, list)).body.items[0] },
+    { name: "a document", add: addDoc, review: reviewDoc, item: { title: "Sale", content: "Half price on everything." }, edit(p, id, version, o) { return call(p, updateDoc, { version, document: { ...this.item, ...o } }, id); }, now: async (p, id) => ({ ...(await call(p, readDoc, undefined, id)).body, state: (await call(p, docs)).body.documents[0].state }) },
+  ];
+  describe.each(doors)("$name", (door) => {
+    const start = async (o: object) => { const me = await person(await workspace("shop-a")); const { status, body } = await call(me, door.add, { ...door.item, ...o }); expect(status).toBe(200); return { me, id: String(body.id) }; };
+    const step = (p: Person, id: string, version: number, what: string) => call(p, door.review, { version, review: what }, id);
+    const seen = async (p: Person, id: string) => { const { state, dates } = await door.now(p, id); return [state, same(dates.from), same(dates.until)]; };
+
+    it("a draft with a start and an end is put away, brought back and approved, and is never in use on the way", async () => {
+      const [from, until] = [at(5), at(9)];
+      const { me, id } = await start({ draft: true, validFrom: from, validUntil: until });
+      expect(await seen(me, id)).toEqual(["draft", from, until]);
+      for (const [version, what, state] of [[1, "archive", "archived"], [2, "restore", "draft"], [3, "approve", "scheduled"], [4, "archive", "archived"], [5, "restore", "draft"]] as const) {
+        expect((await step(me, id, version, what)).status, what).toBe(200);
+        expect(await seen(me, id), what).toEqual([state, from, until]);
+        expect(await find(me, "sale half price"), what).toEqual([]);
+      }
+    });
+    it("what is in use until a day comes back with that day, and no date stays no date", async () => {
+      const until = at(9);
+      const { me, id } = await start({ validUntil: until });
+      await step(me, id, 1, "archive");
+      await step(me, id, 2, "restore");
+      expect(await find(me, "sale half price")).toEqual([]);
+      expect((await step(me, id, 3, "approve")).status).toBe(200);
+      expect(await seen(me, id)).toEqual(["active", null, until]);
+      expect(await find(me, "sale half price")).toHaveLength(1);
+      await door.edit(me, id, 4, {});
+      await step(me, id, 5, "archive");
+      await step(me, id, 6, "restore");
+      expect(await seen(me, id)).toEqual(["draft", null, null]);
+    });
+    it("one that has ended meanwhile isn't approved: the date has to be put right first", async () => {
+      const { me, id } = await start({ draft: true, validUntil: at(1) });
+      await world.patch(door.name === "an offer" ? "knowledge_items" : "knowledge_documents", id, { valid_until: minutesAgo(5) });
+      expect(await step(me, id, 1, "approve")).toMatchObject({ status: 400, body: { code: "date_in_past" } });
+      expect((await door.now(me, id)).state).toBe("draft");
+      expect((await door.edit(me, id, 1, { draft: true, validUntil: at(3) })).status).toBe(200);
+      expect((await step(me, id, 2, "approve")).status).toBe(200);
+      expect((await door.now(me, id)).state).toBe("active");
+    });
+    it("a decision and an edit at the same moment: one of them holds, and the other is told", async () => {
+      const { me, id } = await start({ draft: true });
+      const both = await Promise.all([step(me, id, 1, "approve"), door.edit(me, id, 1, { draft: true })]);
+      expect(both.map((r) => r.status).sort()).toEqual([200, 409]);
+      expect((await door.now(me, id)).state).toBe(both[0].status === 200 ? "active" : "draft");
+    });
+    it("a mark that an older screen moved by a few hours still keeps it out of use", async () => {
+      const { me, id } = await start({ draft: true });
+      const table = door.name === "an offer" ? "knowledge_items" : "knowledge_documents";
+      await world.patch(table, id, { valid_from: "9998-12-31T00:00:00.000Z" });
+      expect((await door.now(me, id)).state).toBe("draft");
+      await world.patch(table, id, { valid_from: null, valid_until: "1970-01-02T00:00:00.000Z" });
+      expect((await door.now(me, id)).state).toBe("archived");
+    });
+  });
+});
+
 describe("the Knowledge Tester's door", () => {
   it("answers from this workspace, in observe mode too, and asks, sends and writes nothing", async () => {
     h.mode = "observe";
@@ -202,17 +265,19 @@ describe("the Knowledge Tester's door", () => {
 
 describe("a draft reply written from something that changed since", () => {
   const HERE = "بكام الهودي الأسود؟";
-  async function drafted(o: { faq?: string } = {}) {
+  async function drafted(o: { faq?: string; also?: object; oldFirst?: boolean } = {}) {
     const { ws, ch } = await world.setup({ auto: false, ...(o.faq ? { brand: { faqs: [{ id: "f1", question: HERE, answer: o.faq }] } } : {}) });
     const me = await person(ws as unknown as WorkspaceRow);
     const k = o.faq ? null : ((await call(me, add, HOODIE)).body as KnowledgeRow);
+    if (o.also) await call(me, add, o.also);
+    if (o.oldFirst) await old(k!.id);
     world.cls = { ...world.cls, category: "question", intent: "pricing" };
-    world.reply = { reply: "الهودي الأسود بـ850 جنيه", confidence: 0.95, kind: "answer" };
+    world.reply = { reply: o.oldFirst ? "هنأكد لك السعر ونرد عليك" : "الهودي الأسود بـ850 جنيه", confidence: 0.95, kind: "answer" };
     const c = await world.conversation(ws, ch, { text: HERE });
     await processConversation(ws as unknown as WorkspaceRow, ch as unknown as ChannelRow, c.conv as unknown as ConversationRow, c.msg as unknown as MessageRow);
     const [draft] = await world.rows("drafts");
     const [request] = await world.rows("approval_requests");
-    expect(draft.sources).toMatchObject([{ type: "knowledge", ...(k ? { id: k.id, version: 1 } : { id: "f1" }) }]);
+    if (!o.also) expect(draft.sources).toMatchObject([{ type: "knowledge", ...(k ? { id: k.id, version: 1 } : { id: "f1" }) }]);
     const send = (text = String(draft.text)) => act(me, String(c.conv.id), { action: "reply", text, draftId: draft.id });
     return { me, k: k!, draft, request, send };
   }
@@ -242,6 +307,82 @@ describe("a draft reply written from something that changed since", () => {
     const { me, send } = await drafted({ faq: "الهودي الأسود بـ850 جنيه" });
     await world.patch("workspaces", me.ws.id, { brand: { faqs: [{ id: "f1", question: HERE, answer: "الهودي الأسود بـ900 جنيه" }] } });
     expect((await send()).body.code).toBe("draft_outdated");
+  });
+  /** The clock passes the date by which someone had to confirm the price. Nothing is edited: no new version. */
+  const old = (id: string) => world.patch("knowledge_items", id, { confirmed_at: minutesAgo(91 * 24 * 60) });
+  it("a price or a stock nobody confirmed for too long has no new version, and doesn't go out either", async () => {
+    const { me, k, request, send } = await drafted();
+    await old(k.id);
+    expect((await call(me, list)).body.items).toMatchObject([{ id: k.id, version: 1, state: "needs_confirming" }]);
+    expect(await send()).toMatchObject({ status: 409, body: { code: "draft_outdated", params: { name: "Black hoodie" } } });
+    expect(await decide(me, String(request.id), { decision: "approve", fingerprint: request.fingerprint })).toMatchObject({ status: 200, body: { status: "cancelled", note: "the information it was written from changed since" } });
+    expect(world.sent).toEqual([]);
+    // Words of the person's own are theirs.
+    expect((await send("هراجع السعر وأرد عليك")).status).toBe(200);
+    expect(world.sent).toHaveLength(1);
+  });
+  it("confirming that price again makes the draft good again: it is the same price", async () => {
+    const { me, k, send } = await drafted();
+    await old(k.id);
+    expect((await send()).status).toBe(409);
+    await call(me, review, { version: 1, review: "confirm" }, k.id);
+    expect((await send()).status).toBe(200);
+    expect(world.sent).toHaveLength(1);
+  });
+  it("another product that was found along the way doesn't hold it back when that one gets old", async () => {
+    const { k, draft, send } = await drafted({ also: { ...HOODIE, title: "White hoodie", data: { ...HOODIE.data, aliases: ["هودي أبيض"], sku: "WH-01", amount: 700 } } });
+    const other = (await world.rows("knowledge_items")).find((r) => r.id !== k.id)!;
+    expect(draft.sources).toEqual(expect.arrayContaining([expect.objectContaining({ id: k.id, version: 1 }), expect.objectContaining({ id: other.id, aside: true })]));
+    expect((draft.sources as { id: string; aside?: boolean }[]).find((x) => x.id === k.id)!.aside).toBeUndefined();
+    await old(String(other.id));
+    expect((await send()).status).toBe(200);
+  });
+  it("one written without the old price may go out while the price is still old, and not after a new version", async () => {
+    const { me, k, draft, send } = await drafted({ oldFirst: true });
+    expect(draft.sources).toMatchObject([{ id: k.id, withheld: true }]);
+    const { changedSources } = await import("../src/modules/knowledge/retrieve");
+    const check = () => changedSources(me.ws.id, brandOf(me.ws), draft.sources as never);
+    expect(await check()).toEqual([]);
+    await call(me, update, { version: 1, item: HOODIE }, k.id);
+    expect(await check()).toEqual(["Black hoodie"]);
+    expect((await send()).status).toBe(409);
+  });
+  it("an FAQ in a draft from before FAQs were marked can't be checked, and isn't taken for good", async () => {
+    const { draft, send } = await drafted({ faq: "الهودي الأسود بـ850 جنيه" });
+    await world.patch("drafts", String(draft.id), { sources: (draft.sources as object[]).map((x) => ({ ...x, version: null })) });
+    expect((await send()).body.code).toBe("draft_outdated");
+    expect(world.sent).toEqual([]);
+  });
+  it("when what it was written from can't be looked up, nothing goes out", async () => {
+    const { send } = await drafted();
+    world.dbFault = (r) => r.method === "GET" && r.path === "knowledge_items";
+    expect((await send()).status).toBeGreaterThanOrEqual(500);
+    expect(world.sent).toEqual([]);
+    world.dbFault = null;
+    expect((await send()).status).toBe(200);
+    expect(world.sent).toHaveLength(1);
+  });
+  it("the same for an approval: it waits, and is looked up again before it is carried out", async () => {
+    const { me, k, request } = await drafted();
+    world.dbFault = (r) => r.method === "GET" && r.path === "knowledge_items";
+    await decide(me, String(request.id), { decision: "approve", fingerprint: request.fingerprint }).catch(() => null);
+    expect([world.sent, (await world.rows("approval_requests"))[0].status]).toEqual([[], "approved"]);
+    world.dbFault = null;
+    await old(k.id);
+    const { resumeApproval } = await import("../src/modules/approvals/decisions");
+    await resumeApproval(me.ws, String(request.id));
+    expect([world.sent, (await world.rows("approval_requests"))[0].status]).toEqual([[], "cancelled"]);
+  });
+  it("a document that was edited, put away or ended counts by its version and its dates", async () => {
+    const { changedSources } = await import("../src/modules/knowledge/retrieve");
+    const me = await person(await workspace("shop-a"));
+    const { body: d } = await call(me, addDoc, { title: "Guide", content: "Warranty is a full year." });
+    const check = (version: number) => changedSources(me.ws.id, brandOf(me.ws), [{ type: "knowledge", id: d.id, kind: "document", title: "Guide", version }]);
+    expect(await check(1)).toEqual([]);
+    await call(me, updateDoc, { version: 1, document: { title: "Guide", content: "Warranty is two years." } }, d.id);
+    expect([await check(1), await check(2)]).toEqual([["Guide"], []]);
+    await world.patch("knowledge_documents", d.id, { valid_until: minutesAgo(1) });
+    expect(await check(2)).toEqual(["Guide"]);
   });
   it("one whose facts are as they were goes out, also after they were confirmed again", async () => {
     const { me, k, send } = await drafted();

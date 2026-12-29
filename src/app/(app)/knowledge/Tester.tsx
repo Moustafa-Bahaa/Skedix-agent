@@ -27,7 +27,7 @@ const LOOK: Record<Verdict, [icon: IconName, tone: string]> = { ready: ["circle-
 const place = (x: { id: string; kind: string }) => (x.kind === "faq" ? "/agent?s=instructions" : `/knowledge?s=${x.kind === "document" ? "documents" : "facts"}&item=${x.id}`);
 
 /** What the assistant would find for a question. It asks our own search (/api/knowledge/test), and no model. */
-export default function Tester() {
+export default function Tester({ scope }: { /** Whose knowledge this is: the person and the workspace. */ scope: string }) {
   const t = useText(knowledge);
   const names = useText(playground);
   const f = useFormat();
@@ -45,10 +45,28 @@ export default function Tester() {
     if (made) setAnswer({ ...made, of: JSON.stringify([asked.trim(), before.trim()]) });
   }
   function tryIt(trial: SimFact[]) {
-    if (handOver({ message: question.trim(), knowledge: trial, history: before.trim() ? [{ from: "person", text: before.trim(), deleted: false }] : [] })) router.push("/agent?s=playground");
+    if (handOver({ message: question.trim(), knowledge: trial, history: before.trim() ? [{ from: "person", text: before.trim(), deleted: false }] : [] }, scope)) router.push("/agent?s=playground");
   }
 
   const r = answer?.result;
+  const list = (facts: Inspection["facts"]) => (
+    <ol className={s.parts}>
+      {facts.map((x) => (
+        <li key={`${x.id}-${x.part}`}>
+          <Link href={place(x)}><bdi>{x.title}</bdi></Link>
+          <Details fact={x} />
+          <span className={s.meta}>
+            <span>{t.meta.by[x.source.type]}</span>
+            {x.source.ref && <span className={s.source}><bdi>{x.source.ref}</bdi></span>}
+            {x.part !== null && <span>{t.meta.part(f.num(x.part + 1))}</span>}
+            {x.version !== null && x.kind !== "faq" && <span>{t.meta.version(f.num(x.version))}</span>}
+            {x.confirmedAt && <span>{t.meta.confirmed(f.ago(x.confirmedAt))}</span>}
+            {x.shares.length > 0 && <span>{w.shares}: <bdi>{x.shares.join(f.list)}</bdi></span>}
+          </span>
+        </li>
+      ))}
+    </ol>
+  );
   return (
     <div className={s.board}>
       <Card as="form" onSubmit={(e) => (e.preventDefault(), void run(question))}>
@@ -174,28 +192,14 @@ export default function Tester() {
               </Card>
             )}
 
-            <Card title={w.facts}>
-              {r.facts.length ? (
-                <ol className={s.parts}>
-                  {r.facts.map((x) => (
-                    <li key={`${x.id}-${x.part}`}>
-                      <Link href={place(x)}><bdi>{x.title}</bdi></Link>
-                      <Details fact={x} />
-                      <span className={s.meta}>
-                        <span>{t.meta.by[x.source.type]}</span>
-                        {x.source.ref && <span className={s.source}><bdi>{x.source.ref}</bdi></span>}
-                        {x.part !== null && <span>{t.meta.part(f.num(x.part + 1))}</span>}
-                        {x.version !== null && x.kind !== "faq" && <span>{t.meta.version(f.num(x.version))}</span>}
-                        {x.confirmedAt && <span>{t.meta.confirmed(f.ago(x.confirmedAt))}</span>}
-                        {x.shares.length > 0 && <span>{w.shares}: <bdi>{x.shares.join(f.list)}</bdi></span>}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              ) : (
-                <p className={s.quiet}>{w.factsNone}</p>
-              )}
+            <Card title={w.facts} hint={w.factsHint}>
+              {r.facts.some((x) => x.supports) ? list(r.facts.filter((x) => x.supports)) : <p className={s.quiet}>{w.factsNone}</p>}
             </Card>
+            {r.facts.some((x) => !x.supports) && (
+              <Card title={w.others} hint={w.othersHint}>
+                {list(r.facts.filter((x) => !x.supports))}
+              </Card>
+            )}
             {r.unused.length > 0 && (
               <Card title={w.unused}>
                 <p className={s.links}>

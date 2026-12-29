@@ -7,6 +7,10 @@ import { fold, keywords, tokens } from "@/lib/words";
  * owner wrote that name down as well. Pure.
  */
 
+/** An amount of money, and a word on stock, in either language, on folded text. */
+export const MONEY = /\d[\d.,]*\s*(?:egp|usd|sar|aed|kwd|eur|جنيه|دولار|ريال|درهم|دينار|\$|€|£)|(?:egp|usd|sar|aed|\$|€|£)\s*\d/;
+export const STOCK = /متوفر|متاح|موجود|خلص|نفد|available|in stock|sold out|out of stock/;
+
 /** One word for a colour or a size, in the two languages and the forms people use. The first one stands for all. */
 const SAME = [
   "black اسود اسوده سودا سوداء", "white ابيض بيضا بيضاء", "red احمر حمرا حمراء", "blue ازرق زرقا زرقاء", "green اخضر خضرا خضراء", "yellow اصفر صفرا صفراء", "grey gray رمادي رصاصي", "brown بني",
@@ -19,7 +23,7 @@ const SIZES = new Set(["xs", "small", "medium", "large", "xl", "xxl", "xxxl", "x
 const LETTER: Record<string, string> = { s: "small", m: "medium", l: "large" };
 
 /** Said around a question about a price or stock, and never what it is about. */
-const AROUND = keywords(
+export const AROUND = keywords(
   "سعر سعره سعرها السعر اسعار اسعاركم بكام بكم تمن تمنه تمنها ثمن كام جنيه لوسمحت سمحت فضلك طيب تمام اوك شكرا اهلا سلام عليكم اعرف اسال سؤال استفسار ابغي اريد نفسي عندكم عندكو متوفر متوفره متاح متاحه موجود موجوده حاليا دلوقتي لسه فاضل منه منها هو هي حابب محتاجه " +
   "price prices pricing cost costs much please does hello thanks tell know want need like there available stock still now right currently sell selling get buy these those your one ones",
 );

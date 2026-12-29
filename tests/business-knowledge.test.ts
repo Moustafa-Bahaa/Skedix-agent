@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrandProfileSchema, brandOf } from "../src/lib/brand";
 import { draftRequest } from "../src/lib/ai/requests";
 import { mockProvider } from "../src/lib/llm/mock";
@@ -53,7 +53,8 @@ describe("what a product, a price and a policy may say", () => {
     const q = (data: Record<string, unknown>, body = "") => ({ kind: "policy", title: "x", body, data });
     for (const bad of [{}, { topic: "refund" }, { topic: "magic", days: { max: 3 } }, { topic: "shipping", days: { min: 9, max: 3 } }, { topic: "shipping", freeOver: 100 }, { topic: "refund", approve: true }]) expect(ok(q(bad)), JSON.stringify(bad)).toBe(false);
     expect(ok(q({ topic: "shipping", days: { min: 2, max: 4 } }))).toBe(true);
-    expect(ok({ ...q({}, "x"), draft: true, validFrom: days(1) })).toBe(false);
+    expect(ok({ ...q({}, "x"), draft: true, validFrom: days(1) })).toBe(true); // it is kept for when it is approved
+    expect(ok({ ...q({}, "x"), draft: true, validFrom: days(2), validUntil: days(1) })).toBe(false);
   });
 });
 
@@ -304,6 +305,67 @@ describe("the health of what is on file", () => {
   it("two products with one name are pointed out once", () => {
     const h = all([product("Hoodie Classic", { aliases: ["هودي"] }), product("Hoodie Pro", { aliases: ["الهودي"] })]);
     expect(h.problems.filter((p) => p.check === "shared_name").map((p) => p.items.map((i) => i.title))).toEqual([["Hoodie Classic", "Hoodie Pro"]]);
+  });
+});
+
+describe("what is found isn't yet what answers", () => {
+  const see = (rows: KnowledgeRow[], text: string, about?: string) => inspect(brand, rulesFrom([]), find(rows, text, about), rows, { text, about });
+  it("an old price or stock comes back through nothing: not the switch from before, not its own text", () => {
+    const old = { confirmed_at: days(-91) };
+    const k = usable(product("Red scarf", { amount: 90, currency: "EGP", available: false }, "Soft wool.\nOnly 90 EGP this week!\nSold out for now.", old))!;
+    expect(textOf(k)).toContain("Soft wool.");
+    expect(textOf(k)).not.toMatch(/90|sold out|not available/i);
+    expect(find([k], "red scarf")).toMatchObject([{ title: "Red scarf" }]);
+    expect(find([product("Red scarf", { amount: 90, currency: "EGP" }, "", old)], "red scarf price")[0]).toMatchObject({ withheld: true });
+    expect(usable(product("Red scarf", { available: false }, "", old))!.data.available).toBeUndefined();
+    expect(usable(product("Red scarf", { available: false }))!.data.available).toBe(false);
+  });
+  const cairo = policy("Delivery", { topic: "shipping", areas: ["القاهرة", "Cairo"], days: { max: 2 } }, "We deliver");
+  const all = policy("Delivery", { topic: "shipping", days: { max: 5 } }, "We deliver to every governorate");
+  it.each(["Do you deliver to Nairobi?", "Do you ship to Berlin?", "بتوصلوا نيروبي؟", "بتوصلوا لبرلين؟"])("a place nobody wrote down isn't taken for one we reach: %s", (q) => {
+    expect(see([cairo], q)).toMatchObject({ verdict: "unknown", missing: ["delivery_area"] });
+  });
+  it("in words the search reads less of, it still isn't called answered", () => {
+    for (const q of ["Can you ship it to Berlin?", "هل بتشحنوا لبرلين؟"]) expect(see([cairo], q).verdict, q).not.toBe("ready");
+  });
+  it.each([["Do you deliver to Cairo?", cairo], ["بتوصلوا القاهرة؟", cairo], ["Do you deliver?", cairo], ["Do you deliver to my home?", cairo], ["بتوصلوا لحد البيت؟", cairo], ["How long does delivery take?", cairo], ["التوصيل بياخد كام يوم؟", cairo], ["Do you deliver to Aswan?", all]] as const)("and a question without one, or with one we do reach, is answered: %s", (q, k) => {
+    expect(see([k], q).missing).toEqual([]);
+  });
+  it("what only shares words is shown as such, and isn't called an answer", () => {
+    const wash = row({ kind: "question", title: "Washing the black hoodie", body: "Wash the black hoodie cold" });
+    const r = see([HOODIE, wash], "How much is the black hoodie?");
+    expect(r).toMatchObject({ verdict: "ready" });
+    expect(Object.fromEntries(r.facts.map((f) => [f.title, f.supports]))).toEqual({ "Black hoodie": true, "Washing the black hoodie": false });
+    const far = see([row({ kind: "question", title: "Parking", body: "Parking behind the shop is free" })], "who painted the shop sign last summer");
+    expect(far).toMatchObject({ verdict: "review", reasons: ["related"], facts: [{ supports: false }] });
+  });
+  it("a question no price answers has no evidence, whatever was found", () => {
+    const r = see([product("Black hoodie", { aliases: ["هودي أسود"] })], "How much is the black hoodie?");
+    expect(r.verdict).toBe("unknown");
+    expect(r.facts.every((f) => !f.supports)).toBe(true);
+  });
+});
+
+describe("handing a question to the playground", () => {
+  const kept = new Map<string, string>();
+  beforeEach(() => {
+    kept.clear();
+    vi.stubGlobal("sessionStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+  const trial = { message: "x", history: [], knowledge: [] } as never;
+  it("reaches the same person in the same workspace, once", async () => {
+    const { handOver, takeOver } = await import("../src/app/(app)/agent/trial");
+    handOver(trial, "u1:w1");
+    expect(takeOver("u1:w1")).toMatchObject({ message: "x" });
+    expect(takeOver("u1:w1")).toBeNull();
+  });
+  it.each([["another workspace", "u1:w2", 0], ["another person", "u2:w1", 0], ["somebody much later", "u1:w1", 61_000]])("never %s, and it is dropped", async (_, scope, later) => {
+    const { handOver, takeOver } = await import("../src/app/(app)/agent/trial");
+    handOver(trial, "u1:w1");
+    if (later) { vi.useFakeTimers(); vi.setSystemTime(Date.now() + later); }
+    expect(takeOver(scope)).toBeNull();
+    expect(kept.size).toBe(0);
   });
 });
 

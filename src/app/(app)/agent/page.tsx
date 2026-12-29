@@ -45,7 +45,7 @@ const SECTIONS = ["status", "instructions", "tools", "permissions", "activity", 
 const TROUBLE = ["failed", "timed_out", "limit_reached", "interrupted", "uncertain"];
 
 export default async function AgentPage({ searchParams }: { searchParams: Promise<SP> }) {
-  const [{ ws, role }, sp, t, r, f] = await Promise.all([requirePage(), searchParams, getText(agent), getText(records), getFormat()]);
+  const [{ ws, role, user }, sp, t, r, f] = await Promise.all([requirePage(), searchParams, getText(agent), getText(records), getFormat()]);
   if (sp.s === "approvals") redirect("/approvals"); // where they were before they had a page
   const canEdit = role !== "member";
   // Its route asks the same two things: hiding the tab isn't what keeps it closed.
@@ -129,7 +129,7 @@ export default async function AgentPage({ searchParams }: { searchParams: Promis
       return { business, knowledge };
     };
     return (
-      <Playground
+      <Playground scope={`${user.id}:${ws.id}`}
         scenarios={SCENARIOS.map(({ id, group, business, title }) => ({ id, group, business, title: title[l], inputs: both(id) }))}
         profiles={BUSINESSES.map((b) => ({ id: b.id, type: b.type[l], inputs: { ar: profile(b, "ar"), en: profile(b, "en") } }))}
       />

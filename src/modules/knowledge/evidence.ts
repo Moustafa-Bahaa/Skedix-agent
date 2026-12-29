@@ -1,6 +1,6 @@
-import { fold, keywords } from "@/lib/words";
+import { fold, keywords, tokens } from "@/lib/words";
 import type { Detail, Intent } from "@/modules/conversations/intents";
-import { canon, codeOf, codesIn, isColour, keyOf, nameOf, names, naming, numbersIn, picking, same, SERVICE, within } from "./identity";
+import { AROUND, canon, codeOf, codesIn, isColour, keyOf, MONEY, nameOf, names, naming, numbersIn, picking, same, SERVICE, STOCK, within } from "./identity";
 import { amountOf, availabilityOf, policyOf, productOf, type Availability, type PolicyData, type PolicyTopic, type ProductData, type Variant } from "./item";
 import type { Snippet } from "./rank";
 
@@ -10,8 +10,6 @@ import type { Snippet } from "./rank";
 export const GAPS = ["price", "stock", "delivery", "delivery_fee", "delivery_time", "delivery_area", "order_status", "return_policy", "refund_policy", "payment_methods", "offers", "answer"] as const;
 export type Gap = (typeof GAPS)[number];
 
-export const MONEY = /\d[\d.,]*\s*(?:egp|usd|sar|aed|kwd|eur|جنيه|دولار|ريال|درهم|دينار|\$|€|£)|(?:egp|usd|sar|aed|\$|€|£)\s*\d/;
-export const STOCK = /متوفر|متاح|موجود|خلص|نفد|available|in stock|sold out|out of stock/;
 
 /** What was asked, and what "it" may be: the post, then what the person said before, each on lines of its own, the latest last. */
 export interface Question {
@@ -243,17 +241,38 @@ export function misstatedStock(reply: string, facts: Snippet[], q: Question): bo
   });
 }
 
+/**
+ * Of the products and prices that were found, the ones this reply leaves out: it is established which product was
+ * meant, it isn't them, and neither their names nor their amounts are in the words.
+ */
+export function asideIn(reply: string, facts: Snippet[], q: Question): Set<string> {
+  const meant = new Set([...matchProduct(facts, q).picks, ...matchProduct(facts, q, "stock").picks].map((p) => p.fact.id));
+  if (!meant.size) return meant;
+  const words = new Set([...naming(reply), ...numbersIn(reply).map((x) => x.n)]);
+  const said = new Set(numbers(reply));
+  return new Set(
+    facts.filter((f) => {
+      if ((f.kind !== "product" && f.kind !== "pricing") || meant.has(f.id)) return false;
+      const p = productOf(f);
+      return ![f.title, ...(p?.aliases ?? [])].some((n) => within(nameOf(n), words)) && ![...(p ? pricesOf(p) : []), ...amountsIn(f.text)].some((n) => said.has(n));
+    }).map((f) => f.id),
+  );
+}
+
 // ---------- What is missing ----------
 
 const says = (re: RegExp) => (facts: Snippet[]) => facts.some((f) => re.test(fold(`${f.title}\n${f.text}`)));
 /** A policy speaks for its own topic only: that something may be returned doesn't say that the money is. */
-const covers = (topics: PolicyTopic[], re: RegExp) => (facts: Snippet[]) =>
-  facts.some((f) => {
-    const topic = policyOf(f)?.topic;
-    return topic ? topics.includes(topic) : re.test(fold(`${f.title}\n${f.text}`));
-  });
+const speaksOf = (topic: PolicyTopic, f: Snippet) => {
+  const own = policyOf(f)?.topic;
+  return own ? own === topic : OF_TOPIC[topic].test(fold(`${f.title}\n${f.text}`));
+};
+const covers = (topic: PolicyTopic) => (facts: Snippet[]) => facts.some((f) => speaksOf(topic, f));
 
-const SHIPPING = /شحن|توصيل|بنوصل|نوصل|deliver|shipping/;
+const OF_TOPIC: Record<PolicyTopic, RegExp> = {
+  shipping: /شحن|توصيل|بنوصل|نوصل|deliver|shipping/, return: /ارجاع|ترجع|ترجيع|استرجاع|مرتجع|return/, exchange: /استبدال|تبدل|تبديل|بدل|exchange/, refund: /استرداد|استرجاع|فلوس|refund|money back/,
+  payment: /الدفع|دفع|فيزا|كاش|تقسيط|محفظه|\bpay|cash|visa|card|installment/, offer: /خصم|عرض|عروض|كوبون|discount|offer|coupon/,
+};
 const FREE = /مجان|ببلاش|\bfree\b/;
 const DURATION = /\d+\s*(?:لـ?\s*\d+\s*)?(?:ايام|يوم|ساعه|ساعات|اسبوع|اسابيع|(?:working |business )?days?|hours?|weeks?)|يومين|اسبوع|ساعتين|نفس اليوم|same day|next day|a week/;
 const ASKS_FEE = /(?:بكام|سعر|مصاريف|رسوم|تكلف\S*|how much(?: is| does| for)?|cost of|price of|fee for)\s*(?:\S+\s+)?(?:ال)?(?:توصيل|شحن|deliver|shipping)|(?:توصيل|شحن|delivery|shipping)\s*(?:\S+\s+)?(?:بكام|كام(?!\s*يوم)|سعره|مصاريف\S*|fees?|costs?|price)/;
@@ -267,15 +286,27 @@ const PLACES = [
 ].map((l) => keywords(l));
 const EVERYWHERE = /كل (?:ال)?(?:محافظ|جمهوري|مصر|مناطق|مدن)|جميع (?:ال)?(?:محافظ|مناطق|مدن)|انحاء|every (?:governorate|city|area)|all (?:over )?(?:governorates|cities|areas|egypt)|nationwide|anywhere|worldwide/;
 
+/** "Do you deliver to X", in both languages: what stands where a place does. */
+const TO_PLACE = /(?:deliver\w*|ship\w*)\s+(?:\S+\s+){0,2}?(?:to|in)\s+(\p{L}[\p{L} '-]*)|(?:بتوصل\S*|توصلو\S*|بتشحن\S*|تشحنو\S*)\s+(?:(?:الي|لحد|في)\s+)?(\p{L}[\p{L} ]*)|(?:توصيل|شحن)\s+(?:(?:الي|لحد|في)\s+|(?=ل))(\p{L}[\p{L} ]*)/u;
+const NO_PLACE = keywords("كام يوم ايام خلال امتي بكام البيت المنزل العنوان الباب كل حاجه برضه ولا النهارده بكره مجاني طلب الطلب home door house address time days free today tomorrow order orders person your");
+/** They name somewhere this has never heard of, and no fact mentions it. It isn't taken for one of the places on file. */
+function unknownPlace(facts: Snippet[], about: Snippet[], q: Question): boolean {
+  const m = fold(q.text).match(TO_PLACE);
+  const place = tokens(m?.slice(1).find(Boolean) ?? "").filter((w) => w.length > 2 && !AROUND.has(w) && !SERVICE.has(w) && !NO_PLACE.has(w)).slice(0, 2);
+  if (!place.length) return false;
+  const known = new Set(facts.flatMap((f) => [...tokens(`${f.title}\n${f.text}`)]));
+  return !about.some((f) => EVERYWHERE.test(fold(`${f.title}\n${f.text}`))) && !place.some((w) => known.has(w) || (w.startsWith("ل") && known.has(w.slice(1))));
+}
+
 function deliveryGaps(facts: Snippet[], q: Question): Gap[] {
-  const about = facts.filter((f) => (policyOf(f)?.topic ? policyOf(f)!.topic === "shipping" : SHIPPING.test(fold(`${f.title}\n${f.text}`))));
+  const about = facts.filter((f) => speaksOf("shipping", f));
   if (!about.length) return ["delivery"];
   const asked = fold(q.text);
   const stated = (re: RegExp, own: (d: PolicyData) => boolean) => about.some((f) => own(policyOf(f) ?? {}) || re.test(fold(`${f.title}\n${f.text}`)));
   const places = PLACES.filter((p) => [...keywords(q.text)].some((w) => p.has(w)));
   const reached = (p: Set<string>) => about.some((f) => { const t = `${f.title}\n${f.text}`; return EVERYWHERE.test(fold(t)) || [...keywords(t)].some((w) => p.has(w)); });
   return [
-    ...(places.some((p) => !reached(p)) ? (["delivery_area"] as const) : []),
+    ...(places.some((p) => !reached(p)) || (!places.length && unknownPlace(facts, about, q)) ? (["delivery_area"] as const) : []),
     ...(ASKS_FEE.test(asked) && !stated(new RegExp(`${MONEY.source}|${FREE.source}`), (d) => d.fee !== undefined) ? (["delivery_fee"] as const) : []),
     ...(ASKS_WHEN.test(asked) && !stated(DURATION, (d) => d.days !== undefined) ? (["delivery_time"] as const) : []),
   ];
@@ -286,11 +317,11 @@ const NEEDS: Partial<Record<Intent, { gap: Gap; backed: ((facts: Snippet[], q: Q
   pricing: { gap: "price", backed: (f, q) => matchProduct(f, q).fits.length > 0 },
   availability: { gap: "stock", backed: (f, q) => matchProduct(f, q, "stock").fits.length > 0 },
   order_tracking: { gap: "order_status", backed: null }, // there is no order system to look in
-  return: { gap: "return_policy", backed: covers(["return"], /ارجاع|ترجع|ترجيع|استرجاع|مرتجع|return/) },
-  exchange: { gap: "return_policy", backed: covers(["exchange"], /استبدال|تبدل|تبديل|بدل|exchange/) },
-  refund: { gap: "refund_policy", backed: covers(["refund"], /استرداد|استرجاع|فلوس|refund|money back/) },
-  payment: { gap: "payment_methods", backed: covers(["payment"], /الدفع|دفع|فيزا|كاش|تقسيط|محفظه|\bpay|cash|visa|card|installment/) },
-  discount: { gap: "offers", backed: covers(["offer"], /خصم|عرض|عروض|كوبون|discount|offer|coupon/) },
+  return: { gap: "return_policy", backed: covers("return") },
+  exchange: { gap: "return_policy", backed: covers("exchange") },
+  refund: { gap: "refund_policy", backed: covers("refund") },
+  payment: { gap: "payment_methods", backed: covers("payment") },
+  discount: { gap: "offers", backed: covers("offer") },
   product_info: { gap: "answer", backed: (f) => f.length > 0 },
 };
 /** Asked of the business itself, inside a general question. A question about the world ("why is it undefined?") needs no approved fact. */
@@ -318,6 +349,31 @@ export function asksOfWhat(intents: Intent[], facts: Snippet[], q: Question): Ma
   const { ask, picks, among } = matchProduct(facts, q, "stock");
   return ask === "variant" || (ask && among.length > 1 && !picks.length && facts.some((f) => productOf(f)?.structured)) ? ask : null;
 }
+
+/**
+ * The facts an answer could rest on, among all that were found by their words. Sharing a word makes a fact a
+ * candidate; it is evidence only when it speaks of the very thing that was asked.
+ */
+export function supportingIn(intents: Intent[], facts: Snippet[], q: Question): Snippet[] {
+  const out = new Set<Snippet>();
+  const add = (list: Snippet[]) => list.forEach((f) => out.add(f));
+  let general = !intents.length;
+  for (const i of intents) {
+    if (i === "shipping" || (i === "pricing" && asksFeeOnly(q))) add(deliveryGaps(facts, q).length ? [] : facts.filter((f) => speaksOf("shipping", f)));
+    else if (i === "pricing") add(matchProduct(facts, q).fits);
+    else if (i === "availability") add(matchProduct(facts, q, "stock").fits);
+    else if (TOPIC_OF[i]) add(facts.filter((f) => speaksOf(TOPIC_OF[i]!, f)));
+    else if (i === "product_info") { const { picks } = matchProduct(facts, q); if (picks.length) add(picks.map((p) => p.fact)); else general = true; }
+    else if (i !== "order_tracking") general = true;
+  }
+  // Nothing says what kind of question it is: at least half of what it is made of has to be in the fact.
+  if (general && !out.size) {
+    const asked = [...keywords(q.text)];
+    add(facts.filter((f) => { const has = keywords(`${f.title}\n${f.text}`); return asked.length > 0 && asked.filter((w) => has.has(w)).length * 2 >= asked.length; }));
+  }
+  return facts.filter((f) => out.has(f));
+}
+const TOPIC_OF: Partial<Record<Intent, PolicyTopic>> = { return: "return", exchange: "exchange", refund: "refund", payment: "payment", discount: "offer" };
 
 // ---------- Conditions ----------
 

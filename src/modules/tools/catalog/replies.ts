@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { approvedAnswer } from "@/lib/brand";
 import { getDraft, updateDraft } from "@/lib/db";
 import { insertDraft } from "@/lib/drafts";
 import { publicName } from "@/lib/links";
 import { StaleWorkError } from "@/lib/message-work";
 import { autoKey, sendOnce } from "@/lib/outbound";
 import { approvedReplies, violatesBrand } from "@/lib/policy";
+import { faqSource } from "@/modules/knowledge/item";
 import { sendDecidedReply } from "@/modules/approvals/deliver";
 import { isGone } from "@/shared/errors";
 import type { Platform } from "@/shared/types";
@@ -57,7 +59,7 @@ export const replyToInstagramComment = replyTool("reply_to_instagram_comment", "
 export const replyToPrivateMessage = replyTool("reply_to_private_message", "Answers a private message on Facebook or Instagram.", (s) => s.conv.kind === "message");
 
 async function send(scope: ToolScope, text: string): Promise<Done<z.infer<typeof Sent>>> {
-  const { ws, channel, conv, msg, work, ownerActed, approval } = scope;
+  const { ws, channel, conv, msg, work, ownerActed, approval, brand, classification } = scope;
   if (approval) {
     const out = await sendDecidedReply({ ws, channel, conv, target: msg, work }, text, approval.draftId ? await getDraft(approval.draftId) : null, { approval });
     if (out.status === "sent" || out.status === "already_sent") return { output: { status: "sent" }, detail: "sent" };
@@ -65,7 +67,9 @@ async function send(scope: ToolScope, text: string): Promise<Done<z.infer<typeof
     if (out.status !== "busy") return { output: { status: out.status }, detail: out.status, outcome: "not_done" };
     return { output: { status: "held", draftId: approval.draftId ?? "", reason: "another reply is on its way or unsettled" }, detail: "held: busy", outcome: "not_done" };
   }
-  const draft = await insertDraft(conv, msg.id, { text, model: "approved-text", confidence: 1 }, work);
+  const faq = classification?.category === "faq" ? brand.faqs.find((f) => f.id === classification.faqId) : undefined;
+  const answer = faq && approvedAnswer(faq);
+  const draft = await insertDraft(conv, msg.id, { text, model: "approved-text", confidence: 1, ...(answer ? { sources: [faqSource(faq!.id, faq!.question, answer)] } : {}) }, work);
   const drop = () => updateDraft(draft.id, { status: "rejected", decided_at: new Date().toISOString() });
   try {
     const out = await sendOnce({

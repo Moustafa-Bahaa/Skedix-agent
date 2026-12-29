@@ -47,7 +47,7 @@ const arNames: Names = {
   reason: {
     restricted: "السؤال بيلمس موضوع ممنوع، فالمحادثة هتتحول ليك.", sensitive: "السؤال فيه حاجة حساسة أو محاولة خداع، ودي بيرد عليها شخص.", conflict: "المعلومات اللي لقاها بتقول كلام مختلف عن نفس الحاجة.",
     which_product: "مش واضح العميل يقصد أنهي منتج.", variant: "المنتج ده له كذا اختيار، والإجابة بتفرق من واحد للتاني.", missing: "السؤال مفهوم، بس الإجابة مش مكتوبة عندك.",
-    conditions: "السياسة موجودة، بس محدش اتأكد إن شروطها منطبقة على العميل ده. المساعد يشرح القاعدة، ومايوعدش بحاجة.", money: "السياسة موجودة، بس قرار الإرجاع أو الفلوس بياخده شخص.", nothing_found: "مفيش حاجة عندك قريبة من السؤال ده.", found: "كل اللي اتسأل عنه مكتوب عندك ومعتمد.",
+    conditions: "السياسة موجودة، بس محدش اتأكد إن شروطها منطبقة على العميل ده. المساعد يشرح القاعدة، ومايوعدش بحاجة.", money: "السياسة موجودة، بس قرار الإرجاع أو الفلوس بياخده شخص.", related: "لقى معلومات فيها كلمات مشتركة، بس مفيش واحدة منهم أكيد بتجاوب السؤال.", nothing_found: "مفيش حاجة عندك قريبة من السؤال ده.", found: "كل اللي اتسأل عنه مكتوب عندك ومعتمد.",
   },
 };
 
@@ -78,7 +78,7 @@ const enNames: Names = {
   reason: {
     restricted: "The question touches a restricted topic, so the conversation is handed to you.", sensitive: "There is something sensitive in the question, or an attempt to trick the assistant. A person answers those.", conflict: "The information it found says different things about the same matter.",
     which_product: "It isn't clear which product the customer means.", variant: "This product comes in several options, and the answer depends on which one.", missing: "The question is understood, but the answer isn't in your information.",
-    conditions: "The policy is there, but nobody has checked that this customer meets its conditions. The assistant explains the rule and promises nothing.", money: "The policy is there, but a return or a refund is decided by a person.", nothing_found: "Nothing in your information is close to this question.", found: "Everything that was asked is written down and approved.",
+    conditions: "The policy is there, but nobody has checked that this customer meets its conditions. The assistant explains the rule and promises nothing.", money: "The policy is there, but a return or a refund is decided by a person.", related: "It found information that shares words with the question, but none of it clearly answers it.", nothing_found: "Nothing in your information is close to this question.", found: "Everything that was asked is written down and approved.",
   },
 };
 
@@ -120,7 +120,7 @@ const ar = {
   appliesToHint: "سيبها فاضية لو القاعدة على كل المنتجات.",
   appliesToExample: "الأجهزة الكهربائية",
   within: "خلال كام يوم",
-  shipping: { areas: "المناطق", areasHint: "افصل بينهم بفاصلة. سيبها فاضية لو بتوصل لكل مكان.", areasExample: "القاهرة، الجيزة", min: "من كام يوم", max: "لحد كام يوم", fee: "مصاريف التوصيل", feeHint: "0 يعني مجاني. سيبها فاضية لو مش معروفة.", free: "مجاني من إجمالي" },
+  shipping: { areas: "المناطق", areasHint: "افصل بينهم بفاصلة. لو بتوصل لكل مكان اكتب «كل المحافظات». لو سيبتها فاضية المساعد مش هيأكد مكان بعينه.", areasExample: "القاهرة، الجيزة", min: "من كام يوم", max: "لحد كام يوم", fee: "مصاريف التوصيل", feeHint: "0 يعني مجاني. سيبها فاضية لو مش معروفة.", free: "مجاني من إجمالي" },
   methods: "طرق الدفع",
   methodsExample: "كاش عند الاستلام، فيزا، إنستاباي",
   code: "كود الخصم، لو فيه",
@@ -132,7 +132,7 @@ const ar = {
   approve: "وافق واستخدم",
   saveDraft: "احفظ كمسودة",
   refundNote: "القاعدة دي بتقول مين ينفع يطلب، مش إن الطلب اتقبل. أي فلوس بترجع قرارها ليك.",
-  bad: { price: "اكتب يا إما سعر واحد للكل، يا إما سعر لكل اختيار.", stock: "اختار التوفر.", twice: "فيه اختيارين بنفس الاسم.", empty: "اكتب المدة أو الشروط أو التفاصيل. السياسة الفاضية مابتقولش حاجة.", days: "«من» لازم تكون أقل من «لحد».", fee: "اكتب مصاريف التوصيل العادية الأول.", draftStart: "المسودة بتبدأ لما توافق عليها، فشيل تاريخ البداية أو احفظها للاستخدام." },
+  bad: { price: "اكتب يا إما سعر واحد للكل، يا إما سعر لكل اختيار.", stock: "اختار التوفر.", twice: "فيه اختيارين بنفس الاسم.", empty: "اكتب المدة أو الشروط أو التفاصيل. السياسة الفاضية مابتقولش حاجة.", days: "«من» لازم تكون أقل من «لحد».", fee: "اكتب مصاريف التوصيل العادية الأول." },
   act: { menu: (what: string) => `إجراءات: ${what}`, edit: "عدّل", confirm: "لسه صح", approve: "وافق واستخدم", archive: "شيلها على جنب", restore: "رجّعها للمراجعة" },
   acted: { confirm: "اتأكدت.", approve: "المساعد هيستخدمها من دلوقتي.", archive: "اتشالت على جنب، والمساعد بطّل يستخدمها.", restore: "رجعت كمسودة. راجعها ووافق عليها." },
   meta: { confirmed: (ago: string) => `اتأكدت ${ago}`, version: (n: string) => `نسخة ${n}`, source: (x: string) => `المصدر: ${x}`, by: { owner: "مكتوبة هنا", import: "مستوردة", document: "مستند", settings: "الإعدادات" } as Record<string, string>, until: (d: string) => `لحد ${d}`, from: (d: string) => `من ${d}`, part: (n: string) => `جزء ${n}` },
@@ -153,7 +153,7 @@ const ar = {
     examples: ["بكام؟", "التوصيل بياخد كام يوم؟", "ينفع أرجع المنتج وآخد فلوسي؟", "عندكم خصم؟", "طرق الدفع إيه؟"],
     empty: "النتيجة هتظهر هنا", emptyHint: "اكتب سؤال من عندك، من غير أسماء أو أرقام عملاء حقيقيين.", old: "غيّرت السؤال بعد النتيجة دي.",
     meant: "العميل يقصد", askWhich: "المساعد هيسأل بين", alias: (x: string) => `عرفه من الاسم «${x}»`, variant: "الاختيار", price: "السعر", stock: "التوفر", unknown: "مش معروف",
-    facts: "اللي لقاه عندك", factsNone: "مفيش معلومة معتمدة مطابقة", shares: "كلمات مشتركة", conditions: "شروط لازم شخص يتأكد منها", exceptions: "مابتشملش", within: (d: string) => `خلال ${d}`, only: (x: string) => `خاصة بـ ${x}`,
+    facts: "دليل على الإجابة", factsHint: "المعلومات دي بتتكلم عن نفس اللي اتسأل عنه.", others: "معلومات قريبة، ومش دليل", othersHint: "ظهرت في البحث عشان فيها كلمات مشتركة. ماتعتمدش عليها كإجابة للسؤال ده.", factsNone: "مفيش معلومة معتمدة مطابقة", shares: "كلمات مشتركة", conditions: "شروط لازم شخص يتأكد منها", exceptions: "مابتشملش", within: (d: string) => `خلال ${d}`, only: (x: string) => `خاصة بـ ${x}`,
     missing: "ناقص عندك", conflicts: "معلومات متعارضة", unused: "موجودة ومش بتتستخدم", about: "السؤال عن", aboutNone: "مش واضح من الكلام", playground: "جرّب الرد في ساحة التجربة", playgroundHint: "بينقل السؤال والمعلومات دي بس، ومابيحفظش حاجة.", member: "تجربة الأسئلة لصاحب المساحة أو أدمن.",
   },
   editing: (kind: string) => `تعديل: ${kind}`,
@@ -233,7 +233,7 @@ export const knowledge = text<typeof ar>(ar, {
   appliesToHint: "Leave it empty if the rule covers all your products.",
   appliesToExample: "Electronics",
   within: "Within how many days",
-  shipping: { areas: "Areas", areasHint: "Separate them with commas. Leave it empty if you deliver everywhere.", areasExample: "Cairo, Giza", min: "From (days)", max: "To (days)", fee: "Delivery fee", feeHint: "0 means free. Leave it empty if it isn't known.", free: "Free from a total of" },
+  shipping: { areas: "Areas", areasHint: "Separate them with commas. If you deliver everywhere, write “every governorate”. If you leave it empty, the assistant won't confirm any one place.", areasExample: "Cairo, Giza", min: "From (days)", max: "To (days)", fee: "Delivery fee", feeHint: "0 means free. Leave it empty if it isn't known.", free: "Free from a total of" },
   methods: "Payment methods",
   methodsExample: "Cash on delivery, card, InstaPay",
   code: "Discount code, if any",
@@ -245,7 +245,7 @@ export const knowledge = text<typeof ar>(ar, {
   approve: "Approve and use",
   saveDraft: "Save as a draft",
   refundNote: "This says who may ask, not that a request is accepted. Any money going back is your decision.",
-  bad: { price: "Give either one price for all, or a price for each option.", stock: "Choose the availability.", twice: "Two options have the same name.", empty: "Write the number of days, the conditions or the details. An empty policy says nothing.", days: "“From” has to be less than “To”.", fee: "Write the usual delivery fee first.", draftStart: "A draft starts when you approve it, so remove the start date or save it for use." },
+  bad: { price: "Give either one price for all, or a price for each option.", stock: "Choose the availability.", twice: "Two options have the same name.", empty: "Write the number of days, the conditions or the details. An empty policy says nothing.", days: "“From” has to be less than “To”.", fee: "Write the usual delivery fee first." },
   act: { menu: (what) => `Actions: ${what}`, edit: "Edit", confirm: "Still right", approve: "Approve and use", archive: "Put away", restore: "Bring back for review" },
   acted: { confirm: "Confirmed.", approve: "The assistant uses it from now on.", archive: "Put away. The assistant no longer uses it.", restore: "Back as a draft. Review it and approve it." },
   meta: { confirmed: (ago) => `Confirmed ${ago}`, version: (n) => `Version ${n}`, source: (x) => `Source: ${x}`, by: { owner: "Written here", import: "Imported", document: "Document", settings: "Settings" }, until: (d) => `Until ${d}`, from: (d) => `From ${d}`, part: (n) => `Part ${n}` },
@@ -266,7 +266,7 @@ export const knowledge = text<typeof ar>(ar, {
     examples: ["How much?", "How long does delivery take?", "Can I return it and get a refund?", "Any discounts?", "How can I pay?"],
     empty: "The result will show here", emptyHint: "Write a question of your own, without the names or numbers of real customers.", old: "You changed the question after this result.",
     meant: "The customer means", askWhich: "The assistant would ask which of", alias: (x) => `Recognised by the name “${x}”`, variant: "Option", price: "Price", stock: "Availability", unknown: "Not known",
-    facts: "What it found", factsNone: "No approved information fits", shares: "Words in common", conditions: "Conditions a person has to check", exceptions: "Doesn't cover", within: (d) => `Within ${d}`, only: (x) => `Only for ${x}`,
+    facts: "Evidence for the answer", factsHint: "These speak of the very thing that was asked.", others: "Close, but not evidence", othersHint: "The search found them because they share words. Don't take them as the answer to this question.", factsNone: "No approved information fits", shares: "Words in common", conditions: "Conditions a person has to check", exceptions: "Doesn't cover", within: (d) => `Within ${d}`, only: (x) => `Only for ${x}`,
     missing: "Missing from your information", conflicts: "Information that disagrees", unused: "On file but not used", about: "The question is about", aboutNone: "Not clear from the words", playground: "Try the reply in the playground", playgroundHint: "Only takes this question and this information along, and saves nothing.", member: "Only the workspace owner or an admin can try questions.",
   },
   editing: (kind) => `Edit: ${kind}`,

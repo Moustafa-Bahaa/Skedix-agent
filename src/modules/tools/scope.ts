@@ -1,5 +1,6 @@
 import type { CommentInput } from "@/lib/ai/comments";
 import type { BrandProfile } from "@/lib/brand";
+import { readFrom, type MessageWork } from "@/lib/message-work";
 import type { Classification } from "@/modules/conversations/classification";
 import type { WorkspaceRules } from "@/modules/knowledge/item";
 import type { Snippet } from "@/modules/knowledge/retrieve";
@@ -17,6 +18,8 @@ export interface ToolScope {
   conv: ConversationRow;
   /** The message being worked on. */
   msg: MessageRow;
+  /** Private chats: what this was read from (lib/message-work.ts). Whatever is saved or sent must still fit it. */
+  work?: MessageWork;
   brand: BrandProfile;
   /** Conversation memory: earlier messages of this chat or comment thread, oldest first. */
   history: Turn[];
@@ -36,9 +39,10 @@ export interface ToolScope {
   ownerActed: () => Promise<boolean>;
 }
 
-/** A scope is only good when all its parts belong to one workspace. */
-export const belongsTogether = ({ ws, channel, conv, msg }: Pick<ToolScope, "ws" | "channel" | "conv" | "msg">) =>
-  channel.workspace_id === ws.id && conv.workspace_id === ws.id && msg.workspace_id === ws.id && conv.channel_id === channel.id && msg.conversation_id === conv.id;
+/** A scope is only good when all its parts belong to one workspace, and its work was read from them. */
+export const belongsTogether = ({ ws, channel, conv, msg, work }: Pick<ToolScope, "ws" | "channel" | "conv" | "msg" | "work">) =>
+  channel.workspace_id === ws.id && conv.workspace_id === ws.id && msg.workspace_id === ws.id && conv.channel_id === channel.id && msg.conversation_id === conv.id &&
+  (!work || readFrom(work, { ws, channel, conv, msg }));
 
 const COMMENT_REPLY = { facebook: "reply_to_facebook_comment", instagram: "reply_to_instagram_comment" } as const satisfies Record<Platform, string>;
 

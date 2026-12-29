@@ -38,7 +38,7 @@ export default function Conversation({ panel, unreadUpTo, ...thread }: Props) {
   const { act, busy, err, setErr } = useAct();
   const [text, setText] = useState(draft?.text ?? "");
   const [sent, setSent] = useState(false);
-  const [notFound, setNotFound] = useState(false);
+  const [looked, setLooked] = useState<ThreadProps["looked"]>(null);
   const [open, setOpen] = useState(false);
   const [hiding, setHiding] = useState(false);
   const reply = useRef<HTMLTextAreaElement>(null);
@@ -72,7 +72,10 @@ export default function Conversation({ panel, unreadUpTo, ...thread }: Props) {
       explain: (e) => (label === "send" && e.code === "platform_failed" && e.message ? t.sendFailed(c.platform[conv.platform], e.message) : null),
     });
     if (out === null) return null;
-    if (label === "check") setNotFound((out as { settled?: boolean }).settled === false);
+    if (label === "check") {
+      const r = out as { settled?: boolean; seen?: boolean };
+      setLooked(r.settled === false ? (r.seen ? "seen" : "not_found") : null);
+    }
     if (label === "redraft") setAsked((n) => n + 1);
     if (label === "send") {
       setText("");
@@ -95,7 +98,7 @@ export default function Conversation({ panel, unreadUpTo, ...thread }: Props) {
   return (
     <>
       <section className={s.thread} aria-label={conv.contactName ?? c.noName}>
-        <Thread {...thread} {...{ text, busy, err, sent, notFound }} reply={reply} run={run} setText={(x) => (setText(x), setSent(false))} openCopilot={() => setOpen(true)} askHide={() => setHiding(true)} />
+        <Thread {...thread} {...{ text, busy, err, sent, looked }} reply={reply} run={run} setText={(x) => (setText(x), setSent(false))} openCopilot={() => setOpen(true)} askHide={() => setHiding(true)} />
       </section>
       {open && <button type="button" className={s.veil} aria-label={t.copilot.title} onClick={() => setOpen(false)} />}
       <aside className={cx(s.copilot, open && s.copilotOpen)} aria-label={t.copilot.title}>

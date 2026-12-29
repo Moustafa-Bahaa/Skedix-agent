@@ -1,6 +1,8 @@
-import { scheduleConfig } from "@/config";
+import { messageRecoveryMode, scheduleConfig } from "@/config";
 import { listAllWorkspaces, listChannels } from "@/lib/db";
+import { dueRecoveries } from "@/lib/recovery-store";
 import { lastScheduledRun } from "@/lib/schedule";
+import { log } from "@/shared/log";
 import type { JobSpec } from "./job";
 import { enqueueJobs } from "./queue";
 
@@ -29,10 +31,16 @@ export async function enqueueDue(o: { sync: boolean; now?: Date }): Promise<{ ad
   const specs: JobSpec[] = [];
   for (const ws of await listAllWorkspaces()) {
     if (report) specs.push({ workspaceId: ws.id, type: "scheduled_report", payload: { slot: report }, once: true });
-    for (const ch of await listChannels(ws.id)) {
+    const channels = await listChannels(ws.id);
+    for (const ch of channels) {
       if (ch.status !== "active") continue;
       if (o.sync) specs.push({ workspaceId: ws.id, type: "sync_comments", payload: { channelId: ch.id } }, { workspaceId: ws.id, type: "check_answered", payload: { channelId: ch.id, slot: half }, once: true });
       if (nightly) specs.push({ workspaceId: ws.id, type: "refresh_channel", payload: { channelId: ch.id, slot: nightly }, once: true });
+    }
+    if (messageRecoveryMode() !== "off") {
+      // Nothing else that is due waits for this.
+      const due = await dueRecoveries(channels.filter((ch) => ch.status === "active" && !ch.moved_at), now).catch((err) => (log.error("[recovery] not looked at:", err), []));
+      for (const channelId of due) specs.push({ workspaceId: ws.id, type: "recover_messages", payload: { channelId } });
     }
   }
   return { added: (await enqueueJobs(specs)).length };

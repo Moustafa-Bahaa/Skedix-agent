@@ -65,21 +65,43 @@ export function webhookComment(f: CommentFields): Read<IncomingComment> {
   };
 }
 
+/** Private messages require a real millisecond time, unlike comments with no timestamp. */
+function privateMessageTime(value: unknown): string | null {
+  const digits = typeof value === "number" || typeof value === "string" ? String(value) : "";
+  if (!/^[1-9]\d{12}$/.test(digits)) return null;
+  const ms = Number(digits);
+  // Same upper bound as the normalized event contract. No fallback to arrival time.
+  return ms <= Date.now() + 86_400_000 ? new Date(ms).toISOString() : null;
+}
+
+function messageId(value: unknown): string | null {
+  const id = str(value);
+  return id && id.trim() && id.length <= 1000 && !/[\u0000-\u001f\u007f]/.test(id) ? id : null;
+}
+
 /** Private messages look the same on Messenger and Instagram. Read receipts, deletions and empty ones are not for us. */
 export function webhookMessage(platform: Platform, accountId: string, item: MessagingItem): Read<IncomingMessage> {
   const msg = item?.message;
   if (!msg || msg.is_deleted) return null;
-  const text = str(msg.text) ?? (msg.attachments?.length ? ATTACHMENT_TEXT : null);
+  const text = str(msg.text) ?? (Array.isArray(msg.attachments) && msg.attachments.length ? ATTACHMENT_TEXT : null);
   if (!text) return null;
-  const sender = str(item.sender?.id);
-  const recipient = str(item.recipient?.id);
-  const mid = str(msg.mid);
-  const createdAt = webhookTime(item.timestamp, 1);
-  const missing = [!mid && "message id", !sender && "sender", !recipient && "recipient", !createdAt && "time"].filter(Boolean);
-  if (!mid || !sender || !recipient || !createdAt) {
-    return { invalid: { platform, accountId, type: "message", externalId: mid, reason: `missing or unreadable: ${missing.join(", ")}`, raw: item } };
+  const sender = messageId(item.sender?.id);
+  const recipient = messageId(item.recipient?.id);
+  const mid = messageId(msg.mid);
+  const account = messageId(accountId);
+  const createdAt = privateMessageTime(item.timestamp);
+  const fromPage = sender === account;
+  const toPage = recipient === account;
+  // A rejected delivery may be audited, but never keep the body or unrelated identifiers.
+  const reject = (reason: string): Read<IncomingMessage> => ({ invalid: {
+    platform, accountId, type: "message", externalId: account && fromPage !== toPage ? mid : null, reason, raw: null,
+  } });
+  const missing = [!mid && "message id", !sender && "sender", !recipient && "recipient", !account && "account", !createdAt && "time"].filter(Boolean);
+  if (!mid || !sender || !recipient || !account || !createdAt) return reject(`missing or unreadable: ${missing.join(", ")}`);
+  if (fromPage === toPage) return reject("sender or recipient does not identify exactly one connected account");
+  if (msg.is_echo !== undefined && (typeof msg.is_echo !== "boolean" || msg.is_echo !== fromPage)) {
+    return reject("sender or recipient conflicts with echo direction");
   }
-  const fromPage = Boolean(msg.is_echo) || sender === accountId;
   return { type: "message", platform, accountId, contactId: fromPage ? recipient : sender, messageId: mid, text, fromPage, createdAt, raw: item };
 }
 

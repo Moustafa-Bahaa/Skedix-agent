@@ -2,6 +2,7 @@ import { cancelOpenAction, insertApproval } from "@/lib/approval-store";
 import { brandOf } from "@/lib/brand";
 import { findOwnChannel, logAction, updateConversation } from "@/lib/db";
 import { insertDraft } from "@/lib/drafts";
+import { assertReadFrom, patchWork, saveApproval, StaleWorkError, versioned, type MessageWork } from "@/lib/message-work";
 import { asksForBusinessFact } from "@/lib/policy";
 import type { Classification } from "@/modules/conversations/classification";
 import { assessRisk, type Risk } from "@/modules/policy/engine";
@@ -21,6 +22,8 @@ export interface Place {
   conv: ConversationRow;
   /** The message the action is about. */
   msg: MessageRow | null;
+  /** Private chats: what it was decided on (lib/message-work.ts). */
+  work?: MessageWork;
 }
 
 export interface Proposal {
@@ -44,11 +47,22 @@ function expiry({ ws, conv }: Place): string {
   return new Date(Math.min(end, window)).toISOString();
 }
 
-export const approvalRow = (at: Place, p: Proposal) => ({
+const approvalRow = (at: Place, p: Proposal) => ({
   workspace_id: at.ws.id, conversation_id: at.conv.id, message_id: at.msg?.id ?? null, draft_id: p.draftId ?? null, agent_execution_id: p.runId ?? null,
   tool: p.tool, input: p.input, content: p.content, fingerprint: fingerprintOf(at, p.tool, p.input), reason: p.reason.slice(0, 500), risk: p.risk.level, risk_reasons: p.risk.reasons,
   permissions: p.permissions, expires_at: expiry(at), created_by: p.createdBy ?? null,
 });
+
+/** Null when there is an open one for the same draft, or the same action. `decided`: by whom, for what a person decides on the spot. */
+export async function putRequest(at: Place, p: Proposal, decided: Partial<Pick<ApprovalRow, "status" | "decided_by" | "decided_at" | "execution_started_at" | "executed_by">> = {}): Promise<ApprovalRow | null> {
+  const row = { ...approvalRow(at, p), ...decided };
+  if (at.work) {
+    assertReadFrom(at.work, at);
+    return saveApproval(at.work, p.draftId ?? null, row);
+  }
+  if (versioned(at.conv)) throw new Error("a private request needs the work it was decided on");
+  return insertApproval(row);
+}
 
 export async function audit(ws: WorkspaceRow, kind: string, a: ApprovalRow, actor: string | null, extra: object = {}) {
   log.info(`[approval] ${kind}`, { approval: a.id, tool: a.tool, risk: a.risk, conversation: a.conversation_id, run: a.agent_execution_id, actor });
@@ -58,7 +72,7 @@ export async function audit(ws: WorkspaceRow, kind: string, a: ApprovalRow, acto
 /** Puts one exact action in front of a person. A newer request for the same thing replaces the open one. */
 export async function requestAction(at: Place, p: Proposal): Promise<ApprovalRow> {
   if (!p.draftId) await cancelOpenAction(at.conv.id, p.tool, "replaced by a newer request");
-  const row = await insertApproval(approvalRow(at, p));
+  const row = await putRequest(at, p);
   if (!row) throw new Error("this action is being carried out already");
   await audit(at.ws, "approval_requested", row, p.createdBy ?? null, { run: row.agent_execution_id });
   return row;
@@ -81,14 +95,18 @@ export async function proposeReply(
   if ((await findOwnChannel(at.ws.id, at.conv.channel_id))?.moved_at) throw new PageNotLiveError("page_moved");
   const draft =
     r.draft ??
-    (await insertDraft({
-      conversation_id: at.conv.id, message_id: at.msg?.id ?? null, text: r.text, model: r.model, confidence: r.confidence, ...(r.sources?.length ? { sources: r.sources } : {}),
-    }));
+    (await insertDraft(at.conv, at.msg?.id ?? null, { text: r.text, model: r.model, confidence: r.confidence, ...(r.sources?.length ? { sources: r.sources } : {}) }, at.work));
   const words = draft.text.trim(); // as the inbox sends them
   // The draft alone is enough to answer from the inbox, so it must not be lost over the request.
   const row = await requestAction(at, {
     tool: replyToolFor(at.channel, at.conv), input: { text: words }, content: words, reason: r.reason, risk: r.risk, permissions: ["reply:send"], draftId: draft.id, runId: r.runId, createdBy: r.createdBy,
-  }).catch((err) => (log.error("[approval] not recorded:", err), null));
-  await updateConversation(at.conv.id, { status: "pending_approval", error: null, decision_reason: r.reason });
+  }).catch((err) => {
+    if (err instanceof StaleWorkError) throw err;
+    log.error("[approval] not recorded:", err);
+    return null;
+  });
+  const waits = { status: "pending_approval" as const, error: null, decision_reason: r.reason };
+  if (at.work) await patchWork(at.work, waits);
+  else await updateConversation(at.conv.id, waits);
   return { draftId: draft.id, approvalId: row?.id ?? null };
 }

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { minutesAgo, newWorld, world } from "./helpers/world";
+import { minutesAgo, newWorld, workOf, world } from "./helpers/world";
 
 vi.mock("../src/lib/llm", () => import("./helpers/world").then((m) => m.llmMock));
 
@@ -28,7 +28,7 @@ async function ready(o: { platform?: Platform; kind?: "comment" | "message"; tex
   const c = await world.conversation(ws, ch, { kind: o.kind, text: o.text, conv: o.conv });
   const scope: ToolScope = {
     ws, channel: ch, conv: c.conv as unknown as ConversationRow, msg: c.msg as unknown as MessageRow, brand: brandOf(ws), history: [], rules: { guidelines: [], restricted: [] }, recalled: { knowledge: [], customer: null, notes: [] },
-    classification: { ...world.cls, ...o.cls } as unknown as ToolScope["classification"], draftOnly: false, ownerActed: async () => false,
+    classification: { ...world.cls, ...o.cls } as unknown as ToolScope["classification"], draftOnly: false, ownerActed: async () => false, ...(await workOf(ch, c.conv, c.msg)),
   };
   const call = (tool: string, input: unknown = {}, more: Partial<ToolCall> = {}, registry = tools) => executeTool(registry, { tool, input, scope, granted: ALL, ...more });
   return { ws, ch, scope, call, ok: scope.brand.praiseReplies[0] };

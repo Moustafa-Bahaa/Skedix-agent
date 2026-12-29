@@ -239,12 +239,11 @@ describe("what people do", () => {
   });
 
   it("another workspace's person can't, and the reply window still holds", async () => {
-    await deliver(dm("m1", "سؤال"));
+    await deliver(dm("m1", "سؤال", Date.now() - 25 * 3600_000));
     const c = await conv("U1");
     const other = await person((await workspace("other")) as WorkspaceRow);
     expect((await act(other, c.id as string, { action: "reply", text: "x" })).status).toBe(404);
     expect((await bulk(other, { action: "reply", ids: [c.id], text: "x" })).body.done).toEqual([]);
-    await world.patch("conversations", c.id, { last_inbound_at: minutesAgo(25 * 60) });
     expect((await act(owner, c.id as string, { action: "reply", text: "x" })).body.code).toBe("reply_window_closed");
     await silent();
   });

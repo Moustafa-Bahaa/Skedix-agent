@@ -1,8 +1,9 @@
 import { vi } from "vitest";
 import { encryptSecret } from "../../src/lib/crypto";
 import { connectChannel, releaseChannel } from "../../src/lib/db";
-import type { ChannelRow, Platform, WorkspaceRow } from "../../src/shared/types";
+import type { ChannelRow, MessageRow, Platform, WorkspaceRow } from "../../src/shared/types";
 import { FakePostgrest } from "./fake-postgrest";
+import type { Inbox } from "./inbox";
 
 /**
  * A test world: the database behind supabase-js, a pretend Meta, and a scripted model.
@@ -12,6 +13,11 @@ import { FakePostgrest } from "./fake-postgrest";
  *  alter table workspace_members drop constraint workspace_members_user_id_fkey;
  *  create function test_reset() returns void language sql as $$ truncate workspaces, waitlist, comments, action_log cascade $$;)
  */
+/**
+ * With the files in supabase/proposals loaded as well, TEST_MESSAGE_LIFECYCLE=1 runs everything with versioned private
+ * messages. They need a real Postgres: the pretend one knows no triggers.
+ */
+export const LIFECYCLE = Boolean(process.env.TEST_POSTGREST_URL && process.env.TEST_MESSAGE_LIFECYCLE);
 const REAL = process.env.TEST_POSTGREST_URL ?? "";
 const DB_URL = "http://db.test";
 const KEY = "k".repeat(40);
@@ -20,6 +26,7 @@ Object.assign(process.env, {
   SUPABASE_URL: DB_URL, SUPABASE_SERVICE_ROLE_KEY: "service", TOKEN_ENCRYPTION_KEY: KEY, META_APP_SECRET: "secret",
   META_WEBHOOK_VERIFY_TOKEN: "verify", CRON_SECRET: "cron", TELEGRAM_BOT_TOKEN: "t", TELEGRAM_BOT_USERNAME: "bot",
   PROCESSING_MODE: "full", // tests of observe mode switch it themselves (tests/observe-mode.test.ts)
+  MESSAGE_LIFECYCLE: LIFECYCLE ? "on" : "", MESSAGE_DELETION_INTAKE: LIFECYCLE ? "on" : "", MESSAGE_DELETION_PRIOR: "",
   // The evaluation (evals/) asks a real model with a real key. Nothing else here ever leaves the process.
   ...(process.env.EVAL_LIVE ? {} : { GEMINI_API_KEY: "x", AI_PROVIDER: "gemini" }),
 });
@@ -73,6 +80,8 @@ export class World {
   /** Meta's answer when it won't list the page's chats. */
   threadsFault: { code: number; message: string } | null = null;
   threads: { person: string; messages: { id: string; text: string; at: string; fromPage?: boolean }[] }[] = [];
+  /** Set: private chats are listed and read from here, page by page (modules/recovery). */
+  inbox: Inbox | null = null;
   telegram: string[] = [];
   /** What Telegram answers instead of taking the message. */
   telegramFault: { status: number; description: string } | null = null;
@@ -117,6 +126,7 @@ export class World {
     if (parts[1] === "subscribed_apps") return Response.json({ success: true });
     if (method === "POST" && !parts.length) return this.batch(new URLSearchParams(String(init?.body)));
     if (method === "POST") return this.metaSend(parts, init, url);
+    if (this.inbox && !url.searchParams.has("user_id") && this.inbox.has(parts)) return this.inbox.answer(parts, url.searchParams);
     const from = { id: "ACC", username: "page" };
     const under = (id: string, start: number) => {
       const crowd = Array.from({ length: this.crowd[id] ?? 0 }, (_, i) => ({ id: `${id}_x${i}`, text: "كلام", at: new Date(0).toISOString(), username: "ali", from: { id: "U2", username: "ali" } }));
@@ -307,7 +317,7 @@ export class World {
       conversation_id: conv.id, workspace_id: ws.id, direction: "in", sent_by: "contact",
       external_id: (o.kind ?? "comment") === "message" ? `mid_${key}` : key, text: o.text ?? "جامد", author_name: "ali", created_at: at,
     });
-    const draft = o.draft ? await this.insert("drafts", { conversation_id: conv.id, message_id: msg.id, text: o.draft, model: "m", confidence: 0.9 }) : null;
+    const draft = o.draft ? await this.insert("drafts", { conversation_id: conv.id, message_id: msg.id, text: o.draft, model: "m", confidence: 0.9, ...(LIFECYCLE && o.kind === "message" ? { context_rev: 1 } : {}) }) : null;
     return { conv: conv as Row & { id: string }, msg: msg as Row & { id: string }, draft: draft as (Row & { id: string }) | null };
   }
 }
@@ -332,6 +342,16 @@ async function model(args: { prompt: string; schema: { shape: Row } }) {
   return { data: "category" in args.schema.shape ? world.cls : "replies" in args.schema.shape ? world.help : world.reply, model: "fake", usage: world.usage };
 }
 export const llmMock = { fastStructured: model, writeStructured: model };
+
+/** What a run on a private message starts from, for tests that call the inside of the app. Nothing without TEST_MESSAGE_LIFECYCLE. */
+export async function workOf(ch: ChannelRow, conv: { id: string; kind?: unknown }, msg: { id: string }) {
+  if (!LIFECYCLE || conv.kind !== "message") return {};
+  const { captureWork } = await import("../../src/lib/message-work");
+  const live = (await world.rows("channels")).find((c) => c.id === ch.id) as unknown as ChannelRow;
+  const c = await captureWork(live, conv, msg as unknown as MessageRow);
+  if ("state" in c) throw new Error(c.state);
+  return { work: c.work };
+}
 
 export const minutesAgo = (m: number) => new Date(Date.now() - m * 60_000).toISOString();
 

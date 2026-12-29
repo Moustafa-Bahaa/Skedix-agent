@@ -53,6 +53,11 @@ const EXACT: Record<string, [ar: string, en: string]> = {
   "the page moved to another workspace": ["الصفحة اتنقلت لمساحة شغل تانية", "The page moved to another workspace"],
   "observe: waiting for a person": ["وصلت ووضع المراقبة مفعّل، فمستنية رد من شخص", "It came in while observe mode was active, so it waits for a person"],
   "observe mode: nothing is carried out without a person": ["وضع المراقبة مفعّل، فمفيش حاجة بتتنفذ لوحدها. ابعته بنفسك من صندوق الوارد", "Observe mode is active, so nothing is carried out by itself. Send it yourself from the inbox"],
+  "message deleted": ["العميل مسح رسالته، فالكلام اتشال", "The person deleted their message, so the words were removed"],
+  "message deleted; review required": ["العميل مسح رسالته، فالطلب اتلغى", "The person deleted their message, so the request was cancelled"],
+  "the message was deleted": ["العميل مسح رسالته", "The person deleted their message"],
+  "the conversation changed since": ["المحادثة اتغيرت بعدها", "The conversation has changed since"],
+  "drafted before message versions": ["مسودة قديمة، اطلب واحدة جديدة", "An older draft. Ask for a new one"],
   "spam (ai)": ["سبام مؤكد", "Certainly spam"],
 };
 

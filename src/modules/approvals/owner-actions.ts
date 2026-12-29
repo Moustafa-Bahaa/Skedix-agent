@@ -1,6 +1,7 @@
 import { processConversation } from "@/lib/agent";
 import { findConversation, findOwnChannel, getDraft, getWorkspace, lastInboundMessage, logAction, pendingDraft, updateConversation } from "@/lib/db";
 import { dropDraft, dropPendingDraft } from "@/lib/drafts";
+import { captureForPerson, versioned } from "@/lib/message-work";
 import { resolveUnknown, SendConflictError, UnknownSendError, type Resolution } from "@/lib/outbound";
 import { REASON } from "@/modules/conversations/rules";
 import { AppError, ConflictError, NotFoundError, PageNotLiveError } from "@/shared/errors";
@@ -49,12 +50,20 @@ export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, t
   const { conv, channel } = await onLivePage(ws, conversationId);
   const body = text.trim();
   if (!body) throw new AppError(400, "الرد فاضي", "reply_empty");
-  const draft = draftId ? await getDraft(draftId) : null;
+  let draft = draftId ? await getDraft(draftId) : null;
   if (draft && (draft.conversation_id !== conv.id || draft.status !== "pending")) throw new ConflictError("المسودة دي اتعاملت خلاص", "draft_already_handled");
 
-  const target = await lastInboundMessage(conv.id);
+  let target = await lastInboundMessage(conv.id);
+  let work;
+  if (versioned(conv)) {
+    if (!target) throw new AppError(400, "مفيش رسالة نرد عليها", "nothing_to_answer");
+    ({ work, msg: target } = await captureForPerson(channel, conv, target, 1));
+    // From before drafts knew their context: the words are the person's now, and the draft ends with them.
+    if (draft && (draft.context_rev ?? null) === null) draft = null;
+    else if (draft && String(draft.context_rev) !== work.context) throw new SendConflictError("المسودة دي اتغيرت أو اتقفلت. حدّث الصفحة وشوف آخر نسخة.", "draft_changed");
+  }
   const now = (await getWorkspace(ws.id)) ?? ws; // the policy as it is, not as it was when the page was opened
-  const place = { ws: now, channel, conv, msg: target };
+  const place = { ws: now, channel, conv, msg: target, work };
   const person = { id: actor, role };
   const asked = draft ? await openRequestOf(draft, person) : null;
   const open = asked ?? null;
@@ -63,13 +72,13 @@ export async function sendOwnerReply(ws: WorkspaceRow, conversationId: string, t
   /** The agent's draft, if this isn't it: an answer of the person's own ends it. */
   const other = draft ? null : await pendingDraft(conv.id);
   const author = draft && body === draft.text.trim() ? (open?.created_by ?? null) : actor;
-  const ended = draft && asked !== undefined ? await decideInInbox(place, draft, body, person, author, open) : async () => {};
+  const ended = draft && asked !== undefined ? await decideInInbox(place, draft, body, person, author, open) : null;
   // Two people (or two clicks) sending at once: the database lets one through.
-  const out = await sendDecidedReply({ ws: now, channel, conv, target }, body, draft, { person, author, open }).catch(async (error) => {
-    await ended({ error });
+  const out = await sendDecidedReply({ ws: now, channel, conv, target, work }, body, draft, { person, author, open, approvalId: ended?.approvalId }).catch(async (error) => {
+    await ended?.end({ error });
     throw error;
   });
-  await ended(out.status);
+  await ended?.end(out.status);
   if (out.status === "sent") {
     if (other) await dropDraft(other).catch((err) => log.error("[draft] not dropped:", err)); // approving it checks again anyway
     return { ok: true, id: out.id };
@@ -123,5 +132,6 @@ export async function redraft(ws: WorkspaceRow, conversationId: string) {
   const { conv, channel } = await onLivePage(ws, conversationId);
   const msg = await lastInboundMessage(conv.id);
   if (!msg) throw new AppError(400, "مفيش رسالة نرد عليها", "nothing_to_answer");
-  return processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg, { draftOnly: true });
+  if (versioned(conv)) await captureForPerson(channel, conv, msg, 1); // says why, before a model is asked
+  return processConversation({ ...ws, auto_reply_enabled: false }, channel, conv, msg, { draftOnly: true, reviewed: true });
 }

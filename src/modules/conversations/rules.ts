@@ -38,6 +38,14 @@ export const REASON = {
   /** Prefix: the agent hit one of its limits; which one follows. */
   agentStopped: "agent: stopped, ",
   agentCancelled: "agent: cancelled",
+  /** Written by the database when a message is erased (supabase/proposals/message_lifecycle.sql). */
+  messageDeleted: "message deleted; review conversation",
+  /** Written by the database when recovery stored something that needs an answer (supabase/proposals/message_recovery.sql). */
+  messageRecovered: "message recovered; review conversation",
+  /** Written by the database when an older message arrives after a draft was written (message_lifecycle_work.sql). */
+  olderMessage: "an older message arrived; review conversation",
+  /** Written when versions were switched on: a draft from before private messages had versions. */
+  draftTooOld: "drafted before message versions; ask for a new draft",
 } as const;
 
 /** After this many runs were cut off in a row, a message goes to the owner instead of another try. */
@@ -68,7 +76,7 @@ export const settledByOwner = (c: Pick<ConversationRow, "status" | "decision_rea
   c.status === "replied" || CLOSED_BY_OWNER.includes(c.decision_reason ?? "");
 
 /** Reasons that say what the owner, the queue or the platform did. Only the code behind each may write them. */
-const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.observed, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted, REASON.replyRejected];
+const RESERVED: string[] = [...CLOSED_BY_OWNER, REASON.backlog, REASON.waitingAutomation, REASON.observed, REASON.answeredOnPlatform, REASON.sendUnknown, REASON.notPosted, REASON.replyRejected, REASON.messageDeleted, REASON.draftTooOld, REASON.messageRecovered, REASON.olderMessage];
 export const isReservedReason = (reason: string) => RESERVED.includes(reason) || reason.startsWith(REASON.working);
 
 /** Meta lets a page answer a private message normally only within 24 hours of the person's last message. */

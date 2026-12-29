@@ -1,5 +1,5 @@
 import type { PlatformError } from "@/shared/errors";
-import type { ChannelRow, IncomingComment, IncomingMessage, PageReply, PostMetrics, SyncGap } from "@/shared/types";
+import type { ChannelRow, ChatIds, ChatPage, IncomingComment, IncomingMessage, PageReply, PostMetrics, RecoveredChat, SyncGap } from "@/shared/types";
 
 export interface OwnReplies {
   replies: Map<string, PageReply[]>;
@@ -41,6 +41,11 @@ export interface SocialPlatform {
   ownMessages(ch: ChannelRow, personId: string): Promise<PageReply[]>;
   /** Private messages since a time in chats where the person wrote last, oldest first. */
   unansweredMessages(ch: ChannelRow, sinceIso: string): Promise<IncomingMessage[]>;
+  /** The page's chats, for modules/recovery. In no order anyone may count on. */
+  chatPage(ch: ChannelRow, after: string | null, limit: number): Promise<ChatPage>;
+  readChat(ch: ChannelRow, chatId: string, window: { since: string; until: string }): Promise<RecoveredChat>;
+  /** The ids of a chat's messages, also of those the platform doesn't show any more. */
+  chatIds(ch: ChannelRow, chatId: string, after: string | null, limit: number): Promise<ChatIds>;
   /** Best effort: null when it can't be read. */
   senderName(ch: ChannelRow, personId: string): Promise<string | null>;
 

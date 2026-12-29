@@ -4,7 +4,7 @@ import { REPLY_KINDS } from "@/lib/ai/requests";
 import { recentMessages, updateConversation } from "@/lib/db";
 import { DETAILS } from "@/modules/conversations/intents";
 import { platformOf } from "@/modules/integrations";
-import { conflictIn, gapsIn } from "@/modules/knowledge/evidence";
+import { asksOfWhat, conflictIn, gapsIn } from "@/modules/knowledge/evidence";
 import { searchKnowledge } from "@/modules/knowledge/retrieve";
 import { customerMemory } from "@/modules/memory/customer";
 import { listNotes } from "@/modules/memory/notes";
@@ -140,6 +140,7 @@ export const generateReplyDraft = defineTool({
       avoid: scope.rules?.restricted.map((t) => t.title) ?? [],
       notes: scope.recalled.notes.map((n) => n.text),
       earlier: scope.recalled.customer?.earlier ?? [],
+      unclearProduct: Boolean(cls.intent) && asksOfWhat([cls.intent!, ...(cls.secondaryIntents ?? [])], recalled.knowledge, asked),
       unknown: cls.intent ? gapsIn([cls.intent, ...(cls.secondaryIntents ?? [])], recalled.knowledge, asked) : [],
       conflicting: Boolean(conflictIn(recalled.knowledge)),
     }, signal);

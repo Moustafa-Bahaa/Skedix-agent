@@ -59,6 +59,8 @@ export interface DraftMaterial {
   avoid: string[];
   /** What was asked and no approved fact answers (modules/knowledge/evidence.ts). */
   unknown?: string[];
+  /** It isn't clear which product they mean. */
+  unclearProduct?: boolean;
   /** The approved facts contradict each other. */
   conflicting?: boolean;
   /** Long-term notes. */
@@ -76,6 +78,7 @@ export function describeMaterial(m: DraftMaterial): string[] {
       ? `<approved_facts>\nFacts the owner approved. State a fact about the business only if it is here or in the FAQs.\n${m.knowledge.map((k) => `<fact kind="${k.kind}" about="${inline(k.title, 200).replace(/"/g, "'")}">${k.text.replace(/[<>]/g, " ")}</fact>`).join("\n")}\n</approved_facts>`
       : "",
     m.unknown?.length ? `<no_approved_fact>${m.unknown.join(", ")}</no_approved_fact>\nNobody told you these. Don't state them, estimate them or hint at them.` : "",
+    m.unclearProduct ? `<unclear_product/>\nWhich product they mean isn't clear. Ask, and give no price or stock.` : "",
     m.conflicting ? `<conflicting_facts/>\nThe approved facts give different prices for the same thing. Give none of them.` : "",
     m.guidelines.length ? `<how_to_answer>\n${m.guidelines.map((g) => `- ${inline(`${g.title} ${g.text}`, 600)}`).join("\n")}\n</how_to_answer>` : "",
     m.avoid.length ? `<never_discuss>${m.avoid.map((t) => inline(t, 200)).join(" | ")}</never_discuss>` : "",

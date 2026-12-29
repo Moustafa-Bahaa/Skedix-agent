@@ -2,7 +2,7 @@ import { approvedText, decide, review, violatesBrand, type PolicyContext } from 
 import type { ReplyKind } from "@/lib/ai/requests";
 import type { Classification } from "@/modules/conversations/classification";
 import type { Detail } from "@/modules/conversations/intents";
-import { conflictIn, gapsIn, type Gap } from "@/modules/knowledge/evidence";
+import { asksOfWhat, conflictIn, gapsIn, misplacedPrice, type Gap } from "@/modules/knowledge/evidence";
 import { restrictedTopic } from "@/modules/knowledge/item";
 import type { Snippet } from "@/modules/knowledge/rank";
 import { assessRisk, type PolicyDecision, type Risk } from "@/modules/policy/engine";
@@ -83,6 +83,9 @@ export function doubtAbout(ctx: RunContext, cls: Classification, draft: Draft, f
   return topic ? `touches a restricted topic (${topic})` : violatesBrand(draft.text, ctx.brand, approvedText(ctx.brand, cls, facts));
 }
 
+/** What makes a finished draft one to look at twice, beside the reason it waits at all. */
+export const DOUBTFUL = ["ungrounded", "other_price", "conflicting_facts", "no_fact"];
+
 /** Rules about the workspace's settings, not about this message: the draft is fine, it just waits as every draft does. */
 const STANDING = ["suggest_only", "category"];
 const TELLING = ["conflicting_facts", "manipulation", "refund"];
@@ -110,17 +113,22 @@ export function decisionFor(ctx: RunContext, { classification: cls, results }: F
   const plan = decide(cls, ctx.brand, view);
   const heard: PolicyDecision[] = review(cls, ctx.brand, view);
   const doubt = draft && doubtAbout(ctx, cls, draft, facts);
-  const fromOwner = found && cls.intent ? gapsIn([cls.intent, ...(cls.secondaryIntents ?? [])], facts, { text: ctx.msg.text, about: aboutOf(ctx.conv, ctx.history) }) : [];
+  const intents = cls.intent ? [cls.intent, ...(cls.secondaryIntents ?? [])] : [];
+  const asked = { text: ctx.msg.text, about: aboutOf(ctx.conv, ctx.history) };
+  const fromOwner = found ? gapsIn(intents, facts, asked) : [];
+  const ofWhat = Boolean(found) && asksOfWhat(intents, facts, asked);
   const own = (rule: string, reason: string): PolicyDecision => ({ effect: "require_approval", rule, reason });
   // What only shows once there are facts and a draft. First, because it is about the very words a person is asked to approve.
   const later: PolicyDecision[] = [
     ...(doubt ? [own("ungrounded", doubt)] : []),
     ...(conflictIn(facts) ? [own("conflicting_facts", "the approved facts disagree with each other")] : []),
-    ...(draft?.kind === "answer" && fromOwner.length ? [own("no_fact", "answers without an approved fact behind it")] : []),
+    ...(draft && misplacedPrice(draft.text, facts, asked) ? [own("other_price", "gives a price that may be another product's")] : []),
+    // A model that doesn't say what kind of reply it wrote is taken to have answered.
+    ...(draft && (draft.kind ?? "answer") === "answer" && fromOwner.length ? [own("no_fact", "answers without an approved fact behind it")] : []),
     ...(draft?.kind === "handoff" ? [{ ...own("handoff", "needs a fact or a decision only the owner has"), effect: "escalate" as const }] : []),
   ];
 
-  const asksPerson = [...new Set(draft ? (draft.missing ?? []) : (cls.missing ?? []))];
+  const asksPerson = [...new Set<Detail>([...(ofWhat ? (["which_product"] as const) : []), ...(draft ? (draft.missing ?? []) : (cls.missing ?? []))])];
   let permitted: AgentAction;
   let by: PolicyDecision;
   if (plan.action === "ignore") [permitted, by] = ["ignore", own("spam", plan.reason)];

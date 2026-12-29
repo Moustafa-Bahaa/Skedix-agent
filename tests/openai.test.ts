@@ -29,7 +29,7 @@ const fails = (status: number, code = "x") => () => Response.json({ error: { mes
 const failure = (p: Promise<unknown>) => p.then(() => { throw new Error("it worked"); }, (e: Error) => e);
 
 describe("what it asks", () => {
-  it("strict structured output, from the right model, at the fixed address, and kept by nobody", async () => {
+  it("strict structured output, from the right model, at the fixed address, and asking that the response is not stored", async () => {
     vi.stubEnv("OPENAI_BASE_URL", "https://elsewhere.test/v1");
     const { provider, transport, sent } = openai(ok(answer(says({ category: "a", note: null, extra: null }))));
     const r = await provider.fast(args);

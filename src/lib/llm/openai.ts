@@ -100,7 +100,7 @@ export function createOpenAi(settings: () => OpenAiSettings, transport?: typeof 
           max_output_tokens: (args.maxTokens ?? defaults.maxTokens) + REASONING_HEADROOM,
           reasoning: { effort: args.effort ?? defaults.effort },
           text: { format: { type: "json_schema", name: args.purpose, strict: true, schema: strictSchema(z.toJSONSchema(args.schema)) as Json } },
-          store: false, // customers' words are not kept there
+          store: false, // asks that the response object isn't stored. What OpenAI keeps for other reasons is its own policy: to be settled before this is switched on
         },
         { signal: args.signal },
       )

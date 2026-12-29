@@ -106,16 +106,17 @@ export default function Result({ result: r }: { result: Simulation }) {
               {reply.text}
             </blockquote>
             {reply.grounded ? (
-              <div className={s.tags}>
-                <Tag>{t.kind[reply.kind]}</Tag>
-                {reply.kind === "answer" && d.sources.length > 0 && (
-                  <Tag tone="success" icon="check">
-                    {w.grounded}
-                  </Tag>
-                )}
-              </div>
+              <>
+                <div className={s.tags}>
+                  <Tag>{t.kind[reply.kind]}</Tag>
+                  {reply.kind === "answer" && d.sources.length > 0 && <Tag tone="info">{w.grounded}</Tag>}
+                </div>
+                {reply.kind === "answer" && d.sources.length > 0 && <p className={s.quiet}>{w.groundedHint}</p>}
+              </>
             ) : (
-              <Notice tone="error">{w.ungrounded}</Notice>
+              <Notice tone="error">
+                <b>{w.review}.</b> {w.ungrounded}
+              </Notice>
             )}
           </>
         ) : (

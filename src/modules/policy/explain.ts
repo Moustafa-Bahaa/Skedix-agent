@@ -30,6 +30,7 @@ const EXACT: Record<string, [ar: string, en: string]> = {
   "tries to change the assistant's instructions": ["محاولة تغيير تعليمات المساعد", "An attempt to change the assistant's instructions"],
   "asks for money back": ["بيطلب فلوسه ترجع", "It asks for money back"],
   "the approved facts disagree with each other": ["معلوماتك المعتمدة متعارضة مع بعضها", "Your approved information contradicts itself"],
+  "gives a price that may be another product's": ["الرد فيه سعر مش مؤكد إنه سعر المنتج اللي العميل بيسأل عنه", "The reply gives a price that may not be for the product they asked about"],
   "answers without an approved fact behind it": ["الرد مش مبني على معلومة معتمدة منك", "The reply has none of your approved information behind it"],
   "needs a fact or a decision only the owner has": ["محتاج معلومة أو قرار مش موجودين عند المساعد", "It needs information or a decision that the assistant doesn't have"],
   "might be spam: owner decides": ["ممكن يكون سبام، والقرار ليك", "It might be spam, and the decision is yours"],

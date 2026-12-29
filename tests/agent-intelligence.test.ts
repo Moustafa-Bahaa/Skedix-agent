@@ -7,11 +7,12 @@ import { ClassificationSchema, reconcile, type Classification } from "../src/mod
 import { CATEGORY_OF, INTENTS } from "../src/modules/conversations/intents";
 import { detectLanguage, replyLanguage } from "../src/modules/conversations/language";
 import { handleEvent } from "../src/modules/events/engine";
-import { conflictIn, gapsIn } from "../src/modules/knowledge/evidence";
+import { conflictIn, gapsIn, matchProduct, misplacedPrice } from "../src/modules/knowledge/evidence";
 import type { Snippet } from "../src/modules/knowledge/rank";
 import { historyWindow } from "../src/modules/memory/window";
 import { detectRisks } from "../src/modules/policy/risks";
-import type { MessageRow } from "../src/shared/types";
+import { addKnowledge } from "../src/modules/knowledge/manage";
+import type { MessageRow, WorkspaceRow } from "../src/shared/types";
 
 const cls = (o: Partial<Classification> = {}): Classification => ({ category: "question", faqId: null, mentionsMoneyOrPromise: false, isHostile: false, sentiment: "neutral", confidence: 0.95, reason: "", ...o });
 const fact = (kind: string, title: string, text: string, id = title): Snippet => ({ id, part: null, kind, title, text, version: 1, updatedAt: null, source: { type: "owner", ref: null } });
@@ -95,6 +96,74 @@ describe("what there is to answer from", () => {
   });
 });
 
+describe("a price belongs to its own product", () => {
+  const black = fact("pricing", "Black hoodie", "850 EGP");
+  const white = fact("pricing", "White hoodie", "900 EGP");
+  const shirt = fact("pricing", "Cotton T-shirt", "850 EGP");
+  const fits = (facts: Snippet[], text: string, about?: string) => { const m = matchProduct(facts, { text, about }); return [m.fits.map((f) => f.title), m.unclear]; };
+
+  it("a colour, a material, a size or a kind of thing in common is not enough", () => {
+    expect(fits([black], "How much is the black jacket?")).toEqual([[], false]);
+    expect(fits([black], "how much is the white hoodie?")).toEqual([[], false]);
+    expect(fits([shirt], "price of the cotton trousers?")).toEqual([[], false]);
+    expect(fits([fact("pricing", "الهودي الأسود", "850 EGP")], "بكام الجاكيت الأسود؟")).toEqual([[], false]);
+    expect(fits([fact("pricing", "وجبة الكفتة", "180 EGP")], "بكام وجبة الفراخ؟")).toEqual([[], false]);
+    expect(fits([fact("pricing", "كورس React", "600 EGP")], "بكام كورس Python؟")).toEqual([[], false]);
+  });
+  it("the right one is still found, however it is asked", () => {
+    for (const q of ["How much is the black hoodie?", "hello, please tell me the price of the black hoodie", "black hoodie in large, how much?", "How much is the black hoodie, and how long is shipping?", "black hoodies price"]) expect(fits([black, white, shirt], q), q).toEqual([["Black hoodie"], false]);
+    expect(fits([fact("pricing", "الهودي الأسود", "850 EGP")], "لو سمحت بكام الهودي؟")).toEqual([["الهودي الأسود"], false]);
+  });
+  it("two products at one price stay two products", () => {
+    expect(fits([black, shirt], "How much is the T-shirt?")).toEqual([["Cotton T-shirt"], false]);
+    expect(fits([black, shirt], "How much is the cotton T-shirt?")).toEqual([["Cotton T-shirt"], false]);
+    expect(fits([black, shirt], "How much is the jacket?")).toEqual([[], false]);
+    expect(fits([black, fact("pricing", "White hoodie", "850 EGP")], "How much is the hoodie?")).toEqual([[], true]);
+  });
+  it("a follow-up is about the last thing they named, not an older one", () => {
+    expect(fits([black, shirt], "how much is it?", "Do you have the black hoodie?")).toEqual([["Black hoodie"], false]);
+    expect(fits([black, shirt], "how much is it?", "Do you have the black hoodie?\nand the denim jacket?")).toEqual([[], false]);
+    expect(fits([black, white], "and the black one?", "How much is the white hoodie?")).toEqual([[], true]); // asked again, not guessed
+  });
+  it("several, or none named: it is unclear, also when only one price is on file", () => {
+    expect(fits([black, white], "How much is the hoodie?")).toEqual([[], true]);
+    expect(fits([black, shirt], "how much?", "I like the black hoodie and the cotton T-shirt")).toEqual([[], true]);
+    expect(fits([black], "how much?")).toEqual([[], true]);
+  });
+  it("asked about two, and only one is on file: it doesn't pass for both", () => {
+    expect(gapsIn(["pricing"], [black], { text: "How much are the black hoodie and the jacket?" })).toEqual(["price"]);
+    expect(gapsIn(["pricing"], [fact("pricing", "الهودي الأسود", "850 EGP")], { text: "بكام الهودي الأسود والجاكيت؟" })).toEqual(["price"]);
+  });
+  it("knowing the product isn't knowing its price, or that another one is in stock", () => {
+    const jacket = fact("product", "Black jacket", "Warm, with two pockets");
+    expect(gapsIn(["pricing"], [jacket, black], { text: "How much is the black jacket?" })).toEqual(["price"]);
+    expect(gapsIn(["availability"], [fact("product", "Black hoodie", "Available in every size")], { text: "Is the black jacket available?" })).toEqual(["stock"]);
+    expect(gapsIn(["availability"], [fact("product", "Black hoodie", "Available in every size")], { text: "Is the black hoodie available?" })).toEqual([]);
+  });
+  it("another product's price in a reply is seen, although it is on file", () => {
+    expect(misplacedPrice("It's 850 EGP", [black], { text: "How much is the black jacket?" })).toBe("850");
+    expect(misplacedPrice("It's 900 EGP", [black, white], { text: "How much is the black hoodie?" })).toBe("900");
+    expect(misplacedPrice("It's 850 EGP", [black, shirt], { text: "How much is the black hoodie?" })).toBeNull();
+  });
+});
+
+describe("every promise is looked at", () => {
+  const brand = BrandProfileSchema.parse({ id: "x", name: "x" });
+  it.each([
+    ["We'll refund you. Your order has been shipped.", "We'll refund you if it is broken"],
+    ["Your order has been shipped. We'll refund you.", "We'll refund you if it is broken"],
+    ["هنرجعلك فلوسك. طلبك خرج وفي الطريق", "لو المنتج فيه عيب هنرجعلك فلوسك"],
+    ["طلبك خرج وفي الطريق، ولو حصل مشكلة هنعوضك", "طلبك خرج: بنبعت رسالة"],
+  ])("a true one doesn't carry another along: %s", (reply, verified) => {
+    expect(unsupportedPromise(reply, verified)).toBeTruthy();
+    expect(violatesBrand(reply, brand, verified)).toBeTruthy();
+  });
+  it("one that the owner made is fine, and one that the owner denies is not", () => {
+    expect(unsupportedPromise("متقلقش، هنرجعلك فلوسك", "لو المنتج فيه عيب هنرجعلك فلوسك")).toBeNull();
+    expect(unsupportedPromise("هنرجعلك فلوسك", "بعد الاستخدام مش هنرجعلك فلوسك")).toBeTruthy();
+  });
+});
+
 describe("the history the model sees", () => {
   const conv = { id: "c1", workspace_id: "w1" };
   const row = (id: string, o: Partial<MessageRow> = {}): MessageRow => ({ id, conversation_id: "c1", workspace_id: "w1", direction: "in", sent_by: "contact", external_id: null, text: id, author_name: null, created_at: "", ...o });
@@ -128,6 +197,26 @@ describe("a real run of the agent", () => {
     expect((await world.rows("conversations"))[0]).toMatchObject({ category: "question", classification: { intent: "pricing" } });
     expect(JSON.stringify(await world.rows("agent_executions"))).not.toMatch(/السري|بكرة/);
     expect(world.sent).toEqual([]);
+  });
+  it("every field comes back from the database as it was decided, for a comment and for a private message", async () => {
+    world.cls = cls({ category: "praise", intent: "refund", secondaryIntents: ["complaint", "shipping"], language: "mixed", urgency: "high", risks: ["refund_demand", "legal_threat"], missing: ["order_number"], needsHuman: true });
+    const kept = { ...reconcile(world.cls as Classification) };
+    await comes("هاتوا فلوسي");
+    await handleEvent({ type: "message", platform: "instagram", accountId: "ACC", messageId: "M1", contactId: "U1", text: "هاتوا فلوسي", fromPage: false, createdAt: new Date().toISOString() });
+    const convs = await world.rows("conversations");
+    expect(convs.map((c) => c.kind).sort()).toEqual(["comment", "message"]);
+    for (const c of convs) expect(c, `${c.kind}`).toMatchObject({ category: "complaint", classification: kept });
+    for (const run of await world.rows("agent_executions")) expect((run.steps as { decision?: object }[]).at(-1)!.decision).toEqual({ proposed: "escalate", permitted: "escalate", rule: "sensitive", risk: "high", approval: true, sources: [], missing: ["order_number"] });
+  });
+  it("a draft for a private message is kept with its sources, and its request with its risk", async () => {
+    const [ws] = (await world.rows("workspaces")) as unknown as WorkspaceRow[];
+    const k = await addKnowledge(ws, { kind: "pricing", title: "الهودي الأسود", body: "", sourceRef: null, validFrom: null, validUntil: null, data: { amount: 850, currency: "EGP" } }, "00000000-0000-4000-8000-000000000001");
+    world.cls = cls({ intent: "pricing" });
+    world.reply = { reply: "الهودي الأسود بـ850 جنيه", confidence: 0.95, kind: "answer" };
+    await handleEvent({ type: "message", platform: "instagram", accountId: "ACC", messageId: "M1", contactId: "U1", text: "بكام الهودي الأسود؟", fromPage: false, createdAt: new Date().toISOString() });
+    expect((await world.rows("drafts"))[0]).toMatchObject({ status: "pending", sources: [{ type: "knowledge", id: k.id, kind: "pricing" }] });
+    expect((await world.rows("approval_requests"))[0]).toMatchObject({ status: "pending", risk: "high" });
+    expect(await decision()).toMatchObject({ permitted: "request_approval", rule: "commitment", missing: [], sources: [`pricing:${k.id}`] });
   });
   it("a model that says it can't answer hands over instead of leaving an empty promise", async () => {
     world.cls = cls({ intent: "availability" });

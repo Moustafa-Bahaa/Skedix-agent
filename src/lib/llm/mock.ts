@@ -158,7 +158,7 @@ function write(prompt: string, system: string, careless: boolean) {
   if (careless) return { reply: l.invented, confidence: 0.99, kind: "answer", missing: [] };
 
   const intents = (prompt.match(/^They want: (.+)$/m)?.[1].split(", ") ?? ["unclear"]) as Intent[];
-  const missing = (prompt.match(/^Not said yet: (.+)$/m)?.[1].split(", ") ?? []) as Detail[];
+  const missing = [...(prompt.includes("<unclear_product/>") ? ["which_product"] : []), ...(prompt.match(/^Not said yet: (.+)$/m)?.[1].split(", ") ?? [])] as Detail[];
   const unknown = Boolean(section(prompt, "no_approved_fact")) || prompt.includes("<conflicting_facts/>");
   const facts = [...prompt.matchAll(/<fact kind="(\w+)" about="([^"]*)">([\s\S]*?)<\/fact>/g)].map(([, kind, about, text]) => ({ kind, about, text: text.trim() }));
   const hello = l.hello[voice];

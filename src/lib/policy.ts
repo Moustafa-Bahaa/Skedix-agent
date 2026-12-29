@@ -87,10 +87,20 @@ export function unverifiedFact(reply: string, verified: string): string | null {
 const PROMISES =
   /(?:هيوصل|هتوصل|هنوصل|هيجيلك|هتستلم|هنسلم)\S*(?:\s+\S+){0,3}\s+(?:بكره|النهارده|الليله|خلال|بعد بكره)|(?:طلبك|الاوردر|شحنتك)\s+(?:\S+\s+)?(?:اتشحن|خرج|في الطريق|وصل|اتسلم)|هنرجع\S*\s+(?:\S+\s+)?(?:فلوس|المبلغ)|هنعوضك|سنعيد (?:لك )?(?:المبلغ|اموالك)|سيصل\S*(?:\s+\S+){0,3}\s+(?:غدا|اليوم|خلال)|\b(?:arrives?|delivered|get it|receive it|ship(?:s|ped)?)\b(?:\s+\S+){0,3}\s+(?:today|tomorrow|tonight|within)\b|\byour order (?:has (?:been )?|is |was )(?:already )?(?:shipped|dispatched|delivered|out for delivery|on (?:its|the) way)|\bwe(?:'ll| will) (?:refund|compensate|reimburse)\b/;
 
-/** A promise in a reply that is not, word for word, in what the owner approved. */
+/** Every promise in it, also one that begins inside another, and whether it was said to be so or not to be so. */
+function promisesIn(text: string): { said: string; denied: boolean }[] {
+  const t = fold(text);
+  return [...t.matchAll(new RegExp(`(?<!\\p{L})(?=(${PROMISES.source}))`, "gu"))].map((m) => ({ said: m[1], denied: /(?:^|\s)(?:مش|لا|لن|not|never|don't|won't|cannot|can't)\s+(?:\S+\s+)?$/.test(t.slice(0, m.index)) }));
+}
+
+/**
+ * The first promise in a reply that the owner's words don't make: each one is looked at, so a true one can't
+ * carry a made-up one along. Patterns find them, so an unusual wording can be missed: it helps the person who
+ * reads the reply, and doesn't replace them.
+ */
 export function unsupportedPromise(reply: string, verified: string): string | null {
-  const m = fold(reply).match(PROMISES);
-  return m && !fold(verified).includes(m[0]) ? m[0] : null;
+  const source = promisesIn(verified);
+  return promisesIn(reply).find((p) => !source.some((s) => s.denied === p.denied && s.said.includes(p.said)))?.said ?? null;
 }
 
 /** The facts the policy engine needs, from what we know about a message. */

@@ -21,6 +21,8 @@ const dm = (messageId: string, fromPage: boolean, text = "جامد"): IncomingMe
   type: "message", platform: "facebook", accountId: "ACC", contactId: "P1", messageId, text, fromPage, createdAt: new Date().toISOString(),
 });
 const conv = async () => (await world.rows("conversations"))[0];
+/** Until the agent has read the message and waits for the model. A fixed pause is too short for a real database that has just been opened. */
+const thinking = () => vi.waitFor(() => { if (!world.modelCalls) throw new Error("the model was not asked yet"); }, { timeout: 5000, interval: 10 });
 /** Holds every model call until `go` is called. */
 function hold() {
   let go = () => {};
@@ -40,7 +42,7 @@ describe("the owner acts while the agent is still working", () => {
       const { ws } = await world.setup({ auto });
       const go = hold();
       const run = handleEvent(comment("C1"));
-      await pause(80);
+      await thinking();
       await sendOwnerReply(ws, String((await conv()).id), "ردي أنا");
       go();
       await run;
@@ -54,7 +56,7 @@ describe("the owner acts while the agent is still working", () => {
     const { ws } = await world.setup();
     const go = hold();
     const run = handleEvent(comment("C1"));
-    await pause(80);
+    await thinking();
     world.sendDelay = 300;
     const mine = sendOwnerReply(ws, String((await conv()).id), "ردي أنا");
     await pause(60);

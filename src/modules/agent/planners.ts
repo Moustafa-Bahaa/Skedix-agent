@@ -4,7 +4,7 @@ import { pick, REASON } from "@/modules/conversations/rules";
 import type { InputOf, ToolName } from "@/modules/tools/catalog";
 import { replyToolFor } from "@/modules/tools/target";
 import type { AgentTask, RunContext } from "./context";
-import { decisionFor, policyView, recordOf } from "./decision";
+import { decisionFor, DOUBTFUL, policyView, recordOf } from "./decision";
 import type { Facts, Step } from "./state";
 
 /**
@@ -17,8 +17,7 @@ export type Planner = (ctx: RunContext, facts: Facts) => Step;
 
 const use = <N extends ToolName>(tool: N, input: InputOf<N>, why: string, o: { optional?: boolean } = {}): Step => ({ do: "use_tool", tool, input, why, ...o });
 
-/** What makes a finished draft one to look at twice (decision.ts), beside the reason it waits at all. */
-const HELD = ["ungrounded", "conflicting_facts", "no_fact"];
+const HELD: readonly string[] = DOUBTFUL;
 
 const answerMessage: Planner = (ctx, facts) => {
   const { classification: cls, results } = facts;

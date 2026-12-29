@@ -2,12 +2,12 @@ import { brandOf } from "@/lib/brand";
 import { classifyRequest, draftRequest } from "@/lib/ai/requests";
 import { AiRefusalError, InvalidOutputError, type LlmProvider, type Purpose } from "@/lib/llm/types";
 import type { RunContext } from "@/modules/agent/context";
-import { decisionFor, type AgentDecision } from "@/modules/agent/decision";
+import { decisionFor, DOUBTFUL, type AgentDecision } from "@/modules/agent/decision";
 import { PLANNERS } from "@/modules/agent/planners";
 import { advance, finish, LIMITS, newState, overLimit, overModelLimit, repeats, type Ending, type Step, type StepRecord } from "@/modules/agent/state";
 import { reconcile, type Classification } from "@/modules/conversations/classification";
 import { detectLanguage, replyLanguage } from "@/modules/conversations/language";
-import { conflictIn, gapsIn } from "@/modules/knowledge/evidence";
+import { asksOfWhat, conflictIn, gapsIn } from "@/modules/knowledge/evidence";
 import { termsOf } from "@/modules/knowledge/item";
 import { rankKnowledge, rulesFrom, searchWords } from "@/modules/knowledge/rank";
 import { historyWindow } from "@/modules/memory/window";
@@ -34,7 +34,7 @@ export interface Simulation {
   failure: SimFailure | null;
   understanding: Classification | null;
   decision: AgentDecision | null;
-  reply: { text: string; confidence: number; kind: "answer" | "clarify" | "handoff"; /** Every fact in it is an approved one. */ grounded: boolean; language: string } | null;
+  reply: { text: string; confidence: number; kind: "answer" | "clarify" | "handoff"; /** The checks found nothing against it: numbers, promises and the product of a price. Not a proof that it is right. */ grounded: boolean; language: string } | null;
   /** What the model was given, in numbers. */
   context: { earlier: number; leftOut: number; deleted: number; facts: number };
   ending: Ending | null;
@@ -125,6 +125,7 @@ export async function simulate(input: SimulationInput, provider: LlmProvider): P
       const found = matches();
       const { how, args } = draftRequest(brand, modelInput(ctx), cls, {
         examples: [], knowledge: found, guidelines: [], avoid: ctx.rules?.restricted.map((t) => t.title) ?? [], notes: [], earlier: [],
+        unclearProduct: Boolean(cls.intent) && asksOfWhat([cls.intent!, ...(cls.secondaryIntents ?? [])], found, { text: msg.text, about: aboutOf(conv, history) }),
         unknown: cls.intent ? gapsIn([cls.intent, ...(cls.secondaryIntents ?? [])], found, { text: msg.text, about: aboutOf(conv, history) }) : [],
         conflicting: Boolean(conflictIn(found)),
       });
@@ -195,7 +196,7 @@ export async function simulate(input: SimulationInput, provider: LlmProvider): P
     reply: answers && drafted?.ok
       ? {
           text: drafted.output.text, confidence: drafted.output.confidence, kind: drafted.output.kind ?? "answer",
-          grounded: !decision.rules.some((r) => ["ungrounded", "conflicting_facts", "no_fact"].includes(r.rule)), language: replyLanguage(detectLanguage(msg.text), brand.language).code,
+          grounded: !decision.rules.some((r) => DOUBTFUL.includes(r.rule)), language: replyLanguage(detectLanguage(msg.text), brand.language).code,
         }
       : null,
     context: { earlier: history.length, leftOut: earlier.length - history.length, deleted: earlier.filter((m) => m.deleted_at).length, facts: matches().length },

@@ -121,18 +121,22 @@ async function storeQuietly(ws: WorkspaceRow, ch: ChannelRow, events: IncomingCo
   return missing;
 }
 
-/** How long a post that left the list, and that the platform refuses to show, is asked for again. Most were deleted. */
-const LEFT_POST_MS = 86400_000;
+/**
+ * How long a post may be refused, without one answer in between, before its gap is given up. "No such post" is also what
+ * the platform says of one it hides for a while, or that we may not see right now: it doesn't prove that it was deleted.
+ */
+const REFUSED_MS = 7 * 86400_000;
 
 /** Whether two lists of gaps say the same. The database writes times and the order of fields its own way. */
 const sameGaps = (a: SyncGap[], b: SyncGap[]) => {
-  const plain = (gs: SyncGap[]) => JSON.stringify(gs.map((g) => [g.post, g.after, Date.parse(g.since), g.one ?? false, g.listed ?? false, g.left ?? null]));
+  const plain = (gs: SyncGap[]) => JSON.stringify(gs.map((g) => [g.post, g.after, Date.parse(g.since), g.one ?? false, g.listed ?? false, g.refused ? Date.parse(g.refused) : null]));
   return plain(a) === plain(b);
 };
 
-/** Reads on where earlier runs stopped. A page is left behind only once all of it is stored. */
-async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadline: number): Promise<SyncGap[]> {
+/** Reads on where earlier runs stopped. A page is left behind only once all of it is stored. `lost`: given up unread. */
+async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadline: number): Promise<{ left: SyncGap[]; lost: SyncGap[] }> {
   const left: SyncGap[] = [];
+  const lost: SyncGap[] = [];
   for (const gap of gaps) {
     let g = gap;
     for (;;) {
@@ -149,10 +153,15 @@ async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadl
           g = { ...g, after: null, one: undefined }; // start over; what is stored is skipped
           continue;
         }
-        // Meta is busy, or the post is out of reach: next time. A post still refused after a while is gone.
-        if (!refused || (g.left ? Date.now() - Date.parse(g.left) < LEFT_POST_MS : Date.now() - Date.parse(g.since) < 7 * 86400_000)) left.push(g);
+        if (!refused) {
+          left.push(g); // Meta is busy, a permission is missing, the connection died: next time, for as long as it takes
+          break;
+        }
+        const from = g.refused ?? new Date().toISOString();
+        (Date.now() - Date.parse(from) < REFUSED_MS ? left : lost).push({ ...g, refused: from });
         break;
       }
+      g = { ...g, refused: undefined };
       const missing = await storeQuietly(ws, ch, page.events);
       if (missing && (g.one || missing === page.events.length)) {
         left.push(g);
@@ -163,7 +172,7 @@ async function readGaps(ws: WorkspaceRow, ch: ChannelRow, gaps: SyncGap[], deadl
       g = { ...g, after: page.next };
     }
   }
-  return left;
+  return { left, lost };
 }
 
 /**
@@ -185,8 +194,8 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   const rest = fresh.length > BURST ? fresh.slice(MAX_PER_RUN) : [];
   if (rest.length) await storeQuietly(ws, ch, rest, share(0.55));
   const saved = ch.sync_gaps ?? [];
-  const leftList = saved.filter((g) => g.listed && !posts.includes(g.post)).map((g): SyncGap => ({ post: g.post, after: null, since: readFrom, left: new Date(now).toISOString() }));
-  const gaps = await readGaps(ws, ch, [...saved.filter((g) => !g.listed), ...newGaps, ...leftList], share(0.7));
+  const leftList = saved.filter((g) => g.listed && !posts.includes(g.post)).map((g): SyncGap => ({ post: g.post, after: null, since: readFrom }));
+  const { left: gaps, lost } = await readGaps(ws, ch, [...saved.filter((g) => !g.listed), ...newGaps, ...leftList], share(0.7));
 
   // Progress is what the database holds now, not what this run believes it did.
   let stored = known;
@@ -200,6 +209,8 @@ async function readComments(ws: WorkspaceRow, ch: ChannelRow, deadline: number) 
   };
   // Another run saved first: its progress stands, and this one's work is found as stored next time.
   const mine = await save();
+  // Said once, by the run whose word stands: the comments behind this gap will not be looked for again.
+  if (mine) for (const g of lost) log.warn("[sync] gap given up", { workspace: ws.id, channel: ch.id, post: g.post, read_from: g.since, refused_since: g.refused });
 
   let handled = 0;
   for (const ev of batch) {

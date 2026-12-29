@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { getChannel, minutesAgo, newWorld, world, type MetaComment } from "./helpers/world";
+import { getChannel, minutesAgo, movePage, newWorld, world, type MetaComment } from "./helpers/world";
 
 const model = vi.hoisted(() => ({ asked: 0 }));
 vi.mock("../src/lib/llm", () => {
@@ -173,20 +173,88 @@ describe("the last read of a post that left", () => {
     await intact();
   });
 
-  it("asks for a deleted post for a day, then lets it go", async () => {
-    await leave(0);
-    world.postFault.OLD = noPost;
-    await sync();
-    const [gap] = await owed();
-    expect(gap).toMatchObject({ post: "OLD" });
-    const back = (minutes: number) => row().then((r) => world.patch("channels", ch.id, { sync_gaps: r.sync_gaps!.map((g) => (g.left ? { ...g, left: minutesAgo(minutes) } : g)) }));
-    await back(23 * 60);
-    await sync();
-    expect(await owed()).toHaveLength(1);
-    await back(25 * 60);
-    await sync();
-    expect(await owed()).toEqual([]);
-    await intact();
+  describe("when the platform says there is no such post", () => {
+    let said: Record<string, unknown>[];
+    const warnings = () => said.filter((x) => x.event === "gap given up");
+    /** As if the first refusal had been so long ago. */
+    const refusedFor = async (hours: number) => world.patch("channels", ch.id, { sync_gaps: (await row()).sync_gaps!.map((g) => (g.refused ? { ...g, refused: minutesAgo(hours * 60) } : g)) });
+    /** A gap as an earlier version saved it: a month old, and nothing about refusals. */
+    const oldGap = () => world.patch("channels", ch.id, { sync_gaps: [{ post: "OLD", after: null, since: minutesAgo(30 * 1440) }] });
+    beforeEach(() => {
+      said = [];
+      onTestFinished(() => void vi.restoreAllMocks());
+      for (const how of ["log", "warn", "error"] as const) vi.spyOn(console, how).mockImplementation((line) => void said.push(JSON.parse(String(line))));
+    });
+
+    it("finishes it if it is shown again after more than a day", async () => {
+      await leave(70);
+      world.postFault.OLD = noPost;
+      await sync();
+      expect(await owed()).toEqual([{ post: "OLD", after: null, since: expect.any(String), refused: expect.any(String) }]);
+      for (const hours of [25, 72, 167]) {
+        await refusedFor(hours);
+        await restart();
+        await both();
+        expect(await owed(), `${hours} hours`).toHaveLength(1);
+      }
+      expect((await missing()).length).toBe(70);
+      world.postFault = {};
+      await restart();
+      await sync();
+      await intact();
+      expect(warnings()).toEqual([]);
+    });
+
+    it("counts from the first refusal, however old the gap is, and from the start after every answer", async () => {
+      await leave(60);
+      await oldGap();
+      world.postFault.OLD = noPost;
+      await sync();
+      expect(await owed()).toMatchObject([{ post: "OLD", refused: expect.any(String) }]);
+      await refusedFor(160);
+      world.postFault = {};
+      world.dbFault = (r) => JSON.stringify(r.body).includes('"OLD_30"'); // it answers, but one comment can't be stored
+      await sync();
+      const [gap] = await owed();
+      expect(gap.refused).toBeUndefined();
+      world.dbFault = null;
+      await sync();
+      await intact();
+    });
+
+    it("does not count being busy, a missing permission or a dead connection, however old the gap is", async () => {
+      await leave(5);
+      await oldGap();
+      for (const fault of [busy, noPermission, { code: 2, message: "Service temporarily unavailable" }]) {
+        world.postFault.OLD = fault;
+        await sync();
+      }
+      world.onMeta = (path) => { if (path.endsWith("/OLD/comments")) throw new TypeError("fetch failed"); };
+      await sync();
+      const [gap] = await owed();
+      expect(gap.refused).toBeUndefined();
+      expect(warnings()).toEqual([]);
+      world.onMeta = null;
+      world.postFault = {};
+      await sync();
+      await intact();
+    });
+
+    it("gives it up after seven days, and says so once, without anybody's words", async () => {
+      await leave(40);
+      world.postFault.OLD = noPost;
+      await sync();
+      await refusedFor(7 * 24 + 1);
+      await both();
+      await sync();
+      expect(await owed()).toEqual([]);
+      const iso = expect.stringMatching(/^\d{4}-\d\d-\d\dT/);
+      expect(warnings()).toEqual([{ level: "warn", time: iso, area: "sync", event: "gap given up", workspace: ws.id, channel: ch.id, post: "OLD", read_from: iso, refused_since: iso }]);
+      // What it could not read stays out. All the rest is in, once.
+      expect((await missing()).sort()).toEqual(on("OLD", 40, 0).map((c) => c.id).sort());
+      world.comments = world.comments.filter((c) => c.post !== "OLD");
+      await intact();
+    });
   });
 
   it("is one read, and older posts are never looked at again", async () => {
@@ -220,6 +288,22 @@ describe("the last read of a post that left", () => {
     for (let i = 0; i < 12; i++) { await restart(); await both(); }
     expect((await row()).sync_gaps).toHaveLength(8);
     await intact();
+  });
+
+  it("is not reported while nothing is owed, and changes nothing when the page moves", async () => {
+    world.comments = on("P0", 3, 5);
+    await sync();
+    const quiet = await sync();
+    expect(quiet).not.toHaveProperty("gaps");
+    expect(quiet).not.toHaveProperty("failed");
+    expect(quiet).not.toHaveProperty("error");
+    for (const c of await world.rows("conversations")) await world.patch("conversations", c.id, { status: "done" });
+    const cursor = Date.parse((await row()).synced_at!);
+    const next = (await world.insert("workspaces", { slug: "next", name: "Next", brand: {} })) as unknown as WorkspaceRow;
+    const moved = await movePage(await row(), next);
+    // The new workspace starts where the old one stopped, not earlier.
+    expect(Date.parse(moved.synced_at!)).toBe(cursor);
+    expect([moved.sync_gaps, (await row()).sync_gaps]).toEqual([[], []]);
   });
 
   it("stays with its own page and workspace", async () => {

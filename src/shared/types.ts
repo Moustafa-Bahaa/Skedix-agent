@@ -62,8 +62,8 @@ export interface SyncGap {
   one?: true;
   /** Nothing is owed yet: one of the newest posts, read up to `since`. Once it leaves that list, it is read from there one last time. */
   listed?: true;
-  /** When it left that list. */
-  left?: string;
+  /** Since when the platform has refused to show the post, every time it was asked. */
+  refused?: string;
 }
 
 // ---------- Conversations, messages, drafts ----------
